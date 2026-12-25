@@ -318,8 +318,13 @@ function buildDepositCallbackActions(parameters: {
   const psmRoute = isPsmDepositAssetRoute(parameters.route) ? parameters.route : null
   const needsPsmApproval = psmRoute != null && parameters.bundleHasFlashCallback
 
+  // Bundler3 approves the LitePSM wrapper for exactly the loan tokens sold in this bundle; reset to 0 at the end.
+  const psmSellTotal = parameters.iterations.reduce(
+    (total, iteration) => (iteration.depositAssets > 0n ? total + iteration.loanTokenSpentForDeposit : total),
+    0n,
+  )
   if (needsPsmApproval) {
-    callbackActions.push(buildApproveRawCall(parameters.marketParams.loanToken, psmRoute!.psmWrapper, maxUint256))
+    callbackActions.push(buildApproveRawCall(parameters.marketParams.loanToken, psmRoute!.psmWrapper, psmSellTotal))
   }
 
   for (const iteration of parameters.iterations) {

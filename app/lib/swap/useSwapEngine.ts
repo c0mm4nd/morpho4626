@@ -76,7 +76,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
   const nonce = auth.data?.[0]?.result as bigint | undefined
   const isAuthorized = auth.data?.[1]?.result as boolean | undefined
 
-  function build(swap: SwapSellQuote, authorizationNonce: bigint, alreadyAuthorized: boolean, current = position): SwapPlan {
+  function build(swap: SwapSellQuote, authorizationNonce: bigint, alreadyAuthorized: boolean, current = position, collateralToSell = sellCollateral): SwapPlan {
     if (!user || !market || !current) throw new Error('Connect a wallet to build the bundle.')
     const common = {
       chainId,
@@ -93,9 +93,9 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
       if (walletAssets > (detail.loanBalance ?? 0n)) throw new Error('Wallet input exceeds your balance.')
       return buildSwapLeveragePlan({ ...common, walletAssets, flashAssets, swap, borrowSlippageBps: bps(form.depositSlippageBps, 30n) })
     }
-    if (sellCollateral == null) throw new Error('Invalid amount')
+    if (collateralToSell == null) throw new Error('Invalid amount')
     return buildSwapDeleveragePlan({
-      ...common, collateralAssets: sellCollateral, swap,
+      ...common, collateralAssets: collateralToSell, swap,
       flashBufferBps: bps(form.flashBufferBps, 30n), repaySlippageBps: bps(form.redeemSlippageBps, 30n),
     })
   }
@@ -120,9 +120,9 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
       kind: 'task',
       label: 'Requote swap and sign Morpho authorization',
       run: async () => {
-        // Fresh quote and nonce right before signing so calldata and authorization match current state.
-        const [swap, [freshNonce, freshAuthorized], freshPosition] = await Promise.all([
-          fetchSellQuote(quoteRequest),
+        // Fresh position, nonce and quote right before signing so calldata and authorization match current state.
+        const [rawPosition, [freshNonce, freshAuthorized]] = await Promise.all([
+          fetchAccrualPosition(user, marketId as MarketId, client!, { chainId }),
           readContracts(config, {
             allowFailure: false,
             contracts: [
@@ -130,10 +130,15 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
               { chainId, address: addresses.morpho, abi: blueAbi, functionName: 'isAuthorized', args: [user, generalAdapter1] },
             ],
           }),
-          fetchAccrualPosition(user, marketId as MarketId, client!, { chainId }),
         ])
-        // Rebuild against the fresh position so health checks use current debt, collateral and oracle price.
-        const fresh = build(swap, freshNonce as bigint, freshAuthorized as boolean, freshPosition.accrueInterest(BigInt(Math.floor(Date.now() / 1000))))
+        const freshPosition = rawPosition.accrueInterest(BigInt(Math.floor(Date.now() / 1000)))
+        const fullExit = !leverage && form.withdrawAll
+        // A full exit sells the collateral that exists now, not the amount shown in the earlier preview.
+        const swap = await fetchSellQuote(fullExit ? { ...quoteRequest, amount: freshPosition.collateral } : quoteRequest)
+        const fresh = build(swap, freshNonce as bigint, freshAuthorized as boolean, freshPosition, fullExit ? freshPosition.collateral : undefined)
+        if (fullExit && (fresh.finalPosition.collateral !== 0n || fresh.finalPosition.borrowShares !== 0n)) {
+          throw new Error('The position changed and this exit would not close it fully; review the preview and retry.')
+        }
         const actions = fresh.actions as BundlerExecutionAction[]
         for (const action of actions) {
           if ('type' in action && action.type === 'morphoSetAuthorizationWithSig' && action.args[1] == null) {

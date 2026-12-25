@@ -27,7 +27,7 @@
 | 链上数据 | `@morpho-org/blue-sdk(-viem/-wagmi)`，wagmi `useReadContracts` multicall |
 | 列表与元数据 | Morpho **REST Read API**（`api.morpho.org/v0`、`/v1`）。GraphQL 于 2027-01-31 下线，代码中已不使用 |
 | 交易 | 基础操作直接调用 Morpho / ERC-4626（每步先 simulate）；杠杆走 Bundler3 + GeneralAdapter1（`bundler-sdk-viem`） |
-| Swap | Velora（ParaSwap）Augustus v6.2 + Bundler3 `ParaswapAdapter`；calldata offsets 来自 `simulation-sdk` |
+| Swap | Velora（ParaSwap）Augustus v6.2 + Bundler3 `ParaswapAdapter`。calldata 按 Augustus v6.2 ABI 解码校验（仅接受 exact-in 方法，币对、金额、limit、beneficiary 均须匹配），offsets 由 ABI 布局推导（`simulation-sdk` 的静态表对 UniswapV2/V3 有误） |
 | 测试 | vitest |
 
 ## 设计系统
@@ -69,8 +69,8 @@ sdk/                           # 可发布的纯 TS builder（Bundler3 plan / sw
 | 路由 | 适用 | Leverage | Deleverage |
 | --- | --- | --- | --- |
 | ERC-4626 direct | vault.asset == loan token | flash → deposit → supply collateral → borrow（支持 loop、vault-shares flash） | flash → repay → withdraw → redeem |
-| ERC-4626 + LitePSM | 例如 USDC → USDS/DAI → sUSDS 等 | 同上，中间经过 PSM sellGem/buyGem | 同上 |
-| Swap（Velora） | 任意抵押品 | flash loan token → ParaswapAdapter sell → supply collateral → borrow flash 数额 | flash → repay（覆盖则按 shares 全额）→ withdraw 到 adapter → sell → 还 flash |
+| ERC-4626 + LitePSM | 例如 USDC → USDS/DAI → sUSDS 等 | 同上，中间经过 PSM sellGem | 自动改走 Swap 路由（未实现 redeem + buyGem） |
+| Swap（Velora） | 任意抵押品；也用于 PSM vault 以及只能按申请赎回的 vault（previewRedeem = 0）的退出 | flash loan token → ParaswapAdapter sell → supply collateral → borrow flash 数额 | flash → repay（覆盖则按 shares 全额）→ withdraw 到 adapter → sell → 还 flash |
 
 所有路由的 bundle 都遵循：`setAuthorizationWithSig(true)` →（钱包资金 `transferFrom`）→ flash 回调 → 清扫 loan token 与 collateral 余额到用户 →（自动撤销授权）。签名前会刷新 nonce、快照和报价。
 
@@ -83,7 +83,9 @@ sdk/                           # 可发布的纯 TS builder（Bundler3 plan / sw
 3. 不存在 Midnight 相关代码。
 4. 不存在手写的钱包探测、表格排序/分页、弹窗/下拉组件。
 5. 资金安全：
-   - approve 只授权精确数额
+   - approve 只授权精确数额。有两处约定的例外：
+     - 全额还款按 shares 结算，需要覆盖签名到打包之间累积的利息。钱包 approve 附带 ≤10 bps 缓冲，且不超过钱包余额。
+     - LitePSM 回调内由 Bundler3 对 wrapper 做交易内临时授权。数额等于本笔卖出总额，并在同一笔交易末尾清零。钱包本身不会产生额外授权。
    - 所有直接调用先 simulate
    - Bundler 计划中 GeneralAdapter1 的余额全部清扫给用户
    - 授权 nonce 在签名前刷新

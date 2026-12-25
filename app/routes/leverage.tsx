@@ -89,7 +89,7 @@ type View = {
 export function Leverage() {
   const [params] = useSearchParams()
   const walletChain = useChainId()
-  const chainId = Number(params.get('chain')) || walletChain
+  const chainId = params.has('chain') ? Number(params.get('chain')) : walletChain
   return isSupportedChain(chainId) ? <Workbench chainId={chainId} /> : <UnsupportedChain chainId={chainId} />
 }
 
@@ -108,7 +108,10 @@ function Workbench({ chainId }: { chainId: number }) {
 
   // The vault route needs an ERC-4626 path: none for plain collateral, and exits from PSM-routed vaults
   // (redeem → buyGem) are not built, so both fall back to the Velora swap route.
-  const vaultRouteAvailable = !!engine.route?.depositAssetRoute && !(values.mode === 'redeem' && engine.route.depositAssetRoute.kind === 'psm')
+  // Vaults with request-based (async) redemption quote previewRedeem = 0 and cannot be exited in one bundle.
+  const asyncRedeem = values.mode === 'redeem' && !!engine.vaultSnapshot && engine.vaultSnapshot.redeemShares > 0n && engine.vaultSnapshot.previewRedeemAssets === 0n
+  const psmExit = values.mode === 'redeem' && engine.route?.depositAssetRoute?.kind === 'psm'
+  const vaultRouteAvailable = !!engine.route?.depositAssetRoute && !psmExit && !asyncRedeem
   useEffect(() => {
     if (engine.route && !vaultRouteAvailable && values.route === 'vault') form.setValue('route', 'swap')
   }, [engine.route, vaultRouteAvailable, values.route, form])
@@ -138,9 +141,8 @@ function Workbench({ chainId }: { chainId: number }) {
         rows,
         notes: [
           'Velora (ParaSwap) Augustus v6.2 route executed by Bundler3 ParaswapAdapter; leftover tokens are swept back to you.',
-          ...(values.mode === 'redeem' && engine.route?.depositAssetRoute?.kind === 'psm'
-            ? ['PSM-routed vaults exit through a swap: the collateral is sold for the loan token directly instead of redeem + LitePSM buyGem.']
-            : []),
+          ...(psmExit ? ['PSM-routed vaults exit through a swap: the collateral is sold for the loan token directly instead of redeem + LitePSM buyGem.'] : []),
+          ...(asyncRedeem ? ['This vault only redeems through a request queue (previewRedeem = 0), so the exit sells the vault shares through Velora instead.'] : []),
         ],
         warnings: [],
         error: swap.quoteError || plan.error,
@@ -204,7 +206,7 @@ function Workbench({ chainId }: { chainId: number }) {
       buildSteps: engine.buildSteps,
       account: engine.account,
     }
-  }, [isSwap, swap, engine, values.mode])
+  }, [isSwap, swap, engine, values.mode, psmExit, asyncRedeem])
 
   const { loan, collateral } = view
 
