@@ -50,7 +50,7 @@ export function Topbar({ path }: { path: string }) {
       <Button variant="ghost" size="icon-sm" aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setTheme(dark ? 'light' : 'dark')}>
         {dark ? <Sun /> : <Moon />}
       </Button>
-      <WalletButton />
+      <WalletButton compact />
     </header>
   )
 }
