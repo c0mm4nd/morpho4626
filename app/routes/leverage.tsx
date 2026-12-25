@@ -109,7 +109,8 @@ function Workbench({ chainId }: { chainId: number }) {
   // The vault route needs an ERC-4626 path: none for plain collateral, and exits from PSM-routed vaults
   // (redeem → buyGem) are not built, so both fall back to the Velora swap route.
   // Vaults with request-based (async) redemption quote previewRedeem = 0 and cannot be exited in one bundle.
-  const asyncRedeem = values.mode === 'redeem' && !!engine.vaultSnapshot && engine.vaultSnapshot.redeemShares > 0n && engine.vaultSnapshot.previewRedeemAssets === 0n
+  const asyncRedeem = values.mode === 'redeem' && (engine.syncRedeemBlocked
+    || (!!engine.vaultSnapshot && engine.vaultSnapshot.redeemShares > 0n && engine.vaultSnapshot.previewRedeemAssets === 0n))
   const psmExit = values.mode === 'redeem' && engine.route?.depositAssetRoute?.kind === 'psm'
   const vaultRouteAvailable = !!engine.route?.depositAssetRoute && !psmExit && !asyncRedeem
   useEffect(() => {
@@ -142,7 +143,7 @@ function Workbench({ chainId }: { chainId: number }) {
         notes: [
           'Velora (ParaSwap) Augustus v6.2 route executed by Bundler3 ParaswapAdapter; leftover tokens are swept back to you.',
           ...(psmExit ? ['PSM-routed vaults exit through a swap: the collateral is sold for the loan token directly instead of redeem + LitePSM buyGem.'] : []),
-          ...(asyncRedeem ? ['This vault only redeems through a request queue (previewRedeem = 0), so the exit sells the vault shares through Velora instead.'] : []),
+          ...(asyncRedeem ? ['This vault does not redeem synchronously (maxRedeem = 0, request-based redemption), so the exit sells the vault shares through Velora instead. If no swap route exists, use the vault\'s own redemption request flow.'] : []),
         ],
         warnings: [],
         error: swap.quoteError || plan.error,

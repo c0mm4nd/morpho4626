@@ -84,7 +84,7 @@ sdk/                           # 可发布的纯 TS builder（Bundler3 plan / sw
 4. 不存在手写的钱包探测、表格排序/分页、弹窗/下拉组件。
 5. 资金安全：
    - approve 只授权精确数额。有两处约定的例外：
-     - 全额还款按 shares 结算，需要覆盖签名到打包之间累积的利息。钱包 approve 附带 ≤10 bps 缓冲，且不超过钱包余额。
+     - 全额还款按 shares 结算，需要覆盖签名到打包之间累积的利息。钱包 approve 附带 ≤10 bps 缓冲（向下取整），且不超过钱包余额。
      - LitePSM 回调内由 Bundler3 对 wrapper 做交易内临时授权。数额等于本笔卖出总额，并在同一笔交易末尾清零。钱包本身不会产生额外授权。
    - 所有直接调用先 simulate
    - Bundler 计划中 GeneralAdapter1 的余额全部清扫给用户

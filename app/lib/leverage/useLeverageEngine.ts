@@ -1,9 +1,10 @@
 import { getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
-import { isAddress, isHex, maxUint256, zeroAddress, type Address, type Hex } from 'viem'
-import { useAccount, useConfig, usePublicClient } from 'wagmi'
-import { signTypedData } from 'wagmi/actions'
+import { erc4626Abi, isAddress, isHex, maxUint256, zeroAddress, type Address, type Hex } from 'viem'
+import { getChainAddresses } from '@morpho-org/blue-sdk'
+import { useAccount, useConfig, usePublicClient, useReadContracts } from 'wagmi'
+import { readContracts, signTypedData } from 'wagmi/actions'
 import type { DepositFlashAssetKind, RedeemFlashAssetKind } from '../../../sdk/morphoBundlerOfficial.js'
 import type { TxStep } from '@/lib/tx/useTxFlow'
 import { loadCustomLitePsmRoutes } from './customRoutes'
@@ -115,6 +116,25 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
   })
   // The exact GeneralAdapter1 approval is the first execution step, and prepareBundle re-checks the real
   // allowance right before signing, so previews treat the allowance as unlimited (balance still applies).
+  // Morpho custodies every collateral share, so maxRedeem(Morpho) = 0 with a positive balance means the vault
+  // cannot redeem synchronously (request-based / ERC-7540-style redemption), whatever previewRedeem quotes.
+  const morphoAddress = (() => {
+    try {
+      return getChainAddresses(chainId).morpho
+    } catch {
+      return undefined
+    }
+  })()
+  const redeemability = useReadContracts({
+    contracts: params && morphoAddress ? [
+      { chainId, address: params.collateralToken, abi: erc4626Abi, functionName: 'maxRedeem', args: [morphoAddress] },
+      { chainId, address: params.collateralToken, abi: erc4626Abi, functionName: 'balanceOf', args: [morphoAddress] },
+    ] : [],
+    query: { enabled: !!params && !!morphoAddress && form.mode === 'redeem' },
+  })
+  const syncRedeemBlocked = redeemability.data?.[0]?.status === 'success' && redeemability.data[1]?.status === 'success'
+    && redeemability.data[0].result === 0n && (redeemability.data[1].result as bigint) > 0n
+
   const snapshot = useMemo(
     () => (base.data ? { ...base.data, walletLoanTokenAllowanceToAdapter: maxUint256 } : null),
     [base.data],
@@ -293,6 +313,16 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
       kind: 'task',
       label: 'Refresh state and sign Morpho authorization',
       run: async () => {
+        if (form.mode === 'redeem' && morphoAddress) {
+          const [maxRedeem, held] = await readContracts(config, {
+            allowFailure: false,
+            contracts: [
+              { chainId, address: params.collateralToken, abi: erc4626Abi, functionName: 'maxRedeem', args: [morphoAddress] },
+              { chainId, address: params.collateralToken, abi: erc4626Abi, functionName: 'balanceOf', args: [morphoAddress] },
+            ],
+          })
+          if (maxRedeem === 0n && held > 0n) throw new Error('This vault does not allow synchronous redemption right now.')
+        }
         const { plan } = await prepareBundle({
           publicClient: client!, account: address, chainId, marketIdInput: form.marketId,
           loanToken: params.loanToken, collateralToken: params.collateralToken, oracle: params.oracle, irm: params.irm,
@@ -331,6 +361,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     marketConfig: marketConfig.data,
     snapshot,
     route: routeQuote.data ?? null,
+    syncRedeemBlocked,
     vaultSnapshot,
     depositSizing,
     activeSizing,

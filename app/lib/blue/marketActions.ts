@@ -123,7 +123,7 @@ export function planMarketAction(input: MarketActionInput): MarketActionPlan {
         // capped by the wallet balance (any unused remainder is at most REPAY_ALLOWANCE_BUFFER_BPS of the debt).
         const owed = market.toBorrowAssets(position.borrowShares, 'Up')
         const required = fullRepay
-          ? MathLib.max(owed, MathLib.min(MathLib.wMulUp(owed, MathLib.WAD + REPAY_ALLOWANCE_BUFFER_BPS * 10n ** 14n), loanBalance))
+          ? MathLib.max(owed, MathLib.min(MathLib.wMulDown(owed, MathLib.WAD + REPAY_ALLOWANCE_BUFFER_BPS * 10n ** 14n), loanBalance))
           : amount
         if (required > loanBalance) return { steps: [], error: 'Exceeds wallet balance' }
         const next = fullRepay ? position.repay(0n, position.borrowShares).position : position.repay(amount, 0n).position

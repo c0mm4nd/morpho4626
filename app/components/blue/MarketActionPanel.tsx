@@ -161,7 +161,7 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
           </Button>
         )}
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Direct calls to Morpho Blue. Approvals use exact amounts; every call is simulated before your wallet is asked to sign.
+          Direct calls to Morpho Blue. Approvals use exact amounts (full repay adds at most 0.1% for interest accrued until inclusion); every call is simulated before your wallet is asked to sign.
           {position && <> Current health: <HealthFactor value={position.borrowShares === 0n ? undefined : position.healthFactor} className="text-[11px]" /></>}
         </p>
       </CardContent>
