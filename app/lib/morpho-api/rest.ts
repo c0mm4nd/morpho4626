@@ -123,10 +123,11 @@ export async function fetchListedVaults(chainId: number, signal?: AbortSignal): 
     getAll('/v0/vaults-v1', params, vaultV1Schema, signal),
     getAll('/v0/vaults-v2', params, vaultV2Schema, signal),
   ])
+  // The vault list routes ignore `chain_id` when `listed=true`, so filter client-side.
   return [
     ...v1.map((vault) => toVault('v1', vault)),
     ...v2.map((vault) => toVault('v2', { ...vault, guardian: null })),
-  ]
+  ].filter((vault) => vault.chainId === chainId)
 }
 
 function toVault(version: VaultVersion, vault: z.infer<typeof vaultV1Schema> & { management_fee_wad?: bigint | null }): ApiVault {
@@ -216,8 +217,14 @@ export const fetchToken = (chainId: number, token: Address, signal?: AbortSignal
   get(`/v0/tokens/${selector(chainId, token)}`, single(tokenSchema), signal).then((r) => r.data)
 
 const priceSchema = z.object({ price: z.number().nullable(), timestamp: z.union([z.string(), z.number()]).optional() })
+/** Resolves to null for tokens the API does not price (404) instead of failing. */
 export const fetchTokenPrice = (chainId: number, token: Address, signal?: AbortSignal) =>
-  get(`/v0/tokens/${selector(chainId, token)}/price`, single(priceSchema), signal).then((r) => r.data.price)
+  get(`/v0/tokens/${selector(chainId, token)}/price`, single(priceSchema), signal)
+    .then((r) => r.data.price)
+    .catch((error) => {
+      if (error instanceof MorphoApiError && error.status === 404) return null
+      throw error
+    })
 
 const blueUserPositionSchema = z.object({
   chain_id: z.number(),

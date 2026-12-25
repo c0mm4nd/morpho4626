@@ -4,7 +4,7 @@ import {
   type ColumnDef, type RowData, type SortingState,
 } from '@tanstack/react-table'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -43,6 +43,10 @@ export function DataTable<T extends RowData>({
     initialState: { sorting: initialSorting, pagination: { pageIndex: 0, pageSize } },
     autoResetPageIndex: false,
   })
+  // Filters live outside the table; jump back to the first page whenever the filtered set shrinks past it.
+  useEffect(() => {
+    if (table.state.pagination.pageIndex > 0 && table.state.pagination.pageIndex >= table.getPageCount()) table.setPageIndex(0)
+  }, [data.length, table])
   const rows = table.getRowModel().rows
   const pageCount = table.getPageCount()
   const { pageIndex } = table.state.pagination

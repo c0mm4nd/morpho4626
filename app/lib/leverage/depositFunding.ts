@@ -326,7 +326,15 @@ function buildDepositCallbackActions(parameters: {
         if (iteration.loanTokenSpentForDeposit <= 0n) {
           throw new Error('PSM-routed deposit iteration requires positive loan-token input.')
         }
-        callbackActions.push(buildSellGemRawCall(psmRoute.psmWrapper, adapter, iteration.loanTokenSpentForDeposit))
+        // Raw calls run from Bundler3, so the LitePSM wrapper pulls the gem from Bundler3; the flash-loaned and
+        // borrowed loan tokens sit on GeneralAdapter1 and must be moved first.
+        callbackActions.push(
+          {
+            type: 'erc20Transfer',
+            args: [parameters.marketParams.loanToken, getChainAddresses(parameters.chainId).bundler3.bundler3, iteration.loanTokenSpentForDeposit, adapter, false],
+          },
+          buildSellGemRawCall(psmRoute.psmWrapper, adapter, iteration.loanTokenSpentForDeposit),
+        )
       }
 
       callbackActions.push(
