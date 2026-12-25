@@ -4,7 +4,7 @@ import {
   type ColumnDef, type RowData, type SortingState,
 } from '@tanstack/react-table'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from 'lucide-react'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -46,12 +46,18 @@ export function DataTable<T extends RowData>({
     autoResetPageIndex: false,
   })
   // Filters live outside the table: reset paging when they change, and never stay on a page that no longer exists.
+  // `table` is not referentially stable, so these effects key only on the inputs they react to.
+  const lastResetKey = useRef(resetKey)
   useEffect(() => {
+    if (lastResetKey.current === resetKey) return
+    lastResetKey.current = resetKey
     table.setPageIndex(0)
-  }, [resetKey, table])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetKey])
   useEffect(() => {
     if (table.state.pagination.pageIndex > 0 && table.state.pagination.pageIndex >= table.getPageCount()) table.setPageIndex(0)
-  }, [data.length, table])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.length])
   const rows = table.getRowModel().rows
   const pageCount = table.getPageCount()
   const { pageIndex } = table.state.pagination

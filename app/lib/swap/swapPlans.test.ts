@@ -109,3 +109,16 @@ describe('position immutability', () => {
     expect(base.collateral).toBe(0n)
   })
 })
+
+describe('debt-free exit', () => {
+  it('withdraws and sells collateral without a flash loan or repay when there is no debt', () => {
+    const plan = buildSwapDeleveragePlan({
+      ...common, position: position(5_000n, 0n), collateralAssets: 5_000n,
+      swap: quote(collateralToken, loanToken, 5_000n, 5_000n), flashBufferBps: 30n, repaySlippageBps: 30n,
+    })
+    expect(plan.actions.map((a) => a.type)).not.toContain('morphoFlashLoan')
+    expect(plan.actions.map((a) => a.type)).not.toContain('morphoRepay')
+    expect(plan.flashAssets).toBe(0n)
+    expect(plan.finalPosition.collateral).toBe(0n)
+  })
+})

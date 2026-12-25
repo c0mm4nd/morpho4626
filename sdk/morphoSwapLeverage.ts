@@ -164,13 +164,15 @@ export function buildSwapDeleveragePlan(parameters: CommonParameters & {
     : swap.minDstAmount
   if (flashAssets <= 0n && debt > 0n) throw new Error('Nothing to repay.')
 
-  const repaid = fullRepay ? position.repay(0n, position.borrowShares).position : position.repay(flashAssets, 0n).position
+  const repaid = debt === 0n
+    ? position
+    : fullRepay ? position.repay(0n, position.borrowShares).position : position.repay(flashAssets, 0n).position
   const finalPosition = simulate(
     () => repaid.withdrawCollateral(collateralAssets),
     'Withdrawing this much collateral would leave the position liquidatable.',
   )
 
-  const repayAction: Action = fullRepay
+  const repayAction = (): Action => fullRepay
     ? {
       type: 'morphoRepay',
       args: [marketParams, 0n, position.borrowShares, computeMaxSharePriceE27({ assets: position.market.toBorrowAssets(position.borrowShares, 'Up'), previewShares: position.borrowShares, slippageBps: parameters.repaySlippageBps }), parameters.account, [], false],
@@ -181,7 +183,7 @@ export function buildSwapDeleveragePlan(parameters: CommonParameters & {
     }
 
   const callback: Action[] = [
-    ...(debt > 0n ? [repayAction] : []),
+    ...(debt > 0n ? [repayAction()] : []),
     { type: 'morphoWithdrawCollateral', args: [marketParams, collateralAssets, paraswapAdapter, false] },
     { type: 'paraswapSell', args: [swap.augustus, swap.callData, swap.srcToken, swap.dstToken, true, swap.offsets, generalAdapter1, false] },
   ]
