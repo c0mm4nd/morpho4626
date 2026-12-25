@@ -1,3 +1,114 @@
+import { getChainAddresses } from '@morpho-org/blue-sdk'
+import type { ReactNode } from 'react'
+import { useParams } from 'react-router'
+import { isHex, type Hex } from 'viem'
+import { formatPrice, MarketActionPanel, positionRows } from '@/components/blue/MarketActionPanel'
+import {
+  AddressLink, Apy, chainName, PageHeader, Section, Stat, StatGrid, TokenPair, Utilization,
+} from '@/components/data/display'
+import { Preview } from '@/components/tx/Preview'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
+import { useMarketDetail } from '@/lib/blue/useMarketDetail'
+import { fmt, oraclePrice, toUsd } from '@/lib/format'
+
 export function MarketDetail() {
-  return null
+  const params = useParams()
+  const chainId = Number(params.chainId)
+  const marketId = (isHex(params.marketId) ? params.marketId : '0x') as Hex
+  const detail = useMarketDetail(chainId, marketId)
+  const { market, position, loan, collateral, loanPrice } = detail
+
+  if (detail.error) {
+    return <Alert variant="destructive"><AlertDescription>Could not load market {marketId}: {detail.error.message}</AlertDescription></Alert>
+  }
+
+  const usd = (value: bigint | undefined) => fmt.usd(toUsd(value, loan?.decimals, loanPrice))
+  const amount = (value: bigint | undefined) => `${fmt.amount(value, loan?.decimals)} ${loan?.symbol ?? ''}`
+  const price = oraclePrice(market?.price, loan?.decimals, collateral?.decimals)
+  const adaptiveIrm = (() => {
+    try {
+      return getChainAddresses(chainId).adaptiveCurveIrm
+    } catch {
+      return undefined
+    }
+  })()
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title={<TokenPair collateral={collateral} loan={loan} />}
+        meta={
+          <>
+            <Badge variant="secondary" className="h-5 text-[11px]">{chainName(chainId)}</Badge>
+            {market && <Badge variant="outline" className="h-5 text-[11px]">LLTV {fmt.wadPct(market.params.lltv, 1)}</Badge>}
+            <AddressLink chainId={chainId} address={marketId} label={`${marketId.slice(0, 10)}…${marketId.slice(-6)}`} className="[&_a]:hidden" />
+          </>
+        }
+      />
+
+      {!market ? <Skeleton className="h-[74px] w-full" /> : (
+        <StatGrid>
+          <Stat label="Total supply" value={usd(market.totalSupplyAssets)} sub={amount(market.totalSupplyAssets)} />
+          <Stat label="Total borrow" value={usd(market.totalBorrowAssets)} sub={amount(market.totalBorrowAssets)} />
+          <Stat label="Liquidity" value={usd(market.liquidity)} sub={amount(market.liquidity)} />
+          <Stat label="Utilization" value={<Utilization value={market.utilization} />} />
+          <Stat label="Supply APY" value={<Apy value={market.supplyApy} className="text-success" />} hint="Instantaneous rate, compounded, net of market fee" />
+          <Stat label="Borrow APY" value={<Apy value={market.borrowApy} />} hint="Instantaneous adaptive-curve IRM rate, compounded" />
+        </StatGrid>
+      )}
+
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="space-y-4">
+          <Section title="Your position">
+            <Card className="py-0">
+              <CardContent className="p-0">
+                {detail.user ? (
+                  <Preview rows={positionRows(detail, position, undefined)} className="border-0" />
+                ) : <p className="p-3 text-xs text-muted-foreground">Connect a wallet to see your position.</p>}
+              </CardContent>
+            </Card>
+          </Section>
+
+          <Section title="Market parameters">
+            <Card className="py-0">
+              <CardContent className="grid gap-x-6 gap-y-2 p-3 text-xs sm:grid-cols-2">
+                <Param label="Loan token" value={market && <AddressLink chainId={chainId} address={market.params.loanToken} label={loan?.symbol ?? undefined} />} />
+                <Param label="Collateral token" value={market && <AddressLink chainId={chainId} address={market.params.collateralToken} label={collateral?.symbol ?? undefined} />} />
+                <Param label="Oracle" value={market && <AddressLink chainId={chainId} address={market.params.oracle} />} />
+                <Param label="Oracle price" value={price == null ? '—' : `${formatPrice(price)} ${loan?.symbol ?? ''} per ${collateral?.symbol ?? ''}`} />
+                <Param label="IRM" value={market && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <AddressLink chainId={chainId} address={market.params.irm} />
+                    {market.params.irm === adaptiveIrm && <Badge variant="outline" className="h-4 px-1 text-[10px]">AdaptiveCurve</Badge>}
+                  </span>
+                )} />
+                <Param label="Rate at target" value={market?.apyAtTarget != null ? fmt.pct(market.apyAtTarget) : '—'} />
+                <Param label="LLTV" value={market ? fmt.wadPct(market.params.lltv, 1) : '—'} />
+                <Param label="Market fee" value={market ? fmt.wadPct(market.fee, 1) : '—'} />
+                <Param label="Market ID" value={<AddressLink chainId={chainId} address={marketId} className="[&_a]:hidden" />} />
+                <Param label="Last update" value={market ? new Date(Number(market.lastUpdate) * 1000).toLocaleString() : '—'} />
+              </CardContent>
+            </Card>
+          </Section>
+        </div>
+
+        <div className="lg:sticky lg:top-16">
+          {market && position ? <MarketActionPanel detail={detail} chainId={chainId} /> : <Skeleton className="h-96 w-full" />}
+        </div>
+      </div>
+    </div>
+  )
 }
+
+function Param({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3 border-b border-dashed py-1 last:border-0 sm:[&:nth-last-child(2)]:border-0">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="num truncate text-right">{value ?? '—'}</span>
+    </div>
+  )
+}
+

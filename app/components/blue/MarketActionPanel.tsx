@@ -1,0 +1,172 @@
+import type { AccrualPosition } from '@morpho-org/blue-sdk'
+import { ChartNoAxesCombined } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router'
+import { HealthFactor, healthTone, toneClass } from '@/components/data/display'
+import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
+import { Preview, type PreviewRow } from '@/components/tx/Preview'
+import { TxSteps } from '@/components/tx/TxSteps'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { marketActionLabels, maxAmount, planMarketAction, type MarketAction } from '@/lib/blue/marketActions'
+import type { useMarketDetail } from '@/lib/blue/useMarketDetail'
+import { fmt, oraclePrice } from '@/lib/format'
+import { format } from '@morpho-org/morpho-ts'
+import { useTxFlow } from '@/lib/tx/useTxFlow'
+import { WalletButton } from '@/components/layout/WalletButton'
+
+type Detail = ReturnType<typeof useMarketDetail>
+type Mode = 'lend' | 'borrow'
+
+const modeActions: Record<Mode, MarketAction[]> = {
+  lend: ['supply', 'withdraw'],
+  borrow: ['supplyCollateral', 'borrow', 'repay', 'withdrawCollateral'],
+}
+const shortLabels: Partial<Record<MarketAction, string>> = { supplyCollateral: 'Collateral +', withdrawCollateral: 'Collateral −' }
+
+export function positionRows(detail: Detail, position: AccrualPosition | undefined, next: AccrualPosition | undefined): PreviewRow[] {
+  const { loan, collateral } = detail
+  const row = (label: string, read: (p: AccrualPosition) => string, toneFor?: (p: AccrualPosition) => string | undefined): PreviewRow => {
+    const before = position ? read(position) : '—'
+    const after = next ? read(next) : undefined
+    return { label, before, after, changed: after != null && after !== before, tone: next && toneFor ? toneFor(next) : undefined }
+  }
+  const hfTone = (p: AccrualPosition) => (p.borrowShares === 0n ? undefined : toneClass[healthTone(p.healthFactor)])
+  return [
+    row('Supplied', (p) => `${fmt.exact(p.supplyAssets, loan?.decimals, 4)} ${loan?.symbol ?? ''}`),
+    row('Collateral', (p) => `${fmt.exact(p.collateral, collateral?.decimals, 4)} ${collateral?.symbol ?? ''}`),
+    row('Borrowed', (p) => `${fmt.exact(p.borrowAssets, loan?.decimals, 4)} ${loan?.symbol ?? ''}`),
+    row('LTV / LLTV', (p) => `${fmt.wadPct(p.ltv ?? 0n)} / ${fmt.wadPct(p.market.params.lltv, 1)}`),
+    row('Health factor', (p) => (p.borrowShares === 0n ? '∞' : fmt.wad(p.healthFactor)), hfTone),
+  ]
+}
+
+export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId: number }) {
+  const [mode, setMode] = useState<Mode>('lend')
+  const [action, setAction] = useState<MarketAction>('supply')
+  const [value, setValue] = useState('')
+  const [isMax, setIsMax] = useState(false)
+  const flow = useTxFlow(chainId)
+  const { position, user, morpho, loan, collateral } = detail
+
+  const usesCollateral = action === 'supplyCollateral' || action === 'withdrawCollateral'
+  const token = usesCollateral ? collateral : loan
+  const amount = parseAmount(value, token?.decimals)
+
+  const plan = useMemo(() => position && user
+    ? planMarketAction({
+      action, position, user, morpho, amount: amount ?? 0n, isMax,
+      loanBalance: detail.loanBalance, collateralBalance: detail.collateralBalance,
+    })
+    : undefined, [action, position, user, morpho, amount, isMax, detail.loanBalance, detail.collateralBalance])
+
+  const max = position ? maxAmount(action, position, detail.loanBalance, detail.collateralBalance) : undefined
+  const balance = ({
+    supply: detail.loanBalance,
+    repay: detail.loanBalance,
+    supplyCollateral: detail.collateralBalance,
+    withdraw: position?.supplyAssets,
+    withdrawCollateral: position?.collateral,
+    borrow: position?.maxBorrowableAssets,
+  } satisfies Record<MarketAction, bigint | undefined>)[action]
+  const balanceLabel = ({ supply: 'Wallet', repay: 'Wallet', supplyCollateral: 'Wallet', withdraw: 'Supplied', withdrawCollateral: 'Deposited', borrow: 'Available' })[action]
+
+  const selectMode = (next: Mode) => {
+    setMode(next)
+    setAction(modeActions[next][0]!)
+    setValue('')
+    flow.reset()
+  }
+
+  const submit = async () => {
+    if (!plan?.steps.length) return
+    const ok = await flow.run(plan.steps, { successMessage: `${marketActionLabels[action]} complete` })
+    if (ok) {
+      setValue('')
+      setIsMax(false)
+    }
+  }
+
+  return (
+    <Card className="gap-0 py-0">
+      <CardHeader className="border-b px-3 py-2.5 [.border-b]:pb-2.5">
+        <Tabs value={mode} onValueChange={(v) => selectMode(v as Mode)}>
+          <TabsList className="h-8 w-full">
+            <TabsTrigger value="lend" className="text-xs">Lend</TabsTrigger>
+            <TabsTrigger value="borrow" className="text-xs">Borrow</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </CardHeader>
+      <CardContent className="space-y-3 px-3 py-3">
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          className="w-full"
+          value={action}
+          onValueChange={(v) => {
+            if (!v) return
+            setAction(v as MarketAction)
+            setValue('')
+            setIsMax(false)
+            flow.reset()
+          }}
+        >
+          {modeActions[mode].map((item) => (
+            <ToggleGroupItem key={item} value={item} className="h-7 flex-1 px-1 text-[11px]">
+              {shortLabels[item] ?? marketActionLabels[item]}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+
+        <AmountInput
+          label={marketActionLabels[action]}
+          value={value}
+          onChange={(next, fromMax) => {
+            setValue(next)
+            setIsMax(fromMax)
+          }}
+          token={token}
+          balance={user ? balance : undefined}
+          balanceLabel={balanceLabel}
+          max={user ? max : undefined}
+          price={usesCollateral ? detail.collateralPrice : detail.loanPrice}
+          disabled={flow.running}
+          error={value && amount == null ? 'Invalid amount' : plan?.error}
+        />
+
+        <Preview rows={positionRows(detail, position, plan?.next)} />
+        {plan?.next && (mode === 'borrow') && plan.next.borrowShares > 0n && (
+          <div className="flex items-center justify-between rounded-md bg-muted/40 px-2.5 py-1.5 text-xs">
+            <span className="text-muted-foreground">Liquidation price</span>
+            <span className="num">{formatPrice(oraclePrice(plan.next.liquidationPrice, loan?.decimals, collateral?.decimals))} {loan?.symbol}/{collateral?.symbol}</span>
+          </div>
+        )}
+
+        <TxSteps steps={flow.steps} chainId={chainId} />
+
+        {user ? (
+          <Button className="h-9 w-full" disabled={!plan?.steps.length || flow.running} onClick={submit}>
+            {flow.running ? 'Confirm in wallet…' : marketActionLabels[action]}
+          </Button>
+        ) : <div className="[&>button]:h-9 [&>button]:w-full"><WalletButton /></div>}
+
+        {mode === 'borrow' && (
+          <Button asChild variant="ghost" size="sm" className="w-full text-xs text-muted-foreground">
+            <Link to={`/leverage?chain=${chainId}&market=${position?.market.id ?? ''}`}>
+              <ChartNoAxesCombined /> Open in leverage workbench
+            </Link>
+          </Button>
+        )}
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          Direct calls to Morpho Blue. Approvals use exact amounts; every call is simulated before your wallet is asked to sign.
+          {position && <> Current health: <HealthFactor value={position.borrowShares === 0n ? undefined : position.healthFactor} className="text-[11px]" /></>}
+        </p>
+      </CardContent>
+    </Card>
+  )
+}
+
+export const formatPrice = (value: number | null) => (value == null ? '—' : format.number.digits(value >= 100 ? 2 : 6).of(value))

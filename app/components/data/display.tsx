@@ -94,7 +94,7 @@ export function healthTone(healthFactor: bigint | null | undefined): Tone {
   return value >= 1.5 ? 'success' : value >= 1.1 ? 'warning' : 'destructive'
 }
 
-const toneClass: Record<Tone, string> = {
+export const toneClass: Record<Tone, string> = {
   success: 'text-success',
   warning: 'text-warning',
   destructive: 'text-destructive',

@@ -1,0 +1,140 @@
+import { MathLib, type AccrualPosition, type MarketParams } from '@morpho-org/blue-sdk'
+import { blueAbi } from '@morpho-org/blue-sdk-viem'
+import type { Abi, Address } from 'viem'
+import type { TxStep } from '@/lib/tx/useTxFlow'
+
+export type MarketAction = 'supply' | 'withdraw' | 'supplyCollateral' | 'withdrawCollateral' | 'borrow' | 'repay'
+
+export const marketActionLabels: Record<MarketAction, string> = {
+  supply: 'Supply',
+  withdraw: 'Withdraw',
+  supplyCollateral: 'Add collateral',
+  withdrawCollateral: 'Remove collateral',
+  borrow: 'Borrow',
+  repay: 'Repay',
+}
+
+/** Repaying all debt by shares needs a small allowance buffer for interest accrued until inclusion. */
+export const REPAY_ALLOWANCE_BUFFER_BPS = 10n
+
+export function toMarketParamsStruct(params: MarketParams) {
+  return {
+    loanToken: params.loanToken,
+    collateralToken: params.collateralToken,
+    oracle: params.oracle,
+    irm: params.irm,
+    lltv: params.lltv,
+  }
+}
+
+export type MarketActionInput = {
+  action: MarketAction
+  position: AccrualPosition
+  user: Address
+  morpho: Address
+  amount: bigint
+  /** True when the user pressed MAX; withdraw/repay then operate on shares to leave no dust. */
+  isMax: boolean
+  loanBalance?: bigint
+  collateralBalance?: bigint
+}
+
+export type MarketActionPlan = {
+  steps: TxStep[]
+  next?: AccrualPosition
+  error?: string
+}
+
+/** Upper bound the MAX button fills for each action. */
+export function maxAmount(action: MarketAction, position: AccrualPosition, loanBalance = 0n, collateralBalance = 0n) {
+  const market = position.market
+  switch (action) {
+    case 'supply': return loanBalance
+    case 'withdraw': return MathLib.min(position.supplyAssets, market.liquidity)
+    case 'supplyCollateral': return collateralBalance
+    case 'withdrawCollateral': return position.borrowShares === 0n ? position.collateral : position.withdrawableCollateral ?? 0n
+    case 'borrow': return position.maxBorrowableAssets ?? 0n
+    case 'repay': return MathLib.min(position.borrowAssets, loanBalance)
+  }
+}
+
+export function planMarketAction(input: MarketActionInput): MarketActionPlan {
+  const { action, position, user, morpho, amount, isMax } = input
+  const market = position.market
+  const params = toMarketParamsStruct(market.params)
+  const call = (functionName: string, args: readonly unknown[], label: string): TxStep => ({
+    kind: 'call', label, call: { address: morpho, abi: blueAbi as Abi, functionName, args },
+  })
+  const loanBalance = input.loanBalance ?? 0n
+  const collateralBalance = input.collateralBalance ?? 0n
+  if (amount <= 0n) return { steps: [], error: undefined }
+
+  try {
+    switch (action) {
+      case 'supply': {
+        if (amount > loanBalance) return { steps: [], error: 'Exceeds wallet balance' }
+        return {
+          next: position.supply(amount, 0n).position,
+          steps: [
+            { kind: 'approve', label: 'Approve loan token', token: market.params.loanToken, spender: morpho, amount },
+            call('supply', [params, amount, 0n, user, '0x'], 'Supply'),
+          ],
+        }
+      }
+      case 'withdraw': {
+        const fullExit = isMax && amount >= position.supplyAssets
+        if (amount > position.supplyAssets) return { steps: [], error: 'Exceeds supplied amount' }
+        if (amount > market.liquidity) return { steps: [], error: 'Exceeds available market liquidity' }
+        const next = fullExit ? position.withdraw(0n, position.supplyShares).position : position.withdraw(amount, 0n).position
+        return {
+          next,
+          steps: [fullExit
+            ? call('withdraw', [params, 0n, position.supplyShares, user, user], 'Withdraw all')
+            : call('withdraw', [params, amount, 0n, user, user], 'Withdraw')],
+        }
+      }
+      case 'supplyCollateral': {
+        if (amount > collateralBalance) return { steps: [], error: 'Exceeds wallet balance' }
+        return {
+          next: position.supplyCollateral(amount),
+          steps: [
+            { kind: 'approve', label: 'Approve collateral', token: market.params.collateralToken, spender: morpho, amount },
+            call('supplyCollateral', [params, amount, user, '0x'], 'Add collateral'),
+          ],
+        }
+      }
+      case 'withdrawCollateral': {
+        if (amount > position.collateral) return { steps: [], error: 'Exceeds deposited collateral' }
+        const next = position.withdrawCollateral(amount)
+        if (next.isHealthy === false) return { steps: [], next, error: 'Position would become liquidatable' }
+        return { next, steps: [call('withdrawCollateral', [params, amount, user, user], 'Remove collateral')] }
+      }
+      case 'borrow': {
+        if (amount > market.liquidity) return { steps: [], error: 'Exceeds available market liquidity' }
+        const next = position.borrow(amount, 0n).position
+        if (next.isHealthy === false) return { steps: [], next, error: 'Exceeds borrow capacity (LLTV)' }
+        return { next, steps: [call('borrow', [params, amount, 0n, user, user], 'Borrow')] }
+      }
+      case 'repay': {
+        const fullRepay = isMax && amount >= position.borrowAssets
+        if (amount > position.borrowAssets) return { steps: [], error: 'Exceeds outstanding debt' }
+        const required = fullRepay
+          ? MathLib.wMulUp(market.toBorrowAssets(position.borrowShares, 'Up'), MathLib.WAD + REPAY_ALLOWANCE_BUFFER_BPS * 10n ** 14n)
+          : amount
+        if (required > loanBalance) return { steps: [], error: 'Exceeds wallet balance' }
+        const next = fullRepay ? position.repay(0n, position.borrowShares).position : position.repay(amount, 0n).position
+        return {
+          next,
+          steps: [
+            { kind: 'approve', label: 'Approve loan token', token: market.params.loanToken, spender: morpho, amount: required },
+            fullRepay
+              ? call('repay', [params, 0n, position.borrowShares, user, '0x'], 'Repay all')
+              : call('repay', [params, amount, 0n, user, '0x'], 'Repay'),
+          ],
+        }
+      }
+    }
+  } catch (error) {
+    return { steps: [], error: error instanceof Error ? error.message : String(error) }
+  }
+}

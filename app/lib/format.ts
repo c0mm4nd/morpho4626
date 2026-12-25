@@ -26,3 +26,7 @@ export const toUsd = (value: bigint | null | undefined, decimals: number | undef
   value == null || decimals == null || price == null ? null : Number(formatUnits(value, decimals)) * price
 
 export const shortAddress = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`
+
+/** Morpho oracle prices are scaled by 1e36 and expressed in loan base units per collateral base unit. */
+export const oraclePrice = (price: bigint | null | undefined, loanDecimals: number | undefined, collateralDecimals: number | undefined) =>
+  price == null || loanDecimals == null || collateralDecimals == null ? null : Number(formatUnits(price, 36 + loanDecimals - collateralDecimals))
