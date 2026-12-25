@@ -1,12 +1,18 @@
+import { lazy, type ComponentType } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { ConsoleLayout } from '@/components/layout/ConsoleLayout'
-import { Dashboard } from '@/routes/dashboard'
-import { Markets } from '@/routes/markets'
-import { MarketDetail } from '@/routes/markets/detail'
-import { Settings } from '@/routes/settings'
-import { Leverage } from '@/routes/leverage'
-import { Vaults } from '@/routes/vaults'
-import { VaultDetail } from '@/routes/vaults/detail'
+
+// Route-level code splitting: the leverage engine, swap client and tables load only when visited.
+const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) =>
+  lazy(() => load().then((module) => ({ default: module[name] })))
+
+const Dashboard = page(() => import('@/routes/dashboard'), 'Dashboard')
+const Markets = page(() => import('@/routes/markets'), 'Markets')
+const MarketDetail = page(() => import('@/routes/markets/detail'), 'MarketDetail')
+const Vaults = page(() => import('@/routes/vaults'), 'Vaults')
+const VaultDetail = page(() => import('@/routes/vaults/detail'), 'VaultDetail')
+const Leverage = page(() => import('@/routes/leverage'), 'Leverage')
+const Settings = page(() => import('@/routes/settings'), 'Settings')
 
 export function App() {
   return (

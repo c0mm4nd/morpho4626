@@ -1,10 +1,11 @@
-import type { CSSProperties } from 'react'
+import { Suspense, type CSSProperties } from 'react'
 import { ChartNoAxesCombined, Landmark, LayoutDashboard, Settings, Vault } from 'lucide-react'
 import { Link, Outlet, useLocation } from 'react-router'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu,
   SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, useSidebar,
 } from '@/components/ui/sidebar'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Topbar } from './Topbar'
 
 export const navigation = [
@@ -70,8 +71,20 @@ export function ConsoleLayout() {
       <ConsoleSidebar path={path} />
       <SidebarInset className="min-w-0">
         <Topbar path={path} />
-        <main className="mx-auto w-full max-w-[1600px] p-4 lg:p-5"><Outlet /></main>
+        <main className="mx-auto w-full max-w-[1600px] p-4 lg:p-5">
+          <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense>
+        </main>
       </SidebarInset>
     </SidebarProvider>
+  )
+}
+
+function PageSkeleton() {
+  return (
+    <div className="space-y-4">
+      <Skeleton className="h-8 w-56" />
+      <Skeleton className="h-20 w-full" />
+      <Skeleton className="h-96 w-full" />
+    </div>
   )
 }

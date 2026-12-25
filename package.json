@@ -1,7 +1,7 @@
 {
-  "name": "morpho4626",
+  "name": "morpho-console",
   "version": "1.0.0",
-  "description": "Single-transaction Morpho Bundler3 builder for ERC-4626 exits and leveraged deposits",
+  "description": "Compact Morpho Blue console: vaults, markets, and single-transaction leverage via Bundler3",
   "homepage": "https://morpho4626.web3resear.ch",
   "main": "dist/sdk/index.js",
   "scripts": {
