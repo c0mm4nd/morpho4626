@@ -24,12 +24,12 @@ async function get<T extends z.ZodType>(path: string, schema: T, signal?: AbortS
 const page = <T extends z.ZodType>(item: T) => z.object({ data: z.array(item), cursor: z.string().nullable().optional() })
 const single = <T extends z.ZodType>(item: T) => z.object({ data: item })
 
-// Follows the opaque cursor until exhaustion. The API caps `limit` at 1000.
-async function getAll<T extends z.ZodType>(path: string, params: Record<string, string>, item: T, signal?: AbortSignal) {
+// Follows the opaque cursor until exhaustion. List routes cap `limit` at 1000, user-position routes at 100.
+async function getAll<T extends z.ZodType>(path: string, params: Record<string, string>, item: T, signal?: AbortSignal, limit = 1000) {
   const items: z.infer<T>[] = []
   let cursor: string | null | undefined
   do {
-    const query = new URLSearchParams({ ...params, limit: '1000', ...(cursor ? { cursor } : {}) })
+    const query = new URLSearchParams({ ...params, limit: String(limit), ...(cursor ? { cursor } : {}) })
     const result = await get(`${path}?${query}`, page(item), signal)
     items.push(...result.data)
     cursor = result.cursor
@@ -228,7 +228,7 @@ const blueUserPositionSchema = z.object({
 })
 export type ApiBluePosition = z.infer<typeof blueUserPositionSchema>
 export const fetchUserBluePositions = (user: Address, signal?: AbortSignal) =>
-  getAll(`/v0/blue/users/${user}/positions`, {}, blueUserPositionSchema, signal)
+  getAll(`/v0/blue/users/${user}/positions`, {}, blueUserPositionSchema, signal, 100)
 
 const vaultUserPositionSchema = z.object({
   chain_id: z.number(),
@@ -240,8 +240,8 @@ export type ApiVaultPosition = z.infer<typeof vaultUserPositionSchema> & { versi
 
 export async function fetchUserVaultPositions(user: Address, signal?: AbortSignal): Promise<ApiVaultPosition[]> {
   const [v1, v2] = await Promise.all([
-    getAll(`/v0/vaults-v1/users/${user}/positions`, {}, vaultUserPositionSchema, signal),
-    getAll(`/v0/vaults-v2/users/${user}/positions`, {}, vaultUserPositionSchema, signal),
+    getAll(`/v0/vaults-v1/users/${user}/positions`, {}, vaultUserPositionSchema, signal, 100),
+    getAll(`/v0/vaults-v2/users/${user}/positions`, {}, vaultUserPositionSchema, signal, 100),
   ])
   return [...v1.map((p) => ({ ...p, version: 'v1' as const })), ...v2.map((p) => ({ ...p, version: 'v2' as const }))]
 }
