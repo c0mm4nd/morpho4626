@@ -1,0 +1,42 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { readRpcUrls, saveRpcUrls } from './rpc'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+})
+
+it('persists trimmed HTTP endpoints, clears blank overrides and rejects invalid protocols', () => {
+  let stored = ''
+  vi.stubGlobal('localStorage', {
+    getItem: () => stored,
+    setItem: (_key: string, value: string) => { stored = value },
+  })
+  saveRpcUrls({ urls: { 'chain-1': ' https://rpc.example.test ', 'chain-10': '' } })
+  expect(readRpcUrls()).toEqual({ 'chain-1': 'https://rpc.example.test' })
+  expect(() => saveRpcUrls({ urls: { 'chain-1': 'file:///tmp/rpc' } })).toThrow()
+  saveRpcUrls({ urls: { 'chain-1': '' } })
+  expect(readRpcUrls()).toEqual({})
+})
+
+it('falls back to default endpoints when local storage is unavailable or corrupted', () => {
+  vi.stubGlobal('localStorage', { getItem: () => '{' })
+  expect(readRpcUrls()).toEqual({})
+  vi.stubGlobal('localStorage', { getItem: () => { throw new Error('Denied') } })
+  expect(readRpcUrls()).toEqual({})
+})
+
+it('configures HTTP transports for Blue markets and keeps injected wallets available without a project ID', async () => {
+  vi.stubEnv('VITE_WALLETCONNECT_PROJECT_ID', '')
+  vi.stubGlobal('localStorage', { getItem: () => '{"chain-1":"https://rpc.example.test"}' })
+  const { getChainAddresses } = await import('@morpho-org/blue-sdk')
+  const { chains, config } = await import('./wagmi')
+  expect(config.connectors.map((connector) => connector.id)).toContain('injected')
+  expect(config.connectors.map((connector) => connector.id)).not.toContain('walletConnect')
+  for (const chain of chains) {
+    expect(getChainAddresses(chain.id).bundler3.generalAdapter1).toBeTruthy()
+    const client = config.getClient({ chainId: chain.id })
+    expect(client.transport.type).toBe('http')
+    expect(client.transport.url).toBe(chain.id === 1 ? 'https://rpc.example.test' : chain.rpcUrls.default.http[0])
+  }
+})

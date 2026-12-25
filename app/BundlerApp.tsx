@@ -1,49 +1,28 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  createPublicClient,
-  createWalletClient,
-  custom,
   encodeFunctionData,
   formatUnits,
   isAddress,
   numberToHex,
   parseAbi,
   parseUnits,
-  type Address,
   type Hex,
 } from 'viem'
-
-import { AccrualPosition, getChainAddresses, type Market } from '@morpho-org/blue-sdk'
-import { fetchMarket, fetchPosition, fetchToken, fetchUser, getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
-
+import { getChainAddresses } from '@morpho-org/blue-sdk'
+import { getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
 import {
-  buildMarketId,
-  buildMorphoBundlerDepositPlan,
-  buildMorphoBundlerRedeemPlan,
-  computeMaxSharePriceE27,
-  computeMinSharePriceE27,
   type DepositFlashAssetKind,
-  type MarketParams,
-  type MorphoBundlerDepositAssetRoute,
-  type MorphoBundlerDepositPlan,
-  type MorphoBundlerRedeemPlan,
   type RedeemFlashAssetKind,
-  quoteDepositAssetOutFromLoanToken,
   type RepayMode,
   requiredLoanTokenForDepositAssetOut,
 } from '../sdk/morphoBundlerOfficial.js'
 import {
   SUPPORTED_LITE_PSM_ROUTES,
-  buildPsmAwareDepositActions,
   encodeBundlerExecutionRequest,
-  findSupportedLitePsmRouteConfig,
   isMorphoAuthorizationAction,
-  litePsmWrapperViewAbi,
-  resolveDepositAssetRoute,
-  type BundlerExecutionPlan,
   type BundlerExecutionAction,
   type SupportedLitePsmRouteConfig,
-} from './depositFunding.js'
+} from '@/lib/leverage/depositFunding'
 import { MarketSelector } from './MarketSelector.js'
 import {
   discoverErc4626MarketsOnChain,
@@ -51,37 +30,50 @@ import {
   type DiscoveredVaultMarket,
   type MorphoChainInfo,
   supportsLocalMorphoChain,
-} from './morphoMarketDiscovery.js'
-
-type Eip1193Provider = {
-  isMetaMask?: boolean
-  isOkxWallet?: boolean
-  isOKExWallet?: boolean
-  isCoinbaseWallet?: boolean
-  isRabby?: boolean
-  providers?: Eip1193Provider[]
-  on?: (event: string, listener: (...args: any[]) => void) => void
-  removeListener?: (event: string, listener: (...args: any[]) => void) => void
-  request: (args: { method: string; params?: unknown[] | object }) => Promise<any>
-}
-
-type WindowWithWallets = Window & {
-  ethereum?: Eip1193Provider
-  okxwallet?: Eip1193Provider | { ethereum?: Eip1193Provider }
-}
-
-type Eip6963ProviderDetail = {
-  info?: {
-    name?: string
-  }
-  provider?: Eip1193Provider
-}
-
-type ProviderOption = {
-  id: string
-  label: string
-  provider: Eip1193Provider
-}
+} from '@/morphoMarketDiscovery'
+import { useAccount, useChainId, usePublicClient, useWalletClient } from 'wagmi'
+import { useAccountModal, useConnectModal } from '@rainbow-me/rainbowkit'
+import { Link } from 'react-router'
+import { ChainSwitcher } from '@/components/layout/ChainSwitcher'
+import {
+  type BuilderMode,
+  type BaseSnapshot,
+  type VaultSnapshot,
+  type ResolvedDepositSizing,
+  type DepositConstraintPreview,
+  type ResolvedDepositStrategy,
+} from '@/lib/leverage/types'
+import {
+  parseMarketParams,
+  parseOptionalMarketId,
+  parseOptionalTokenAmount,
+  describeDepositAssetRoute,
+  formatPercent,
+  formatWadPercent,
+  formatFactor,
+  parseBps,
+  assertAddress,
+  stringifyForDisplay,
+} from '@/lib/leverage/utils'
+import {
+  loadCustomLitePsmRoutes,
+  persistCustomLitePsmRoutes,
+  buildCustomLitePsmRouteKey,
+  upsertCustomLitePsmRoute,
+  formatLitePsmRouteConfig,
+} from '@/lib/leverage/customRoutes'
+import { previewDepositConstraints } from '@/lib/leverage/risk'
+import { prepareBundle } from '@/lib/leverage/prepareBundle'
+import { resolveDepositStrategy } from '@/lib/leverage/strategy'
+import { fetchBaseSnapshot, fetchMarketConfigById, fetchVaultSnapshot } from '@/lib/leverage/snapshots'
+import {
+  resolveDepositSizing,
+  readWithdrawShares,
+  getRedeemFlashLoanTargetAssets,
+  resolveRedeemSizing,
+} from '@/lib/leverage/sizing'
+import { buildBundleDraft } from '@/lib/leverage/draft'
+import './styles.css'
 
 type StatusTone = 'idle' | 'success' | 'error'
 
@@ -90,187 +82,7 @@ type StatusMessage = {
   text: string
 }
 
-type BuilderMode = 'redeem' | 'deposit'
-
-type BaseSnapshot = {
-  marketId: Hex
-  market: Market
-  accrualPosition: AccrualPosition
-  marketParams: MarketParams
-  borrowShares: bigint
-  borrowAssets: bigint
-  collateral: bigint
-  estimatedFullRepayAssets: bigint
-  morphoNonce: bigint
-  isBundlerAuthorized: boolean
-  bundler3: Address
-  generalAdapter1: Address
-  loanTokenSymbol: string
-  collateralTokenSymbol: string
-  loanTokenDecimals: number
-  collateralTokenDecimals: number
-  maxFlashLoanAssets: bigint
-  maxWrappedFlashLoanShares: bigint
-  marketBorrowLiquidityAssets: bigint
-  walletLoanTokenBalance: bigint
-  walletLoanTokenAllowanceToAdapter: bigint
-}
-
-type VaultSnapshot = {
-  asset: Address | null
-  assetSymbol: string | null
-  assetDecimals: number | null
-  depositAssetRoute: MorphoBundlerDepositAssetRoute | null
-  previewRedeemAssets: bigint
-  redeemShares: bigint
-  previewDepositShares: bigint
-  depositAssets: bigint
-  wrappedFlashLoanTargetAssets: bigint
-  wrappedFlashLoanRequestedShares: bigint
-  wrappedFlashLoanShares: bigint
-  wrappedFlashLoanRedeemAssets: bigint
-  wrappedFlashLoanRepaymentAssets: bigint
-}
-
-type ResolvedMarketConfig = {
-  marketId: Hex
-  marketParams: MarketParams
-  loanTokenDecimals: number
-  collateralTokenDecimals: number
-}
-
-type RedeemExecutionPreview = {
-  kind: 'redeem'
-  repayAssets: bigint
-  repayShares: bigint
-  requestedWithdrawCollateral: bigint
-  maxSafeWithdrawAfterRepay: bigint | undefined
-  afterRepayPosition: AccrualPosition
-  afterWithdrawPosition: AccrualPosition | null
-  withdrawError: string | null
-  loopIterations?: number
-  netLoanTokenOut?: bigint
-  usedLoop?: boolean
-}
-
-type DepositExecutionPreview = {
-  kind: 'deposit'
-  flashAssetKind: DepositFlashAssetKind
-  walletAssetsIn: bigint
-  currentBorrowAssets: bigint
-  targetDepositAssets: bigint
-  targetBorrowAssets: bigint
-  flashAssets: bigint
-  flashLoanCollateralAssets: bigint
-  flashLoanRepaymentAssets: bigint
-  initialDepositAssets: bigint
-  totalDepositAssets: bigint
-  previewDepositShares: bigint
-  suppliedCollateralAssets: bigint
-  additionalBorrowAssets: bigint
-  maxSafeBorrowAfterInitialDeposit: bigint
-  callbackBorrowLiquidityAfterFlash: bigint
-  maxTargetBorrowAssetsAfterConstraints: bigint
-  finalBorrowAssets: bigint
-  netLoanTokenOut: bigint
-  finalPosition: AccrualPosition
-  loopEnabled: boolean
-  iterationCount: number
-  iterations: Array<{
-    index: number
-    depositAssets: bigint
-    borrowAssets: bigint
-    loanTokenBalanceAfter: bigint
-  }>
-  completed: boolean
-  message?: string
-}
-
-type DepositAutoLeveragePoint = {
-  flashAssets: bigint
-  targetBorrowAssets: bigint
-  totalDepositAssets: bigint
-  utilizationAfter: bigint
-  previewDepositShares: bigint
-}
-
-type DepositRiskConstraints = {
-  maxLtvAfter?: bigint
-  minHealthAfter?: bigint
-}
-
-type ResolvedDepositSizing = {
-  flashAssetKind: DepositFlashAssetKind
-  walletAssets: bigint
-  flashAssets: bigint
-  flashLoanCollateralAssets: bigint
-  flashLoanRepaymentAssets: bigint
-  flashAssetDecimals: number
-  flashAssetSymbol: string
-  maxFlashAssetsAvailable: bigint
-  totalDepositAssets: bigint
-  requiredLoanTokenForDeposit: bigint
-  finalBorrowAssets: bigint
-  targetBorrowAssets: bigint
-  autoDerivedWalletAssets: boolean
-  autoDerivedFlashAssets: boolean
-  autoDerivedTotalDepositAssets: boolean
-}
-
-type DepositConstraintPreview = {
-  maxTargetBorrowAssetsAtCurrentFlash: bigint
-  maxFlashAssetsAtCurrentTarget: bigint
-  maxSafeBorrowAfterInitialDeposit: bigint
-  callbackBorrowLiquidityAfterFlash: bigint
-  marketBorrowLiquidityAssets: bigint
-}
-
-type ResolvedDepositStrategy = {
-  requestedSizing: ResolvedDepositSizing
-  solvedSizing: ResolvedDepositSizing
-  requestedPlan: Awaited<ReturnType<typeof buildMorphoBundlerDepositPlan>>
-  solvedPlan: Awaited<ReturnType<typeof buildMorphoBundlerDepositPlan>>
-  autoAdjustedFlashAssets: boolean
-  autoAdjustmentMessage?: string
-}
-
-type ExecutionPreview = RedeemExecutionPreview | DepositExecutionPreview
-
-
-type DraftState = {
-  error: string
-  plan:
-    | BundlerExecutionPlan<MorphoBundlerRedeemPlan>
-    | BundlerExecutionPlan<MorphoBundlerDepositPlan>
-    | null
-  warnings: string[]
-  authorizationDeadline?: bigint
-  withdrawShares?: bigint
-  minVaultSharePriceE27?: bigint
-  maxVaultSharePriceE27?: bigint
-  expectedRepayAssets?: bigint
-  expectedBorrowAssets?: bigint
-  targetBorrowAssets?: bigint
-  previewAssets?: bigint
-  previewShares?: bigint
-  estimatedNetAssets?: bigint
-  walletAssetsIn?: bigint
-  executionPreview?: ExecutionPreview
-}
-
-const erc4626InspectorAbi = parseAbi([
-  'function previewDeposit(uint256 assets) view returns (uint256 shares)',
-  'function previewMint(uint256 shares) view returns (uint256 assets)',
-  'function previewRedeem(uint256 shares) view returns (uint256 assets)',
-  'function previewWithdraw(uint256 assets) view returns (uint256 shares)',
-  'function asset() view returns (address)',
-])
-
-const erc20BalanceOfAbi = parseAbi(['function balanceOf(address) view returns (uint256)'])
-const erc20AllowanceAbi = parseAbi(['function allowance(address owner,address spender) view returns (uint256)'])
 const erc20ApproveAbi = parseAbi(['function approve(address spender,uint256 amount) returns (bool)'])
-const erc20MetadataAbi = parseAbi(['function symbol() view returns (string)', 'function decimals() view returns (uint8)'])
-const CUSTOM_LITE_PSM_ROUTES_STORAGE_KEY = 'morpho4626.custom-lite-psm-routes.v1'
 
 const defaultStatus: StatusMessage = {
   tone: 'idle',
@@ -278,10 +90,13 @@ const defaultStatus: StatusMessage = {
 }
 
 export function BundlerApp() {
-  const [providers, setProviders] = useState<ProviderOption[]>([])
-  const [selectedProviderId, setSelectedProviderId] = useState<string>('')
-  const [account, setAccount] = useState<Address | ''>('')
-  const [chainId, setChainId] = useState<number>(1)
+  const { address: account = '', chainId: walletChainId } = useAccount()
+  const selectedChainId = useChainId()
+  const chainId = walletChainId ?? selectedChainId
+  const publicClient = usePublicClient({ chainId })
+  const { data: walletClient } = useWalletClient({ chainId })
+  const { openConnectModal } = useConnectModal()
+  const { openAccountModal } = useAccountModal()
   const [status, setStatus] = useState<StatusMessage>(defaultStatus)
   const [lastTxHash, setLastTxHash] = useState<string>('')
   const [refreshingSnapshot, setRefreshingSnapshot] = useState<boolean>(false)
@@ -322,7 +137,6 @@ export function BundlerApp() {
   const [repayMode, setRepayMode] = useState<RepayMode>('full-shares')
   const [redeemFlashAssetKind, setRedeemFlashAssetKind] = useState<RedeemFlashAssetKind>('loan-token')
   const [depositFlashAssetKind, setDepositFlashAssetKind] = useState<DepositFlashAssetKind>('loan-token')
-  const [flashAssets, setFlashAssets] = useState<string>('0')
   const [depositFlashLoanAssets, setDepositFlashLoanAssets] = useState<string>('')
   const [depositWalletAssets, setDepositWalletAssets] = useState<string>('')
   const [depositFinalAmount, setDepositFinalAmount] = useState<string>('')
@@ -338,10 +152,7 @@ export function BundlerApp() {
   const [authorizationDeadlineMinutes, setAuthorizationDeadlineMinutes] = useState<string>('30')
   const [autoRevoke, setAutoRevoke] = useState<boolean>(true)
 
-  const [redeemMaxLtvAfter, setRedeemMaxLtvAfter] = useState<string>('')
-  const [redeemMinHealthAfter, setRedeemMinHealthAfter] = useState<string>('')
 
-  const selectedProvider = providers.find((provider) => provider.id === selectedProviderId) ?? null
   const currentMorphoChain = morphoChains.find((chain) => chain.id === chainId) ?? null
   const isChainSupportedLocally = supportsLocalMorphoChain(chainId)
   const isCurrentChainSupported = currentMorphoChain ? isChainSupportedLocally : morphoChainsError ? isChainSupportedLocally : false
@@ -351,11 +162,10 @@ export function BundlerApp() {
     discoveredVaultMarkets.find((market) => market.marketId.toLowerCase() === marketIdInput.trim().toLowerCase())?.marketId ?? ''
   const activeDepositAssetRoute = builderMode === 'deposit' ? vaultSnapshot?.depositAssetRoute ?? null : null
   const activeDepositAssetSymbol = vaultSnapshot?.assetSymbol ?? 'Vault asset'
-  const activeDepositAssetDecimals = vaultSnapshot?.assetDecimals ?? Number(loanTokenDecimals)
   const currentChainLabel = currentMorphoChain
     ? `${currentMorphoChain.network} (${currentMorphoChain.currency})`
     : `Chain ${chainId}`
-  const marketSelectorHelperText = !selectedProvider
+  const marketSelectorHelperText = !publicClient
     ? 'Connect a wallet to optionally discover markets, or paste a Market ID below and let Market Config auto-fill.'
     : !isCurrentChainSupported
       ? currentMorphoChain
@@ -496,57 +306,8 @@ export function BundlerApp() {
         return { result: null, error: '' }
       }
 
-      const requestedSizing = resolvedDepositStrategy.result.requestedSizing
-      const plan = resolvedDepositStrategy.result.requestedPlan
-
-      if (depositFlashAssetKind === 'vault-shares') {
-        const executableShareFlash =
-          resolvedDepositStrategy.result.autoAdjustedFlashAssets
-            ? resolvedDepositStrategy.result.solvedSizing.flashAssets
-            : requestedSizing.flashAssets
-
-        return {
-          result: {
-            maxTargetBorrowAssetsAtCurrentFlash: plan.summary.maxTargetBorrowAssetsAfterConstraints,
-            maxFlashAssetsAtCurrentTarget: executableShareFlash,
-            maxSafeBorrowAfterInitialDeposit: plan.summary.maxSafeBorrowAfterInitialDeposit,
-            callbackBorrowLiquidityAfterFlash: plan.summary.callbackBorrowLiquidityAfterFlash,
-            marketBorrowLiquidityAssets: baseSnapshot.marketBorrowLiquidityAssets,
-          },
-          error: '',
-        }
-      }
-
-      const currentBorrowAssets = baseSnapshot.borrowAssets
-      const additionalBorrowTarget =
-        requestedSizing.targetBorrowAssets > currentBorrowAssets
-          ? requestedSizing.targetBorrowAssets - currentBorrowAssets
-          : 0n
-      const maxFlashByCallback =
-        additionalBorrowTarget > baseSnapshot.marketBorrowLiquidityAssets || additionalBorrowTarget > baseSnapshot.maxFlashLoanAssets
-          ? 0n
-          : baseSnapshot.maxFlashLoanAssets - additionalBorrowTarget
-      const maxFlashByRepayment = additionalBorrowTarget
-      const maxFlashByDepositSize = requiredLoanTokenForDepositAssetOut({
-        route: vaultSnapshot.depositAssetRoute,
-        depositAssetAmount: requestedSizing.totalDepositAssets,
-      })
-      const maxFlashAssetsAtCurrentTarget =
-        requestedSizing.targetBorrowAssets > plan.summary.maxSafeBorrowAfterInitialDeposit
-          ? 0n
-          : minBigInt(
-              minBigInt(maxFlashByCallback, maxFlashByRepayment),
-              minBigInt(maxFlashByDepositSize, baseSnapshot.maxFlashLoanAssets),
-            )
-
       return {
-        result: {
-          maxTargetBorrowAssetsAtCurrentFlash: plan.summary.maxTargetBorrowAssetsAfterConstraints,
-          maxFlashAssetsAtCurrentTarget,
-          maxSafeBorrowAfterInitialDeposit: plan.summary.maxSafeBorrowAfterInitialDeposit,
-          callbackBorrowLiquidityAfterFlash: plan.summary.callbackBorrowLiquidityAfterFlash,
-          marketBorrowLiquidityAssets: baseSnapshot.marketBorrowLiquidityAssets,
-        },
+        result: previewDepositConstraints(resolvedDepositStrategy.result, baseSnapshot, vaultSnapshot.depositAssetRoute),
         error: '',
       }
     } catch (error) {
@@ -569,39 +330,6 @@ export function BundlerApp() {
   ])
   const activeDepositStrategy = resolvedDepositStrategy.result
   const activeDepositSizing = activeDepositStrategy?.solvedSizing ?? resolvedDepositSizing.result
-
-  useEffect(() => {
-    const syncProviders = () => {
-      const detectedProviders = detectInjectedProviders()
-      setProviders((currentProviders) => mergeProviderOptions(currentProviders, detectedProviders))
-    }
-
-    syncProviders()
-
-    const intervalId = window.setInterval(syncProviders, 1000)
-    const timeoutId = window.setTimeout(() => window.clearInterval(intervalId), 15000)
-    const handleProviderInitialized = () => syncProviders()
-    const handleEip6963Announcement = (event: Event) => {
-      const detail = (event as CustomEvent<Eip6963ProviderDetail>).detail
-      const provider = detail?.provider
-      if (!provider) return
-
-      setProviders((currentProviders) =>
-        mergeProviderOptions(currentProviders, [buildProviderOption(provider, detail.info?.name)]),
-      )
-    }
-
-    window.addEventListener('ethereum#initialized', handleProviderInitialized as EventListener)
-    window.addEventListener('eip6963:announceProvider', handleEip6963Announcement as EventListener)
-    window.dispatchEvent(new Event('eip6963:requestProvider'))
-
-    return () => {
-      window.clearInterval(intervalId)
-      window.clearTimeout(timeoutId)
-      window.removeEventListener('ethereum#initialized', handleProviderInitialized as EventListener)
-      window.removeEventListener('eip6963:announceProvider', handleEip6963Announcement as EventListener)
-    }
-  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -629,45 +357,16 @@ export function BundlerApp() {
   }, [customLitePsmRoutes])
 
   useEffect(() => {
-    if (!providers[0]) {
-      if (selectedProviderId) setSelectedProviderId('')
-      return
-    }
-
-    if (!providers.some((provider) => provider.id === selectedProviderId)) {
-      setSelectedProviderId(providers[0].id)
-    }
-  }, [providers, selectedProviderId])
+    setStatus(account ? { tone: 'success', text: 'Wallet connected. Select a market to load your position.' } : defaultStatus)
+    setLastTxHash('')
+    setBaseSnapshot(null)
+    setVaultSnapshot(null)
+    setLastTypedDataJson('')
+    setLastSignedRequestJson('')
+  }, [account, chainId])
 
   useEffect(() => {
-    if (!selectedProvider) return
-
-    const handleAccountsChanged = (accounts: string[]) => {
-      const nextAccount = accounts[0]
-      setAccount(nextAccount && isAddress(nextAccount) ? nextAccount : '')
-      setLastTxHash('')
-    }
-
-    const handleChainChanged = (nextChainIdHex: string) => {
-      setChainId(Number.parseInt(nextChainIdHex, 16))
-    }
-
-    selectedProvider.provider.on?.('accountsChanged', handleAccountsChanged)
-    selectedProvider.provider.on?.('chainChanged', handleChainChanged)
-
-    return () => {
-      selectedProvider.provider.removeListener?.('accountsChanged', handleAccountsChanged)
-      selectedProvider.provider.removeListener?.('chainChanged', handleChainChanged)
-    }
-  }, [selectedProvider])
-
-  useEffect(() => {
-    if (!selectedProvider || !account) return
-    void refreshWalletChain(selectedProvider.provider, setChainId)
-  }, [selectedProvider, account])
-
-  useEffect(() => {
-    if (!selectedProvider || !isCurrentChainSupported) {
+    if (!publicClient || !isCurrentChainSupported) {
       setDiscoveringMarkets(false)
       setDiscoveredMarketsError('')
       setDiscoveredVaultMarkets([])
@@ -683,10 +382,10 @@ export function BundlerApp() {
     setDiscoveredMarketsError('')
     setDiscoveredMarketsChainId(null)
     setResolvedMarketIdInput('')
-  }, [selectedProvider, isCurrentChainSupported, discoveredMarketsChainId, chainId, customLitePsmRoutes])
+  }, [publicClient, isCurrentChainSupported, discoveredMarketsChainId, chainId, customLitePsmRoutes])
 
   useEffect(() => {
-    if (!selectedProvider || !account || !isCurrentChainSupported) {
+    if (!publicClient || !account || !isCurrentChainSupported) {
       setBaseSnapshot(null)
       setSnapshotError(
         account
@@ -722,7 +421,7 @@ export function BundlerApp() {
 
     void refreshBaseSnapshot()
   }, [
-    selectedProvider,
+    publicClient,
     account,
     isCurrentChainSupported,
     currentMorphoChain,
@@ -739,7 +438,7 @@ export function BundlerApp() {
   ])
 
   useEffect(() => {
-    if (!selectedProvider || !isCurrentChainSupported) {
+    if (!publicClient || !isCurrentChainSupported) {
       setResolvingMarketConfig(false)
       setMarketConfigError('')
       setResolvedMarketIdInput('')
@@ -773,7 +472,7 @@ export function BundlerApp() {
       void (async () => {
         try {
           const config = await fetchMarketConfigById({
-            provider: selectedProvider.provider,
+            client: publicClient,
             marketId: parsedMarketId,
             chainId,
           })
@@ -803,10 +502,10 @@ export function BundlerApp() {
       cancelled = true
       window.clearTimeout(timeoutId)
     }
-  }, [selectedProvider, isCurrentChainSupported, chainId, marketIdInput])
+  }, [publicClient, isCurrentChainSupported, chainId, marketIdInput])
 
   useEffect(() => {
-    if (!selectedProvider || !account || !isCurrentChainSupported) {
+    if (!publicClient || !account || !isCurrentChainSupported) {
       setVaultSnapshot(null)
       setVaultError('')
       return
@@ -862,7 +561,7 @@ export function BundlerApp() {
     }
   }, [
     builderMode,
-    selectedProvider,
+    publicClient,
     account,
     isCurrentChainSupported,
     customLitePsmRoutes,
@@ -872,7 +571,7 @@ export function BundlerApp() {
     redeemFlashAssetKind,
     repayAssets,
     flashBufferBps,
-    resolvedDepositSizing.result,
+    resolvedDepositSizing.result?.totalDepositAssets,
     withdrawAllCollateral,
     withdrawCollateralAssets,
     collateralTokenDecimals,
@@ -884,538 +583,40 @@ export function BundlerApp() {
   ])
 
   // Compute redeem sizing from user-entered repay / withdraw amounts
-  const redeemSizing = useMemo<{
-    resolvedRepayMode: RepayMode
-    resolvedRepayAssets: bigint
-    resolvedFlashAssets: bigint
-    resolvedFlashLoanTokenAssets: bigint
-    resolvedFlashRepaymentAssets: bigint
-    resolvedFlashAssetDecimals: number
-    resolvedFlashAssetSymbol: string
-    maxFlashAssetsAvailable: bigint
-    resolvedWithdrawAll: boolean
-    maxSafeWithdrawAfterRepay: bigint | null
-    ltvAfter: bigint | null
-    healthAfter: bigint | null
-    error: string
-  }>(() => {
-    const empty = {
-      resolvedRepayMode: 'full-shares' as RepayMode,
-      resolvedRepayAssets: 0n,
-      resolvedFlashAssets: 0n,
-      resolvedFlashLoanTokenAssets: 0n,
-      resolvedFlashRepaymentAssets: 0n,
-      resolvedFlashAssetDecimals: Number(loanTokenDecimals),
-      resolvedFlashAssetSymbol: 'Flash asset',
-      maxFlashAssetsAvailable: 0n,
-      resolvedWithdrawAll: true,
-      maxSafeWithdrawAfterRepay: null,
-      ltvAfter: null,
-      healthAfter: null,
-      error: '',
-    }
-    if (builderMode !== 'redeem' || !baseSnapshot) return empty
-    try {
-      const requestedRepay = resolveRequestedRedeemRepay({
-        snapshot: baseSnapshot,
-        repayAssets,
-      })
-      const repayValue = requestedRepay.repayAssets
-      const resolvedRepayMode = requestedRepay.repayMode
-      const flashLoanTargetAssets = getRedeemFlashLoanTargetAssets({
-        snapshot: baseSnapshot,
-        repayAssets,
-        flashBufferBps,
-      })
+  const redeemSizing = useMemo(() => resolveRedeemSizing({
+    builderMode, baseSnapshot, vaultSnapshot, repayAssets,
+    withdrawCollateralAssets, flashBufferBps, redeemFlashAssetKind, loanTokenDecimals,
+  }), [builderMode, baseSnapshot, vaultSnapshot, repayAssets, withdrawCollateralAssets, flashBufferBps, redeemFlashAssetKind, loanTokenDecimals])
 
-      let resolvedFlashAssets = 0n
-      let resolvedFlashLoanTokenAssets = 0n
-      let resolvedFlashRepaymentAssets = 0n
-      let resolvedFlashAssetDecimals = baseSnapshot.loanTokenDecimals
-      let resolvedFlashAssetSymbol = baseSnapshot.loanTokenSymbol
-      let maxFlashAssetsAvailable = baseSnapshot.maxFlashLoanAssets
-
-      if (redeemFlashAssetKind === 'vault-shares') {
-        resolvedFlashAssetDecimals = baseSnapshot.collateralTokenDecimals
-        resolvedFlashAssetSymbol = baseSnapshot.collateralTokenSymbol
-        maxFlashAssetsAvailable = baseSnapshot.maxWrappedFlashLoanShares
-
-        if (!vaultSnapshot) {
-          throw new Error('Vault wrapped-flash preview is not ready yet.')
-        }
-        if (vaultSnapshot.wrappedFlashLoanTargetAssets !== flashLoanTargetAssets) {
-          throw new Error('Vault wrapped-flash preview is updating. Please wait a moment and retry.')
-        }
-
-        resolvedFlashAssets = vaultSnapshot.wrappedFlashLoanShares
-        resolvedFlashLoanTokenAssets = vaultSnapshot.wrappedFlashLoanRedeemAssets
-        resolvedFlashRepaymentAssets = vaultSnapshot.wrappedFlashLoanRepaymentAssets
-      } else {
-        resolvedFlashAssets = clampFlashAssets(flashLoanTargetAssets, baseSnapshot.maxFlashLoanAssets)
-        resolvedFlashLoanTokenAssets = resolvedFlashAssets
-        resolvedFlashRepaymentAssets = resolvedFlashAssets
-      }
-
-      // Simulate position after repay to get max safe withdraw
-      let afterRepayPosition: AccrualPosition
-      if (resolvedRepayMode === 'full-shares') {
-        afterRepayPosition = baseSnapshot.accrualPosition.repay(0n, baseSnapshot.borrowShares).position
-      } else if (repayValue > 0n) {
-        afterRepayPosition = baseSnapshot.accrualPosition.repay(repayValue, 0n).position
-      } else {
-        afterRepayPosition = baseSnapshot.accrualPosition
-      }
-
-      const rawMax = afterRepayPosition.withdrawableCollateral ?? 0n
-      const maxSafeWithdrawAfterRepay = rawMax < baseSnapshot.collateral ? rawMax : baseSnapshot.collateral
-
-      // Parse withdraw input — empty means full collateral
-      const withdrawInput = withdrawCollateralAssets.trim()
-      const withdrawValue = withdrawInput === ''
-        ? baseSnapshot.collateral
-        : parseUnits(withdrawInput, baseSnapshot.collateralTokenDecimals)
-      const resolvedWithdrawAll = withdrawValue >= baseSnapshot.collateral
-
-      // Compute LTV / health after repay + withdraw
-      let ltvAfter: bigint | null = null
-      let healthAfter: bigint | null = null
-      try {
-        if (resolvedRepayMode === 'full-shares' && resolvedWithdrawAll) {
-          ltvAfter = 0n
-          healthAfter = null
-        } else if (withdrawValue > 0n && withdrawValue <= baseSnapshot.collateral) {
-          const afterWithdraw = afterRepayPosition.withdrawCollateral(withdrawValue)
-          ltvAfter = afterWithdraw.ltv ?? null
-          healthAfter = afterWithdraw.healthFactor ?? null
-        } else {
-          ltvAfter = afterRepayPosition.ltv ?? null
-          healthAfter = afterRepayPosition.healthFactor ?? null
-        }
-      } catch { /* leave null */ }
-
-      return {
-        resolvedRepayMode,
-        resolvedRepayAssets: repayValue,
-        resolvedFlashAssets,
-        resolvedFlashLoanTokenAssets,
-        resolvedFlashRepaymentAssets,
-        resolvedFlashAssetDecimals,
-        resolvedFlashAssetSymbol,
-        maxFlashAssetsAvailable,
-        resolvedWithdrawAll,
-        maxSafeWithdrawAfterRepay,
-        ltvAfter,
-        healthAfter,
-        error: '',
-      }
-    } catch (error) {
-      return { ...empty, error: error instanceof Error ? error.message : 'Failed to compute redeem sizing.' }
-    }
-  }, [builderMode, baseSnapshot, vaultSnapshot, repayAssets, withdrawCollateralAssets, flashBufferBps, redeemFlashAssetKind, loanTokenDecimals])
-
-  // Sync auto-computed flash / repayMode / withdrawAll into state
+  // Sync auto-computed repayMode / withdrawAll into state
   useEffect(() => {
     if (builderMode !== 'redeem') return
-    const next = formatUnits(redeemSizing.resolvedFlashAssets, redeemSizing.resolvedFlashAssetDecimals)
-    setFlashAssets((v) => (v === next ? v : next))
     setRepayMode(redeemSizing.resolvedRepayMode)
     setWithdrawAllCollateral(redeemSizing.resolvedWithdrawAll)
   }, [
     builderMode,
-    redeemSizing.resolvedFlashAssets,
-    redeemSizing.resolvedFlashAssetDecimals,
     redeemSizing.resolvedRepayMode,
     redeemSizing.resolvedWithdrawAll,
   ])
 
-  const draft = useMemo<DraftState>(() => {
-    try {
-      if (!account) {
-        return { error: 'Connect a wallet to build the bundle.', plan: null, warnings: [] }
-      }
-      if (!isCurrentChainSupported) {
-        return {
-          error: currentMorphoChain
-            ? 'The current chain is not supported by the installed Morpho SDK.'
-            : morphoChainsError || 'Switch to a Morpho-supported chain to build the bundle.',
-          plan: null,
-          warnings: [],
-        }
-      }
-      if (!baseSnapshot) {
-        return { error: snapshotError || 'Refresh the onchain snapshot first.', plan: null, warnings: [] }
-      }
-      if (builderMode === 'deposit' && resolvedDepositSizing.error) {
-        return {
-          error: resolvedDepositSizing.error,
-          plan: null,
-          warnings: [],
-        }
-      }
-      if (builderMode === 'deposit' && resolvedDepositStrategy.error) {
-        return {
-          error: resolvedDepositStrategy.error,
-          plan: null,
-          warnings: [],
-        }
-      }
-      if (!vaultSnapshot) {
-        return { error: vaultError || 'Vault preview is not ready yet.', plan: null, warnings: [] }
-      }
-
-      const marketParams = parseMarketParams({ loanToken, collateralToken, oracle, irm, lltv })
-      const vault = assertAddress(vaultAddress)
-      const redeemVaultSnapshot = builderMode === 'redeem' ? vaultSnapshot : null
-      const depositVaultSnapshot = builderMode === 'deposit' ? vaultSnapshot : null
-      const redeemFlashAssetsValue = builderMode === 'redeem' ? redeemSizing.resolvedFlashAssets : 0n
-      if (builderMode === 'redeem') {
-        const maxAvailableFlashAssets =
-          redeemFlashAssetKind === 'vault-shares'
-            ? baseSnapshot.maxWrappedFlashLoanShares
-            : baseSnapshot.maxFlashLoanAssets
-        const flashAssetDecimals =
-          redeemFlashAssetKind === 'vault-shares'
-            ? baseSnapshot.collateralTokenDecimals
-            : baseSnapshot.loanTokenDecimals
-        const flashAssetSymbol =
-          redeemFlashAssetKind === 'vault-shares'
-            ? baseSnapshot.collateralTokenSymbol
-            : baseSnapshot.loanTokenSymbol
-
-        if (redeemFlashAssetsValue > maxAvailableFlashAssets) {
-          throw new Error(
-            `Requested flash assets exceed Morpho's available flash-loan liquidity. Max available is ${formatUnits(
-              maxAvailableFlashAssets,
-              flashAssetDecimals,
-            )} ${flashAssetSymbol}.`,
-          )
-        }
-      }
-      const authorizationDeadline =
-        BigInt(Math.floor(Date.now() / 1000)) +
-        BigInt(parseUnsignedInt(authorizationDeadlineMinutes, 'Authorization deadline')) * 60n
-
-      if (builderMode === 'redeem') {
-        if (!redeemVaultSnapshot?.asset || redeemVaultSnapshot.asset.toLowerCase() !== marketParams.loanToken.toLowerCase()) {
-          throw new Error('Redeem currently supports only ERC-4626 vaults whose asset matches the Morpho loan token.')
-        }
-        if (vault.toLowerCase() !== marketParams.collateralToken.toLowerCase()) {
-          throw new Error('Redeem requires the selected vault address to match the Morpho collateral token.')
-        }
-
-        const resolvedRepayMode = redeemSizing.resolvedRepayMode
-        const repayAssetsValue =
-          resolvedRepayMode === 'exact-assets' ? redeemSizing.resolvedRepayAssets : undefined
-        const withdrawShares = readWithdrawShares({
-          withdrawAllCollateral,
-          withdrawCollateralAssets,
-          collateralTokenDecimals,
-          collateralFromSnapshot: baseSnapshot.collateral,
-        })
-
-        if (!withdrawShares || withdrawShares <= 0n) {
-          throw new Error('Withdraw collateral assets must be greater than zero.')
-        }
-        if (withdrawShares > baseSnapshot.collateral) {
-          throw new Error('Withdraw collateral assets exceed the current Morpho collateral balance.')
-        }
-
-        const expectedRepayAssets = redeemSizing.resolvedRepayAssets
-        const minVaultSharePriceE27 = computeMinSharePriceE27({
-          shares: withdrawShares,
-          previewAssets: redeemVaultSnapshot!.previewRedeemAssets,
-          slippageBps: parseBps(redeemSlippageBps),
-        })
-        const flashLoanMinSharePriceE27 =
-          redeemFlashAssetKind === 'vault-shares' && redeemFlashAssetsValue > 0n
-            ? computeMinSharePriceE27({
-                shares: redeemFlashAssetsValue,
-                previewAssets: redeemSizing.resolvedFlashLoanTokenAssets,
-                slippageBps: parseBps(redeemSlippageBps),
-              })
-            : undefined
-        const flashLoanMaxSharePriceE27 =
-          redeemFlashAssetKind === 'vault-shares' && redeemFlashAssetsValue > 0n
-            ? computeMaxSharePriceE27({
-                assets: redeemSizing.resolvedFlashRepaymentAssets,
-                previewShares: redeemFlashAssetsValue,
-                slippageBps: parseBps(redeemSlippageBps),
-              })
-            : undefined
-
-        const rawPlan = buildMorphoBundlerRedeemPlan({
-          chainId,
-          account: assertAddress(account),
-          marketParams,
-          vault,
-          flashAssets: redeemFlashAssetsValue,
-          flashAssetKind: redeemFlashAssetKind,
-          flashLoanRedeemAssets:
-            redeemFlashAssetKind === 'vault-shares'
-              ? redeemSizing.resolvedFlashLoanTokenAssets
-              : undefined,
-          flashLoanRepaymentAssets:
-            redeemFlashAssetKind === 'vault-shares'
-              ? redeemSizing.resolvedFlashRepaymentAssets
-              : undefined,
-          flashLoanMinSharePriceE27,
-          flashLoanMaxSharePriceE27,
-          repayMode: resolvedRepayMode,
-          repayAssets: repayAssetsValue,
-          withdrawCollateralAssets: withdrawShares,
-          minVaultSharePriceE27,
-          authorizationNonce: baseSnapshot.morphoNonce,
-          authorizationDeadline,
-          autoRevoke,
-          skipInitialAuthorization: baseSnapshot.isBundlerAuthorized,
-          accrualPosition: baseSnapshot.accrualPosition,
-          previewRedeemAssets: redeemVaultSnapshot!.previewRedeemAssets,
-        })
-        const plan = buildRedeemExecutionPlan({ plan: rawPlan })
-        const executionPreview = simulateRedeemExecutionPreview({
-          snapshot: baseSnapshot,
-          repayMode: resolvedRepayMode,
-          repayAssets: expectedRepayAssets,
-          requestedWithdrawCollateral: withdrawShares,
-          loopSummary: rawPlan.loop,
-        })
-
-        if (executionPreview.withdrawError) {
-          throw new Error(executionPreview.withdrawError)
-        }
-        if (
-          !plan.loop.enabled &&
-          withdrawAllCollateral &&
-          executionPreview.maxSafeWithdrawAfterRepay != null &&
-          executionPreview.maxSafeWithdrawAfterRepay < baseSnapshot.collateral
-        ) {
-          throw new Error(
-            `Withdraw all collateral is not safe for this market. Max safe withdraw after repay is ${formatUnits(
-              executionPreview.maxSafeWithdrawAfterRepay,
-              baseSnapshot.collateralTokenDecimals,
-            )} ${baseSnapshot.collateralTokenSymbol}.`,
-          )
-        }
-
-        if (!rawPlan.loop.completed) {
-          throw new Error(rawPlan.loop.message || 'The redeem plan could not complete the requested exit.')
-        }
-
-        const warnings: string[] = []
-        if (resolvedRepayMode === 'full-shares' && redeemVaultSnapshot!.previewRedeemAssets < expectedRepayAssets) {
-          warnings.push('Previewed vault assets are below the current full-repay estimate. Increase the flash helper or re-check the position before sending.')
-        }
-        if (resolvedRepayMode === 'exact-assets' && redeemVaultSnapshot!.previewRedeemAssets < expectedRepayAssets) {
-          warnings.push('Previewed vault assets are below repayAssets. This bundle will likely revert.')
-        }
-        if (redeemFlashAssetKind === 'vault-shares') {
-          warnings.push('Wrapped-share flash mode unwraps ERC-4626 shares to loan token at callback start, then deposits loan token back into the vault before callback exit to repay the wrapped flash principal.')
-        }
-        if (!autoRevoke) {
-          warnings.push('Auto-revoke is disabled. GeneralAdapter1 will stay authorized on Morpho after the bundle succeeds.')
-        } else if (baseSnapshot.isBundlerAuthorized) {
-          warnings.push('GeneralAdapter1 is already authorized now. With auto-revoke enabled, the account will end the transaction deauthorized.')
-        }
-        if (rawPlan.loop.enabled) {
-          warnings.push(`Flash-loan constrained market detected. Builder will use ${rawPlan.loop.iterationCount} loop leg(s) to finish the exit.`)
-          warnings.push('Loop mode uses a conservative collateral buffer on each in-debt withdraw leg so the on-chain Morpho health check matches the local preview more closely.')
-        }
-
-        return {
-          error: '',
-          plan,
-          warnings,
-          authorizationDeadline,
-          withdrawShares,
-          minVaultSharePriceE27,
-          expectedRepayAssets,
-          previewAssets: redeemVaultSnapshot!.previewRedeemAssets,
-          previewShares: withdrawShares,
-          estimatedNetAssets: rawPlan.loop.netLoanTokenOut,
-          executionPreview,
-        }
-      }
-
-      const depositSizing = activeDepositSizing
-      const depositStrategy = activeDepositStrategy
-      const depositAssetRoute = depositVaultSnapshot?.depositAssetRoute
-      if (!depositSizing || !depositStrategy || !depositAssetRoute) {
-        throw new Error('Deposit sizing is not ready yet.')
-      }
-
-      const walletAssetsValue = depositSizing.walletAssets
-      const flashAssetsValue = depositSizing.flashAssets
-      const totalDepositAssets = depositSizing.totalDepositAssets
-      const targetBorrowAssetsValue = depositSizing.targetBorrowAssets
-      const flashAssetLabel = `${depositSizing.flashAssetSymbol}`
-      const depositRouteDescription = describeDepositAssetRoute({
-        route: depositAssetRoute,
-        loanTokenSymbol: baseSnapshot.loanTokenSymbol,
-        vaultAssetSymbol: depositVaultSnapshot?.assetSymbol ?? 'Vault asset',
-        vaultSymbol: baseSnapshot.collateralTokenSymbol,
-      })
-
-      if (walletAssetsValue > baseSnapshot.walletLoanTokenBalance) {
-        throw new Error(
-          `Wallet loan-token usage exceeds the connected wallet balance. Available balance is ${formatUnits(
-            baseSnapshot.walletLoanTokenBalance,
-            baseSnapshot.loanTokenDecimals,
-          )} ${baseSnapshot.loanTokenSymbol}.`,
-        )
-      }
-      if (walletAssetsValue > baseSnapshot.walletLoanTokenAllowanceToAdapter) {
-        throw new Error(
-          `Wallet loan-token usage exceeds the current GeneralAdapter1 allowance. Approve ${formatUnits(
-            walletAssetsValue,
-            baseSnapshot.loanTokenDecimals,
-          )} ${baseSnapshot.loanTokenSymbol} first.`,
-        )
-      }
-
-      const maxVaultSharePriceE27 = computeMaxSharePriceE27({
-        assets: totalDepositAssets,
-        previewShares: depositVaultSnapshot!.previewDepositShares,
-        slippageBps: parseBps(depositSlippageBps),
-      })
-
-      const plan: BundlerExecutionPlan<MorphoBundlerDepositPlan> =
-        depositAssetRoute.kind === 'direct'
-          ? {
-              ...depositStrategy.solvedPlan,
-              actions: [...depositStrategy.solvedPlan.actions],
-            }
-          : {
-              ...depositStrategy.solvedPlan,
-              actions: buildPsmAwareDepositActions({
-                chainId,
-                account: assertAddress(account),
-                authorization: depositStrategy.solvedPlan.authorization,
-                marketParams: baseSnapshot.marketParams,
-                vault,
-                walletAssets: walletAssetsValue,
-                flashAssets: flashAssetsValue,
-                maxVaultSharePriceE27,
-                borrowSlippageBps: parseBps(depositSlippageBps),
-                route: depositAssetRoute,
-                iterations: depositStrategy.solvedPlan.summary.iterations,
-                bundleHasFlashCallback: flashAssetsValue > 0n,
-                autoRevoke,
-              }),
-            }
-      const executionPreview = simulateDepositExecutionPreview({
-        summary: depositStrategy.solvedPlan.summary,
-        previewDepositShares: depositVaultSnapshot!.previewDepositShares,
-      })
-      if (!plan.summary.completed) {
-        throw new Error(plan.summary.message || 'The deposit builder could not reach the requested borrow target.')
-      }
-
-      const warnings: string[] = []
-      if (depositSizing.autoDerivedTotalDepositAssets) {
-        warnings.push('Final deposit amount was derived from the wallet / flash helper inputs because the final deposit field is blank.')
-      }
-      if (depositSizing.flashAssetKind === 'vault-shares') {
-        if (depositSizing.autoDerivedWalletAssets) {
-          warnings.push('Blank wallet helper field was auto-sized from the requested routed deposit funding requirement and current wallet allowance.')
-        }
-        if (depositSizing.autoDerivedFlashAssets) {
-          warnings.push('Blank wrapped-share flash helper is treated as zero. Enter vault-share units explicitly to use share flash on deposit.')
-        }
-      } else if (depositSizing.autoDerivedWalletAssets || depositSizing.autoDerivedFlashAssets) {
-        warnings.push('Blank wallet / flash helper fields were auto-sized to satisfy the requested final deposit and final borrow amounts.')
-      }
-      if (depositStrategy.autoAdjustedFlashAssets && depositStrategy.autoAdjustmentMessage) {
-        warnings.push(depositStrategy.autoAdjustmentMessage)
-      }
-      if (depositSizing.flashAssetKind === 'vault-shares') {
-        warnings.push('Wrapped-share flash mode supplies flashed ERC-4626 shares as opening collateral, borrows against them, then mints exact shares back before callback exit to repay the flash principal.')
-      }
-      if (!autoRevoke) {
-        warnings.push('Auto-revoke is disabled. GeneralAdapter1 will stay authorized on Morpho after the bundle succeeds.')
-      } else if (baseSnapshot.isBundlerAuthorized) {
-        warnings.push('GeneralAdapter1 is already authorized now. With auto-revoke enabled, the account will end the transaction deauthorized.')
-      }
-      if (plan.summary.loopEnabled) {
-        warnings.push(
-          `Deposit loop is enabled. The bundle will iterate ${plan.summary.iterationCount} leg(s) of ${depositAssetRoute.kind === 'psm' ? 'route through PSM -> deposit -> supply collateral -> borrow' : 'deposit -> supply collateral -> borrow'} until the target deposit and final borrow are reached.`,
-        )
-      } else if (flashAssetsValue > 0n) {
-        warnings.push(
-          depositSizing.flashAssetKind === 'vault-shares'
-            ? `Wrapped-share leverage uses a single opening collateral supply and borrow path. Any loan-token borrow above the ${flashAssetLabel} flash repayment reserve is swept back to the wallet.`
-            : 'Leverage deposit uses a single deposit -> supply collateral -> borrow leg. Any borrow above Flash assets is swept back to the wallet.',
-        )
-      }
-      if (plan.summary.netLoanTokenOut > 0n) {
-        warnings.push(
-          `The bundle is expected to leave ${formatUnits(plan.summary.netLoanTokenOut, baseSnapshot.loanTokenDecimals)} ${baseSnapshot.loanTokenSymbol} liquid in the wallet after flash repayment.`,
-        )
-      }
-      if (depositAssetRoute.kind === 'psm') {
-        warnings.push(
-          `Deposit route is ${depositRouteDescription}. Each routed deposit leg sells ${baseSnapshot.loanTokenSymbol} through LitePSM before calling ERC-4626 deposit.`,
-        )
-        warnings.push(
-          `${baseSnapshot.loanTokenSymbol} is routed through LitePSM without a per-tx min-out guard. Re-check the PSM fee before signing if governance parameters changed.`,
-        )
-      }
-      if (walletAssetsValue > 0n) {
-        warnings.push('Deposit mode pulls loan tokens from the connected wallet. Keep the allowance scoped to the exact amount you intend to deposit.')
-      }
-
-      return {
-        error: '',
-        plan,
-        warnings,
-        authorizationDeadline,
-        maxVaultSharePriceE27,
-        expectedBorrowAssets: plan.summary.additionalBorrowAssets,
-        targetBorrowAssets: targetBorrowAssetsValue,
-        previewAssets: plan.summary.totalDepositAssets,
-        previewShares: plan.summary.suppliedCollateralAssets,
-        estimatedNetAssets: plan.summary.netLoanTokenOut,
-        walletAssetsIn: walletAssetsValue,
-        executionPreview,
-      }
-    } catch (error) {
-      return {
-        error: error instanceof Error ? error.message : 'Failed to build the bundle draft.',
-        plan: null,
-        warnings: [],
-      }
-    }
-  }, [
-    account,
-    authorizationDeadlineMinutes,
-    autoRevoke,
-    baseSnapshot,
-    builderMode,
-    chainId,
-    collateralToken,
-    collateralTokenDecimals,
-    currentMorphoChain,
-    depositSlippageBps,
-    activeDepositSizing,
-    activeDepositStrategy,
-    resolvedDepositSizing,
-    resolvedDepositStrategy,
-    flashBufferBps,
-    irm,
-    isCurrentChainSupported,
-    loanToken,
-    loanTokenDecimals,
-    lltv,
-    morphoChainsError,
-    oracle,
-    redeemFlashAssetKind,
-    redeemSlippageBps,
-    repayAssets,
-    redeemSizing,
-    snapshotError,
-    vaultAddress,
-    vaultError,
-    vaultSnapshot,
-    withdrawAllCollateral,
+  const draft = useMemo(() => buildBundleDraft({
+    account, authorizationDeadlineMinutes, autoRevoke, baseSnapshot,
+    builderMode, chainId, collateralToken, collateralTokenDecimals,
+    hasMorphoChain: Boolean(currentMorphoChain), depositSlippageBps, activeDepositSizing, activeDepositStrategy,
+    resolvedDepositSizing, resolvedDepositStrategy, irm, isCurrentChainSupported,
+    loanToken, lltv, morphoChainsError, oracle,
+    redeemFlashAssetKind, redeemSlippageBps, redeemSizing, snapshotError,
+    vaultAddress, vaultError, vaultSnapshot, withdrawAllCollateral,
+    withdrawCollateralAssets,
+    now: Date.now(),
+  }), [
+    account, authorizationDeadlineMinutes, autoRevoke, baseSnapshot,
+    builderMode, chainId, collateralToken, collateralTokenDecimals,
+    currentMorphoChain, depositSlippageBps, activeDepositSizing, activeDepositStrategy,
+    resolvedDepositSizing, resolvedDepositStrategy, irm, isCurrentChainSupported,
+    loanToken, lltv, morphoChainsError, oracle,
+    redeemFlashAssetKind, redeemSlippageBps, redeemSizing, snapshotError,
+    vaultAddress, vaultError, vaultSnapshot, withdrawAllCollateral,
     withdrawCollateralAssets,
   ])
 
@@ -1433,40 +634,15 @@ export function BundlerApp() {
       )
     : ''
 
-  async function connectWallet() {
-    const providerOption = selectedProvider ?? refreshProviderSelection(providers, setProviders, setSelectedProviderId)
-    if (!providerOption) {
-      setStatus({ tone: 'error', text: 'No injected provider was detected.' })
-      return
-    }
-
-    try {
-      const accounts = await providerOption.provider.request({ method: 'eth_requestAccounts' })
-      const nextAccount = Array.isArray(accounts) ? accounts[0] : ''
-      if (!nextAccount || !isAddress(nextAccount)) {
-        throw new Error('Wallet did not return a usable address.')
-      }
-
-      setAccount(nextAccount)
-      await refreshWalletChain(providerOption.provider, setChainId)
-      setStatus({ tone: 'success', text: `Connected ${providerOption.label}.` })
-    } catch (error) {
-      setStatus({
-        tone: 'error',
-        text: error instanceof Error ? error.message : 'Failed to connect wallet.',
-      })
-    }
-  }
-
   async function refreshBaseSnapshot() {
-    if (!selectedProvider || !account) return
+    if (!publicClient || !account) return
 
     setRefreshingSnapshot(true)
     setSnapshotError('')
 
     try {
       const snapshot = await fetchBaseSnapshot({
-        provider: selectedProvider.provider,
+        client: publicClient,
         account: assertAddress(account),
         marketId: parseOptionalMarketId(marketIdInput),
         marketParams: parseMarketParams({ loanToken, collateralToken, oracle, irm, lltv }),
@@ -1514,13 +690,13 @@ export function BundlerApp() {
     wrappedFlashLoanTargetShares?: bigint
     maxWrappedFlashLoanShares?: bigint
   }) {
-    if (!selectedProvider) return
+    if (!publicClient) return
 
     setVaultError('')
 
     try {
       const snapshot = await fetchVaultSnapshot({
-        provider: selectedProvider.provider,
+        client: publicClient,
         vault: assertAddress(vaultAddress),
         shares: parameters.shares,
         assets: parameters.assets,
@@ -1541,14 +717,14 @@ export function BundlerApp() {
   }
 
   async function refreshDiscoveredVaultMarkets() {
-    if (!selectedProvider || !isCurrentChainSupported) return
+    if (!publicClient || !isCurrentChainSupported) return
 
     setDiscoveringMarkets(true)
     setDiscoveredMarketsError('')
 
     try {
       const markets = await discoverErc4626MarketsOnChain({
-        provider: selectedProvider.provider,
+        client: publicClient,
         chainId,
         customLitePsmRoutes,
       })
@@ -1578,7 +754,7 @@ export function BundlerApp() {
       tone: 'idle',
       text: `Preparing ${builderMode === 'redeem' ? 'redeem' : 'deposit'} Bundler3 transaction...`,
     })
-    if (!selectedProvider || !account) {
+    if (!publicClient || !walletClient || !account) {
       setStatus({ tone: 'error', text: 'Connect a wallet before sending the bundle.' })
       return
     }
@@ -1598,296 +774,15 @@ export function BundlerApp() {
     try {
       setStatus({ tone: 'idle', text: 'Refreshing Morpho state and vault preview before signing...' })
 
-      const requestedMarketParams = parseMarketParams({ loanToken, collateralToken, oracle, irm, lltv })
-      const freshBaseSnapshot = await fetchBaseSnapshot({
-        provider: selectedProvider.provider,
-        account: assertAddress(account),
-        marketId: parseOptionalMarketId(marketIdInput),
-        marketParams: requestedMarketParams,
-        chainId,
+      const { plan, freshBaseSnapshot, freshVaultSnapshot } = await prepareBundle({
+        publicClient, account, chainId, marketIdInput,
+        loanToken, collateralToken, oracle, irm,
+        lltv, builderMode, repayAssets, flashBufferBps,
+        authorizationDeadlineMinutes, withdrawAllCollateral, withdrawCollateralAssets, depositFlashAssetKind,
+        depositFlashLoanAssets, vaultAddress, redeemFlashAssetKind, customLitePsmRoutes,
+        depositWalletAssets, depositFinalAmount, depositFinalBorrowAmount, redeemSlippageBps,
+        depositSlippageBps, autoRevoke,
       })
-      const marketParams = freshBaseSnapshot.marketParams
-      const freshRedeemRepay =
-        builderMode === 'redeem'
-          ? resolveRequestedRedeemRepay({
-              snapshot: freshBaseSnapshot,
-              repayAssets,
-            })
-          : null
-      const freshRedeemFlashTargetAssets =
-        builderMode === 'redeem'
-          ? getRedeemFlashLoanTargetAssets({
-              snapshot: freshBaseSnapshot,
-              repayAssets,
-              flashBufferBps,
-            })
-          : 0n
-      const authorizationDeadline =
-        BigInt(Math.floor(Date.now() / 1000)) +
-        BigInt(parseUnsignedInt(authorizationDeadlineMinutes, 'Authorization deadline')) * 60n
-
-      const withdrawShares =
-        builderMode === 'redeem'
-          ? readWithdrawShares({
-              withdrawAllCollateral,
-              withdrawCollateralAssets,
-              collateralTokenDecimals: String(freshBaseSnapshot.collateralTokenDecimals),
-              collateralFromSnapshot: freshBaseSnapshot.collateral,
-            })
-          : 0n
-      const freshDepositFlashTargetShares =
-        builderMode === 'deposit' && depositFlashAssetKind === 'vault-shares'
-          ? parseOptionalTokenAmount({
-              value: depositFlashLoanAssets,
-              label: 'Flash loan shares',
-              decimals: freshBaseSnapshot.collateralTokenDecimals,
-            }) ?? 0n
-          : 0n
-
-      const freshVaultMetadataSnapshot = await fetchVaultSnapshot({
-        provider: selectedProvider.provider,
-        vault: assertAddress(vaultAddress),
-        shares: builderMode === 'redeem' ? withdrawShares : 0n,
-        assets: 0n,
-        wrappedFlashLoanTargetAssets:
-          builderMode === 'redeem' && redeemFlashAssetKind === 'vault-shares'
-            ? freshRedeemFlashTargetAssets
-            : 0n,
-        wrappedFlashLoanTargetShares: freshDepositFlashTargetShares,
-        maxWrappedFlashLoanShares:
-          builderMode === 'redeem' || (builderMode === 'deposit' && depositFlashAssetKind === 'vault-shares')
-            ? freshBaseSnapshot.maxWrappedFlashLoanShares
-            : undefined,
-        chainId,
-        loanToken: freshBaseSnapshot.marketParams.loanToken,
-        customLitePsmRoutes,
-      })
-
-      const freshDepositRoute = builderMode === 'deposit' ? freshVaultMetadataSnapshot.depositAssetRoute : null
-      const freshDepositSizing =
-        builderMode === 'deposit'
-          ? (() => {
-              if (!freshDepositRoute || freshVaultMetadataSnapshot.assetDecimals == null) {
-                throw new Error(
-                  `Deposit is not supported for vault asset ${freshVaultMetadataSnapshot.assetSymbol || freshVaultMetadataSnapshot.asset || 'unknown'} from ${freshBaseSnapshot.loanTokenSymbol}.`,
-                )
-              }
-
-              return resolveDepositSizing({
-                flashAssetKind: depositFlashAssetKind,
-                walletAssets: depositWalletAssets,
-                flashAssets: depositFlashLoanAssets,
-                totalDepositAssets: depositFinalAmount,
-                finalBorrowAssets: depositFinalBorrowAmount,
-                depositAssetRoute: freshDepositRoute,
-                snapshot: freshBaseSnapshot,
-                vaultSnapshot: freshVaultMetadataSnapshot,
-                loanTokenDecimals: freshBaseSnapshot.loanTokenDecimals,
-                vaultAssetSymbol: freshVaultMetadataSnapshot.assetSymbol ?? 'Vault asset',
-              })
-            })()
-          : null
-
-      const freshVaultSnapshot =
-        builderMode === 'redeem'
-          ? freshVaultMetadataSnapshot
-          : await fetchVaultSnapshot({
-              provider: selectedProvider.provider,
-              vault: assertAddress(vaultAddress),
-              shares: 0n,
-              assets: freshDepositSizing!.totalDepositAssets,
-              wrappedFlashLoanTargetShares:
-                depositFlashAssetKind === 'vault-shares' ? freshDepositSizing!.flashAssets : 0n,
-              maxWrappedFlashLoanShares:
-                depositFlashAssetKind === 'vault-shares' ? freshBaseSnapshot.maxWrappedFlashLoanShares : undefined,
-              chainId,
-              loanToken: freshBaseSnapshot.marketParams.loanToken,
-              customLitePsmRoutes,
-            })
-
-      const freshRedeemFlashAssetsValue =
-        builderMode !== 'redeem'
-          ? 0n
-          : redeemFlashAssetKind === 'vault-shares'
-            ? freshVaultMetadataSnapshot.wrappedFlashLoanShares
-            : clampFlashAssets(freshRedeemFlashTargetAssets, freshBaseSnapshot.maxFlashLoanAssets)
-      const freshRedeemFlashLoanTokenAssets =
-        builderMode !== 'redeem'
-          ? 0n
-          : redeemFlashAssetKind === 'vault-shares'
-            ? freshVaultMetadataSnapshot.wrappedFlashLoanRedeemAssets
-            : freshRedeemFlashAssetsValue
-      const freshRedeemFlashRepaymentAssets =
-        builderMode !== 'redeem'
-          ? 0n
-          : redeemFlashAssetKind === 'vault-shares'
-            ? freshVaultMetadataSnapshot.wrappedFlashLoanRepaymentAssets
-            : freshRedeemFlashAssetsValue
-
-      if (builderMode === 'redeem') {
-        const maxAvailableFlashAssets =
-          redeemFlashAssetKind === 'vault-shares'
-            ? freshBaseSnapshot.maxWrappedFlashLoanShares
-            : freshBaseSnapshot.maxFlashLoanAssets
-        const flashAssetDecimals =
-          redeemFlashAssetKind === 'vault-shares'
-            ? freshBaseSnapshot.collateralTokenDecimals
-            : freshBaseSnapshot.loanTokenDecimals
-        const flashAssetSymbol =
-          redeemFlashAssetKind === 'vault-shares'
-            ? freshBaseSnapshot.collateralTokenSymbol
-            : freshBaseSnapshot.loanTokenSymbol
-
-        if (freshRedeemFlashAssetsValue > maxAvailableFlashAssets) {
-          throw new Error(
-            `Requested flash assets exceed Morpho's available flash-loan liquidity. Max available is ${formatUnits(
-              maxAvailableFlashAssets,
-              flashAssetDecimals,
-            )} ${flashAssetSymbol}.`,
-          )
-        }
-      }
-
-      const plan =
-        builderMode === 'redeem'
-          ? (() => {
-              if (!freshVaultSnapshot.asset || freshVaultSnapshot.asset.toLowerCase() !== marketParams.loanToken.toLowerCase()) {
-                throw new Error('Redeem currently supports only ERC-4626 vaults whose asset matches the Morpho loan token.')
-              }
-              if (assertAddress(vaultAddress).toLowerCase() !== marketParams.collateralToken.toLowerCase()) {
-                throw new Error('Redeem requires the selected vault address to match the Morpho collateral token.')
-              }
-              if (!withdrawShares || withdrawShares <= 0n) {
-                throw new Error('Withdraw collateral assets must be greater than zero.')
-              }
-              if (withdrawShares > freshBaseSnapshot.collateral) {
-                throw new Error('Withdraw collateral assets exceed the current Morpho collateral balance.')
-              }
-
-              const repayAssetsValue =
-                freshRedeemRepay?.repayMode === 'exact-assets'
-                  ? freshRedeemRepay.repayAssets
-                  : undefined
-              const minVaultSharePriceE27 = computeMinSharePriceE27({
-                shares: withdrawShares,
-                previewAssets: freshVaultSnapshot.previewRedeemAssets,
-                slippageBps: parseBps(redeemSlippageBps),
-              })
-              const flashLoanMinSharePriceE27 =
-                redeemFlashAssetKind === 'vault-shares' && freshRedeemFlashAssetsValue > 0n
-                  ? computeMinSharePriceE27({
-                      shares: freshRedeemFlashAssetsValue,
-                      previewAssets: freshRedeemFlashLoanTokenAssets,
-                      slippageBps: parseBps(redeemSlippageBps),
-                    })
-                  : undefined
-              const flashLoanMaxSharePriceE27 =
-                redeemFlashAssetKind === 'vault-shares' && freshRedeemFlashAssetsValue > 0n
-                  ? computeMaxSharePriceE27({
-                      assets: freshRedeemFlashRepaymentAssets,
-                      previewShares: freshRedeemFlashAssetsValue,
-                      slippageBps: parseBps(redeemSlippageBps),
-                    })
-                  : undefined
-              const rawPlan = buildMorphoBundlerRedeemPlan({
-                chainId,
-                account: assertAddress(account),
-                marketParams,
-                vault: assertAddress(vaultAddress),
-                flashAssets: freshRedeemFlashAssetsValue,
-                flashAssetKind: redeemFlashAssetKind,
-                flashLoanRedeemAssets:
-                  redeemFlashAssetKind === 'vault-shares'
-                    ? freshRedeemFlashLoanTokenAssets
-                    : undefined,
-                flashLoanRepaymentAssets:
-                  redeemFlashAssetKind === 'vault-shares'
-                    ? freshRedeemFlashRepaymentAssets
-                    : undefined,
-                flashLoanMinSharePriceE27,
-                flashLoanMaxSharePriceE27,
-                repayMode: freshRedeemRepay?.repayMode ?? 'full-shares',
-                repayAssets: repayAssetsValue,
-                withdrawCollateralAssets: withdrawShares,
-                minVaultSharePriceE27,
-                authorizationNonce: freshBaseSnapshot.morphoNonce,
-                authorizationDeadline,
-                autoRevoke,
-                skipInitialAuthorization: freshBaseSnapshot.isBundlerAuthorized,
-                accrualPosition: freshBaseSnapshot.accrualPosition,
-                previewRedeemAssets: freshVaultSnapshot.previewRedeemAssets,
-              })
-              if (!rawPlan.loop.completed) {
-                throw new Error(rawPlan.loop.message || 'The redeem plan could not complete the requested exit.')
-              }
-              return buildRedeemExecutionPlan({ plan: rawPlan })
-            })()
-          : (() => {
-              const depositStrategy = resolveDepositStrategy({
-                chainId,
-                account: assertAddress(account),
-                snapshot: freshBaseSnapshot,
-                vault: assertAddress(vaultAddress),
-                depositAssetRoute: freshVaultSnapshot.depositAssetRoute ?? undefined,
-                flashAssetKind: depositFlashAssetKind,
-                requestedSizing: freshDepositSizing!,
-                previewDepositShares: freshVaultSnapshot.previewDepositShares,
-                depositSlippageBps: parseBps(depositSlippageBps),
-                authorizationDeadline,
-                autoRevoke,
-              })
-              const solvedDepositSizing = depositStrategy.solvedSizing
-              const walletAssetsValue = solvedDepositSizing.walletAssets
-              const totalDepositAssets = solvedDepositSizing.totalDepositAssets
-              const flashAssetsValue = solvedDepositSizing.flashAssets
-              const depositAssetRoute = freshVaultSnapshot.depositAssetRoute
-              if (!depositAssetRoute) {
-                throw new Error('Deposit route is not available on the refreshed snapshot.')
-              }
-              if (walletAssetsValue > freshBaseSnapshot.walletLoanTokenBalance) {
-                throw new Error('Wallet loan-token usage exceeds the connected wallet balance.')
-              }
-              if (walletAssetsValue > freshBaseSnapshot.walletLoanTokenAllowanceToAdapter) {
-                throw new Error('Wallet loan-token usage exceeds the current GeneralAdapter1 allowance.')
-              }
-              if (!depositStrategy.solvedPlan.summary.completed) {
-                throw new Error(depositStrategy.solvedPlan.summary.message || 'The deposit builder could not reach the requested target.')
-              }
-
-              const maxVaultSharePriceE27 = computeMaxSharePriceE27({
-                assets: totalDepositAssets,
-                previewShares: freshVaultSnapshot.previewDepositShares,
-                slippageBps: parseBps(depositSlippageBps),
-              })
-
-              return depositAssetRoute.kind === 'direct'
-                ? {
-                    ...depositStrategy.solvedPlan,
-                    actions: [...depositStrategy.solvedPlan.actions],
-                  }
-                : {
-                    ...depositStrategy.solvedPlan,
-                    actions: buildPsmAwareDepositActions({
-                      chainId,
-                      account: assertAddress(account),
-                      authorization: depositStrategy.solvedPlan.authorization,
-                      marketParams,
-                      vault: assertAddress(vaultAddress),
-                      walletAssets: walletAssetsValue,
-                      flashAssets: flashAssetsValue,
-                      maxVaultSharePriceE27,
-                      borrowSlippageBps: parseBps(depositSlippageBps),
-                      route: depositAssetRoute,
-                      iterations: depositStrategy.solvedPlan.summary.iterations,
-                      bundleHasFlashCallback: flashAssetsValue > 0n,
-                      autoRevoke,
-                    }),
-                  }
-            })()
-
-      if (builderMode === 'deposit' && 'summary' in plan && !plan.summary.completed) {
-        throw new Error(plan.summary.message || 'The deposit builder could not reach the requested target.')
-      }
 
       const morphoSignatureActions = plan.actions.filter(
         (action: BundlerExecutionAction) => isMorphoAuthorizationAction(action) && action.args[1] == null,
@@ -1906,11 +801,7 @@ export function BundlerApp() {
           if (action.type !== 'morphoSetAuthorizationWithSig') continue
           const authorization = action.args[0]
           const typedData = getAuthorizationTypedData(authorization, chainId)
-          const signature = await signTypedDataWithProvider(
-            selectedProvider.provider,
-            assertAddress(account),
-            typedData,
-          )
+          const signature = await walletClient.signTypedData({ ...typedData, account })
           action.args[1] = signature
         }
       }
@@ -1924,9 +815,12 @@ export function BundlerApp() {
       setLastSignedRequestJson(stringifyForDisplay(finalRequest))
       setStatus({ tone: 'idle', text: 'Requesting wallet confirmation for the Bundler3 transaction...' })
 
-      const txHash = await requestWithFallback(selectedProvider.provider, 'eth_sendTransaction', 'wallet_sendTransaction', [
-        finalRequest,
-      ])
+      const txHash = await walletClient.sendTransaction({
+        account,
+        to: finalRequest.to,
+        data: finalRequest.data,
+        value: BigInt(finalRequest.value),
+      })
 
       setBaseSnapshot(freshBaseSnapshot)
       syncMarketInputsFromSnapshot(freshBaseSnapshot)
@@ -1970,356 +864,7 @@ export function BundlerApp() {
     setVaultAddress(market.vaultAddress)
   }
 
-  function applyRepayFraction(numerator: bigint, denominator: bigint) {
-    if (!baseSnapshot || denominator === 0n) return
-    const repayValue = (baseSnapshot.borrowAssets * numerator) / denominator
-    const normalizedRepay = repayValue > 0n ? repayValue : baseSnapshot.borrowAssets
-    setRepayMode('exact-assets')
-    setRepayAssets(formatUnits(normalizedRepay, baseSnapshot.loanTokenDecimals))
-    setFlashAssets(
-      formatUnits(
-        clampFlashAssets(applyBpsBuffer(normalizedRepay, parseBps(flashBufferBps)), baseSnapshot.maxFlashLoanAssets),
-        baseSnapshot.loanTokenDecimals,
-      ),
-    )
-  }
-
-  function applyWithdrawFraction(numerator: bigint, denominator: bigint) {
-    if (!baseSnapshot || denominator === 0n) return
-    const withdrawValue = (baseSnapshot.collateral * numerator) / denominator
-    const normalizedWithdraw = withdrawValue > 0n ? withdrawValue : baseSnapshot.collateral
-    setWithdrawAllCollateral(numerator === denominator)
-    setWithdrawCollateralAssets(formatUnits(normalizedWithdraw, baseSnapshot.collateralTokenDecimals))
-  }
-
-
-async function buildFreshDepositPlan(parameters: {
-  walletAssetsValue: bigint
-  flashAssetsValue: bigint
-  targetDepositAssetsValue: bigint
-  targetBorrowAssetsValue: bigint
-  authorizationDeadline?: bigint
-}) {
-  if (!selectedProvider || !baseSnapshot || !account) {
-    throw new Error('Connect a wallet and refresh the snapshot before building the leverage plan.')
-  }
-
-  if (parameters.targetDepositAssetsValue <= 0n) {
-    throw new Error('Target deposit assets must be greater than zero.')
-  }
-
-  const vault = assertAddress(vaultAddress)
-  const vaultMetadata = await fetchVaultSnapshot({
-    provider: selectedProvider.provider,
-    vault,
-    shares: 0n,
-    assets: 0n,
-    chainId,
-    loanToken: baseSnapshot.marketParams.loanToken,
-    customLitePsmRoutes,
-  })
-
-  if (!vaultMetadata.depositAssetRoute) {
-    throw new Error(
-      `Deposit is not supported for vault asset ${vaultMetadata.assetSymbol || vaultMetadata.asset || 'unknown'} from ${baseSnapshot.loanTokenSymbol}.`,
-    )
-  }
-
-  const vaultPreview = await fetchVaultSnapshot({
-    provider: selectedProvider.provider,
-    vault,
-    shares: 0n,
-    assets: parameters.targetDepositAssetsValue,
-    chainId,
-    loanToken: baseSnapshot.marketParams.loanToken,
-    customLitePsmRoutes,
-  })
-
-  const plan = buildDepositPlanWithPreview({
-    chainId,
-    account: assertAddress(account),
-    snapshot: baseSnapshot,
-    vault,
-    depositAssetRoute: vaultPreview.depositAssetRoute ?? vaultMetadata.depositAssetRoute,
-    walletAssetsValue: parameters.walletAssetsValue,
-    flashAssetsValue: parameters.flashAssetsValue,
-    targetDepositAssetsValue: parameters.targetDepositAssetsValue,
-    targetBorrowAssetsValue: parameters.targetBorrowAssetsValue,
-    previewDepositShares: vaultPreview.previewDepositShares,
-    depositSlippageBps: parseBps(depositSlippageBps),
-    authorizationDeadline: parameters.authorizationDeadline ?? 1n,
-    autoRevoke,
-  })
-
-  return { plan, vaultPreview }
-}
-
-  async function computeDepositAutoLeveragePoints(parameters: { walletAssetsValue: bigint }) {
-    if (!selectedProvider || !baseSnapshot || !account) {
-      throw new Error('Connect a wallet and refresh the snapshot before computing the leverage range.')
-    }
-
-    const vault = assertAddress(vaultAddress)
-    const riskConstraints: DepositRiskConstraints = {
-      maxLtvAfter: parseOptionalPercentWad(maxLtvAfter, 'Max LTV after'),
-      minHealthAfter: parseOptionalFactorWad(minHealthAfter, 'Min health after'),
-    }
-    const points: DepositAutoLeveragePoint[] = []
-    const appendPoint = (point: DepositAutoLeveragePoint | null) => {
-      if (!point) return
-
-      if (
-        points.some(
-          (currentPoint) =>
-            currentPoint.flashAssets === point.flashAssets &&
-            currentPoint.targetBorrowAssets === point.targetBorrowAssets &&
-            currentPoint.totalDepositAssets === point.totalDepositAssets,
-        )
-      ) {
-        return
-      }
-
-      points.push(point)
-    }
-    const resolveRiskBoundedTargetBorrowAssets = (riskSearch: {
-      flashAssetsValue: bigint
-      minimumTargetBorrowAssets: bigint
-      maximumTargetBorrowAssets: bigint
-      previewDepositShares: bigint
-      minimumPlan: Awaited<ReturnType<typeof buildMorphoBundlerDepositPlan>>
-    }) => {
-      if (!hasDepositRiskConstraints(riskConstraints)) {
-        return riskSearch.maximumTargetBorrowAssets
-      }
-
-      const buildPlanAtTarget = (targetBorrowAssetsValue: bigint) =>
-        targetBorrowAssetsValue === riskSearch.minimumPlan.summary.targetBorrowAssets
-          ? riskSearch.minimumPlan
-          : buildDepositPlanWithPreview({
-              chainId,
-              account: assertAddress(account),
-              snapshot: baseSnapshot,
-              vault,
-              depositAssetRoute: activeDepositAssetRoute ?? undefined,
-              walletAssetsValue: parameters.walletAssetsValue,
-              flashAssetsValue: riskSearch.flashAssetsValue,
-              targetDepositAssetsValue: riskSearch.minimumPlan.summary.targetDepositAssets,
-              targetBorrowAssetsValue,
-              previewDepositShares: riskSearch.previewDepositShares,
-              depositSlippageBps: parseBps(depositSlippageBps),
-              authorizationDeadline: 1n,
-              autoRevoke,
-            })
-
-      const minimumPlan = riskSearch.minimumPlan
-      if (!satisfiesDepositRiskConstraints(minimumPlan.summary.finalPosition, riskConstraints)) {
-        return null
-      }
-
-      const maximumPlan = buildPlanAtTarget(riskSearch.maximumTargetBorrowAssets)
-      if (satisfiesDepositRiskConstraints(maximumPlan.summary.finalPosition, riskConstraints)) {
-        return riskSearch.maximumTargetBorrowAssets
-      }
-
-      let low = riskSearch.minimumTargetBorrowAssets
-      let high = riskSearch.maximumTargetBorrowAssets
-      let bestTargetBorrowAssets = riskSearch.minimumTargetBorrowAssets
-
-      for (let index = 0; index < 24 && low < high; index += 1) {
-        const mid = low + (high - low + 1n) / 2n
-        const candidatePlan = buildPlanAtTarget(mid)
-
-        if (satisfiesDepositRiskConstraints(candidatePlan.summary.finalPosition, riskConstraints)) {
-          bestTargetBorrowAssets = mid
-          low = mid
-        } else {
-          high = mid - 1n
-        }
-      }
-
-      return bestTargetBorrowAssets
-    }
-    const buildFlashRange = async (flashAssetsValue: bigint) => {
-      const minimumTargetBorrowAssets = baseSnapshot.borrowAssets + flashAssetsValue
-      const { plan, vaultPreview } = await buildFreshDepositPlan({
-        walletAssetsValue: parameters.walletAssetsValue,
-        flashAssetsValue,
-        targetDepositAssetsValue: quoteDepositAssetOutFromLoanToken({
-          route: activeDepositAssetRoute ?? undefined,
-          loanTokenAmount: parameters.walletAssetsValue + flashAssetsValue,
-        }),
-        targetBorrowAssetsValue: minimumTargetBorrowAssets,
-      })
-
-      if (plan.summary.maxTargetBorrowAssetsAfterConstraints < minimumTargetBorrowAssets) {
-        return null
-      }
-
-      const maxTargetBorrowAssetsValue = plan.summary.maxTargetBorrowAssetsAfterConstraints
-      const riskBoundedTargetBorrowAssetsValue = resolveRiskBoundedTargetBorrowAssets({
-        flashAssetsValue,
-        minimumTargetBorrowAssets,
-        maximumTargetBorrowAssets: maxTargetBorrowAssetsValue,
-        previewDepositShares: vaultPreview.previewDepositShares,
-        minimumPlan: plan,
-      })
-      if (riskBoundedTargetBorrowAssetsValue == null) {
-        return null
-      }
-
-      return {
-        flashAssetsValue,
-        minimumTargetBorrowAssets,
-        maximumTargetBorrowAssets: riskBoundedTargetBorrowAssetsValue,
-        previewDepositShares: vaultPreview.previewDepositShares,
-        minimumPlan: plan,
-      }
-    }
-    const buildPointFromTargetBorrowAssets = (pointBuild: {
-      flashAssetsValue: bigint
-      previewDepositShares: bigint
-      minimumPlan: Awaited<ReturnType<typeof buildMorphoBundlerDepositPlan>>
-      targetBorrowAssetsValue: bigint
-    }): DepositAutoLeveragePoint => {
-      const plan =
-        pointBuild.targetBorrowAssetsValue === pointBuild.minimumPlan.summary.targetBorrowAssets
-          ? pointBuild.minimumPlan
-          : buildDepositPlanWithPreview({
-              chainId,
-              account: assertAddress(account),
-              snapshot: baseSnapshot,
-              vault,
-              depositAssetRoute: activeDepositAssetRoute ?? undefined,
-              walletAssetsValue: parameters.walletAssetsValue,
-              flashAssetsValue: pointBuild.flashAssetsValue,
-              targetDepositAssetsValue: pointBuild.minimumPlan.summary.targetDepositAssets,
-              targetBorrowAssetsValue: pointBuild.targetBorrowAssetsValue,
-              previewDepositShares: pointBuild.previewDepositShares,
-              depositSlippageBps: parseBps(depositSlippageBps),
-              authorizationDeadline: 1n,
-              autoRevoke,
-            })
-
-      return {
-        flashAssets: pointBuild.flashAssetsValue,
-        targetBorrowAssets: plan.summary.targetBorrowAssets,
-        totalDepositAssets: plan.summary.totalDepositAssets,
-        utilizationAfter: plan.summary.finalPosition.market.utilization,
-        previewDepositShares: pointBuild.previewDepositShares,
-      }
-    }
-    const buildPointSeries = async (flashAssetsValue: bigint) => {
-      const flashRange = await buildFlashRange(flashAssetsValue)
-      if (!flashRange) return []
-
-      const targetBorrowSamples = new Set<string>()
-      const sampleCount = 20n
-      targetBorrowSamples.add(flashRange.minimumTargetBorrowAssets.toString())
-      targetBorrowSamples.add(flashRange.maximumTargetBorrowAssets.toString())
-
-      if (flashRange.maximumTargetBorrowAssets > flashRange.minimumTargetBorrowAssets) {
-        const delta = flashRange.maximumTargetBorrowAssets - flashRange.minimumTargetBorrowAssets
-        for (let index = 1n; index < sampleCount; index += 1n) {
-          targetBorrowSamples.add((flashRange.minimumTargetBorrowAssets + (delta * index) / sampleCount).toString())
-        }
-      }
-
-      return [...targetBorrowSamples]
-        .map((value) => BigInt(value))
-        .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
-        .map((targetBorrowAssetsValue) =>
-          buildPointFromTargetBorrowAssets({
-            flashAssetsValue,
-            previewDepositShares: flashRange.previewDepositShares,
-            minimumPlan: flashRange.minimumPlan,
-            targetBorrowAssetsValue,
-          }),
-        )
-    }
-
-    if (parameters.walletAssetsValue <= 0n) {
-      if (satisfiesDepositRiskConstraints(baseSnapshot.accrualPosition, riskConstraints)) {
-        appendPoint({
-          flashAssets: 0n,
-          targetBorrowAssets: baseSnapshot.borrowAssets,
-          totalDepositAssets: 0n,
-          utilizationAfter: baseSnapshot.market.utilization,
-          previewDepositShares: 0n,
-        })
-      }
-    } else {
-      for (const point of await buildPointSeries(0n)) {
-        appendPoint(point)
-      }
-    }
-
-    let bestFlashAssets = 0n
-    let low = 0n
-    let high = baseSnapshot.maxFlashLoanAssets
-
-    for (let index = 0; index < 24 && low < high; index += 1) {
-      const mid = low + (high - low + 1n) / 2n
-      const minimumTargetBorrowAssets = baseSnapshot.borrowAssets + mid
-      const candidate = await buildFreshDepositPlan({
-        walletAssetsValue: parameters.walletAssetsValue,
-        flashAssetsValue: mid,
-        targetDepositAssetsValue: quoteDepositAssetOutFromLoanToken({
-          route: activeDepositAssetRoute ?? undefined,
-          loanTokenAmount: parameters.walletAssetsValue + mid,
-        }),
-        targetBorrowAssetsValue: minimumTargetBorrowAssets,
-      })
-
-      if (candidate.plan.summary.maxTargetBorrowAssetsAfterConstraints >= minimumTargetBorrowAssets) {
-        const flashRange = await buildFlashRange(mid)
-        if (flashRange) {
-          bestFlashAssets = mid
-          low = mid
-        } else {
-          high = mid - 1n
-        }
-      } else {
-        high = mid - 1n
-      }
-    }
-
-    if (bestFlashAssets > 0n) {
-      const sampleCount = 20n
-      const flashSamples = new Set<string>()
-
-      for (let index = 1n; index <= sampleCount; index += 1n) {
-        flashSamples.add(((bestFlashAssets * index) / sampleCount).toString())
-      }
-      flashSamples.add(bestFlashAssets.toString())
-
-      const sortedFlashSamples = [...flashSamples]
-        .map((value) => BigInt(value))
-        .filter((value) => value > 0n)
-        .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
-
-      for (const flashAssetsValue of sortedFlashSamples) {
-        for (const point of await buildPointSeries(flashAssetsValue)) {
-          appendPoint(point)
-        }
-      }
-    }
-
-    if (points.length === 0) {
-      throw new Error('No leverage point satisfies the current Max LTV after / Min health after constraints.')
-    }
-
-    return [...points].sort((left, right) => {
-      if (left.utilizationAfter < right.utilizationAfter) return -1
-      if (left.utilizationAfter > right.utilizationAfter) return 1
-      if (left.flashAssets < right.flashAssets) return -1
-      if (left.flashAssets > right.flashAssets) return 1
-      if (left.targetBorrowAssets < right.targetBorrowAssets) return -1
-      if (left.targetBorrowAssets > right.targetBorrowAssets) return 1
-      return 0
-    })
-  }
-
-  async function applyMaxFlashLoan() {
+  function applyMaxFlashLoan() {
     if (!baseSnapshot) return
 
     const nextValue =
@@ -2347,7 +892,7 @@ async function buildFreshDepositPlan(parameters: {
   }
 
   async function approveLoanToken() {
-    if (!selectedProvider || !account || !baseSnapshot) {
+    if (!walletClient || !account || !baseSnapshot) {
       setStatus({ tone: 'error', text: 'Connect a wallet and refresh the snapshot before approving.' })
       return
     }
@@ -2369,19 +914,12 @@ async function buildFreshDepositPlan(parameters: {
         functionName: 'approve',
         args: [baseSnapshot.generalAdapter1, amount],
       })
-      const txHash = await requestWithFallback(
-        selectedProvider.provider,
-        'eth_sendTransaction',
-        'wallet_sendTransaction',
-        [
-          {
-            from: assertAddress(account),
-            to: baseSnapshot.marketParams.loanToken,
-            data: approveData,
-            value: '0x0',
-          },
-        ],
-      )
+      const txHash = await walletClient.sendTransaction({
+        account,
+        to: baseSnapshot.marketParams.loanToken,
+        data: approveData,
+        value: 0n,
+      })
 
       setLastTxHash(String(txHash))
       setStatus({
@@ -2456,18 +994,15 @@ async function buildFreshDepositPlan(parameters: {
       {/* ── Top bar ── */}
       <header className="topbar">
         <div className="topbar__brand">
-          <span className="topbar__name">morpho4626</span>
+          <Link className="topbar__name" to="/">← Console</Link>
           <span className="topbar__tag">Bundler3 Flash Engine</span>
         </div>
-        <div className={`topbar__chip ${isCurrentChainSupported ? 'topbar__chip--ok' : 'topbar__chip--warn'}`}>
-          <span className={`topbar__dot ${isCurrentChainSupported ? '' : 'topbar__dot--warn'}`} />
-          {currentMorphoChain ? currentMorphoChain.network : `Chain ${chainId}`}
-        </div>
+        <ChainSwitcher />
         <div className="topbar__chip">
           {account ? `${account.slice(0, 6)}…${account.slice(-4)}` : 'Not connected'}
         </div>
-        <button className="topbar__connect-btn" onClick={connectWallet} type="button">
-          {account ? 'Reconnect' : 'Connect wallet'}
+        <button className="topbar__connect-btn" onClick={account ? openAccountModal : openConnectModal} type="button">
+          {account ? 'Account' : 'Connect wallet'}
         </button>
       </header>
 
@@ -2590,7 +1125,7 @@ async function buildFreshDepositPlan(parameters: {
               hasLoadedMarkets={hasDiscoveredMarketsForCurrentChain}
               discovering={discoveringMarkets}
               discoveredMarketsError={discoveredMarketsError}
-              refreshDisabled={!selectedProvider || !isCurrentChainSupported || discoveringMarkets}
+              refreshDisabled={!publicClient || !isCurrentChainSupported || discoveringMarkets}
               onRefresh={() => void refreshDiscoveredVaultMarkets()}
               onSelectMarket={applyDiscoveredMarket}
             />
@@ -2699,21 +1234,12 @@ async function buildFreshDepositPlan(parameters: {
               </div>
               <span className="pill">{account ? 'Connected' : 'Disconnected'}</span>
             </div>
-            <label className="field">
-              <span>Injected provider</span>
-              <select value={selectedProviderId} onChange={(event) => setSelectedProviderId(event.target.value)}>
-                {providers.length === 0 ? <option>No injected provider found</option> : null}
-                {providers.map((provider) => (
-                  <option key={provider.id} value={provider.id}>{provider.label}</option>
-                ))}
-              </select>
-            </label>
             <div className="actions">
               <button
                 className="primary-button"
                 onClick={refreshBaseSnapshot}
                 type="button"
-                disabled={!selectedProvider || !account || refreshingSnapshot || !isCurrentChainSupported}
+                disabled={!publicClient || !account || refreshingSnapshot || !isCurrentChainSupported}
               >
                 {refreshingSnapshot ? 'Refreshing…' : 'Refresh snapshot'}
               </button>
@@ -3102,7 +1628,7 @@ async function buildFreshDepositPlan(parameters: {
                     className="ghost-button"
                     onClick={approveLoanToken}
                     type="button"
-                    disabled={!baseSnapshot || (resolvedDepositSizing.result?.walletAssets ?? 0n) <= 0n}
+                    disabled={!walletClient || !baseSnapshot || (resolvedDepositSizing.result?.walletAssets ?? 0n) <= 0n}
                   >
                     Approve exact amount
                   </button>
@@ -3274,7 +1800,7 @@ async function buildFreshDepositPlan(parameters: {
                 className="primary-button"
                 onClick={sendBundle}
                 type="button"
-                disabled={!selectedProvider || !account || Boolean(draft.error) || sendingBundle}
+                disabled={!publicClient || !walletClient || !account || Boolean(draft.error) || sendingBundle}
               >
                 {sendingBundle ? 'Signing + sending…' : `Sign and send ${builderMode === 'redeem' ? 'redeem' : 'deposit'} tx`}
               </button>
@@ -3296,1679 +1822,6 @@ async function buildFreshDepositPlan(parameters: {
       </main>
     </div>
   )
-}
-
-async function fetchBaseSnapshot(parameters: {
-  provider: Eip1193Provider
-  account: Address
-  marketId?: Hex | null
-  marketParams: MarketParams
-  chainId: number
-}): Promise<BaseSnapshot> {
-  const client = createPublicClient({
-    transport: custom(parameters.provider),
-  })
-
-  const marketId = (parameters.marketId ?? buildMarketId(parameters.marketParams)) as unknown as Parameters<
-    typeof fetchMarket
-  >[0]
-  const [market, user] = await Promise.all([
-    fetchMarket(marketId, client, { chainId: parameters.chainId }),
-    fetchUser(parameters.account, client, { chainId: parameters.chainId }),
-  ])
-  const [position, loanTokenInfo, collateralTokenInfo] = await Promise.all([
-    fetchPosition(parameters.account, marketId, client, { chainId: parameters.chainId }),
-    fetchToken(market.params.loanToken, client, { chainId: parameters.chainId }),
-    fetchToken(market.params.collateralToken, client, { chainId: parameters.chainId }),
-  ])
-  const accrualPosition = new AccrualPosition(position, market)
-  const { bundler3, morpho } = getChainAddresses(parameters.chainId)
-  const borrowAssets = market.toBorrowAssets(position.borrowShares)
-  const [maxFlashLoanAssets, maxWrappedFlashLoanShares, walletLoanTokenBalance, walletLoanTokenAllowanceToAdapter] = await Promise.all([
-    client.readContract({
-      address: market.params.loanToken,
-      abi: erc20BalanceOfAbi,
-      functionName: 'balanceOf',
-      args: [morpho],
-    }),
-    client.readContract({
-      address: market.params.collateralToken,
-      abi: erc20BalanceOfAbi,
-      functionName: 'balanceOf',
-      args: [morpho],
-    }),
-    client.readContract({
-      address: market.params.loanToken,
-      abi: erc20BalanceOfAbi,
-      functionName: 'balanceOf',
-      args: [parameters.account],
-    }),
-    client.readContract({
-      address: market.params.loanToken,
-      abi: erc20AllowanceAbi,
-      functionName: 'allowance',
-      args: [parameters.account, bundler3.generalAdapter1],
-    }),
-  ])
-
-  return {
-    marketId: market.id as Hex,
-    market,
-    accrualPosition,
-    marketParams: {
-      loanToken: market.params.loanToken,
-      collateralToken: market.params.collateralToken,
-      oracle: market.params.oracle,
-      irm: market.params.irm,
-      lltv: market.params.lltv,
-    },
-    borrowShares: position.borrowShares,
-    borrowAssets,
-    collateral: position.collateral,
-    estimatedFullRepayAssets: borrowAssets,
-    morphoNonce: user.morphoNonce,
-    isBundlerAuthorized: user.isBundlerAuthorized,
-    bundler3: bundler3.bundler3,
-    generalAdapter1: bundler3.generalAdapter1,
-    loanTokenSymbol: loanTokenInfo.symbol ?? 'Loan token',
-    collateralTokenSymbol: collateralTokenInfo.symbol ?? 'Collateral token',
-    loanTokenDecimals: loanTokenInfo.decimals ?? 18,
-    collateralTokenDecimals: collateralTokenInfo.decimals ?? 18,
-    maxFlashLoanAssets,
-    maxWrappedFlashLoanShares,
-    marketBorrowLiquidityAssets: market.liquidity,
-    walletLoanTokenBalance,
-    walletLoanTokenAllowanceToAdapter,
-  }
-}
-
-async function fetchMarketConfigById(parameters: {
-  provider: Eip1193Provider
-  marketId: Hex
-  chainId: number
-}): Promise<ResolvedMarketConfig> {
-  const client = createPublicClient({
-    transport: custom(parameters.provider),
-  })
-
-  const market = await fetchMarket(parameters.marketId as Parameters<typeof fetchMarket>[0], client, {
-    chainId: parameters.chainId,
-  })
-  const [loanTokenInfo, collateralTokenInfo] = await Promise.all([
-    fetchToken(market.params.loanToken, client, { chainId: parameters.chainId }),
-    fetchToken(market.params.collateralToken, client, { chainId: parameters.chainId }),
-  ])
-
-  return {
-    marketId: market.id as Hex,
-    marketParams: {
-      loanToken: market.params.loanToken,
-      collateralToken: market.params.collateralToken,
-      oracle: market.params.oracle,
-      irm: market.params.irm,
-      lltv: market.params.lltv,
-    },
-    loanTokenDecimals: loanTokenInfo.decimals ?? 18,
-    collateralTokenDecimals: collateralTokenInfo.decimals ?? 18,
-  }
-}
-
-async function fetchVaultSnapshot(parameters: {
-  provider: Eip1193Provider
-  vault: Address
-  shares: bigint
-  assets: bigint
-  wrappedFlashLoanTargetAssets?: bigint
-  wrappedFlashLoanTargetShares?: bigint
-  maxWrappedFlashLoanShares?: bigint
-  chainId: number
-  loanToken?: Address | null
-  customLitePsmRoutes?: SupportedLitePsmRouteConfig[]
-}): Promise<VaultSnapshot> {
-  const client = createPublicClient({
-    transport: custom(parameters.provider),
-  })
-
-  const [asset, previewRedeemAssets, previewDepositShares] = await Promise.all([
-    client
-      .readContract({
-        address: parameters.vault,
-        abi: erc4626InspectorAbi,
-        functionName: 'asset',
-      })
-      .then((value) => assertAddress(value))
-      .catch(() => null),
-    parameters.shares > 0n
-      ? client.readContract({
-          address: parameters.vault,
-          abi: erc4626InspectorAbi,
-          functionName: 'previewRedeem',
-          args: [parameters.shares],
-        })
-      : 0n,
-    parameters.assets > 0n
-      ? client.readContract({
-          address: parameters.vault,
-          abi: erc4626InspectorAbi,
-          functionName: 'previewDeposit',
-          args: [parameters.assets],
-        })
-      : 0n,
-  ])
-
-  const wrappedFlashLoanTargetAssets = parameters.wrappedFlashLoanTargetAssets ?? 0n
-  const wrappedFlashLoanTargetShares = parameters.wrappedFlashLoanTargetShares ?? 0n
-  let wrappedFlashLoanRequestedShares = wrappedFlashLoanTargetShares
-  let wrappedFlashLoanShares = 0n
-  let wrappedFlashLoanRedeemAssets = 0n
-  let wrappedFlashLoanRepaymentAssets = 0n
-
-  if (wrappedFlashLoanTargetShares > 0n || wrappedFlashLoanTargetAssets > 0n) {
-    if (wrappedFlashLoanRequestedShares === 0n) {
-      wrappedFlashLoanRequestedShares = await client.readContract({
-        address: parameters.vault,
-        abi: erc4626InspectorAbi,
-        functionName: 'previewWithdraw',
-        args: [wrappedFlashLoanTargetAssets],
-      })
-    }
-
-    const maxWrappedFlashLoanShares = parameters.maxWrappedFlashLoanShares ?? wrappedFlashLoanRequestedShares
-    wrappedFlashLoanShares =
-      wrappedFlashLoanRequestedShares < maxWrappedFlashLoanShares
-        ? wrappedFlashLoanRequestedShares
-        : maxWrappedFlashLoanShares
-
-    if (wrappedFlashLoanShares > 0n) {
-      ;[wrappedFlashLoanRedeemAssets, wrappedFlashLoanRepaymentAssets] = await Promise.all([
-        client.readContract({
-          address: parameters.vault,
-          abi: erc4626InspectorAbi,
-          functionName: 'previewRedeem',
-          args: [wrappedFlashLoanShares],
-        }),
-        client.readContract({
-          address: parameters.vault,
-          abi: erc4626InspectorAbi,
-          functionName: 'previewMint',
-          args: [wrappedFlashLoanShares],
-        }),
-      ])
-    }
-  }
-
-  let assetSymbol: string | null = null
-  let assetDecimals: number | null = null
-  let depositAssetRoute: MorphoBundlerDepositAssetRoute | null = null
-
-  if (asset) {
-    const [symbolResult, decimalsResult] = await Promise.all([
-      client
-        .readContract({
-          address: asset,
-          abi: erc20MetadataAbi,
-          functionName: 'symbol',
-        })
-        .catch(() => null),
-      client
-        .readContract({
-          address: asset,
-          abi: erc20MetadataAbi,
-          functionName: 'decimals',
-        })
-        .catch(() => null),
-    ])
-
-    assetSymbol = typeof symbolResult === 'string' && symbolResult.trim() ? symbolResult.trim() : null
-    assetDecimals = decimalsResult == null ? null : Number(decimalsResult)
-
-    if (parameters.loanToken) {
-      const matchedLitePsmRoute = findSupportedLitePsmRouteConfig({
-        chainId: parameters.chainId,
-        loanToken: parameters.loanToken,
-        vaultAsset: asset,
-        customRoutes: parameters.customLitePsmRoutes,
-      })
-
-      if (matchedLitePsmRoute) {
-        const [sellGemFeeWad, buyGemFeeWad, to18ConversionFactor] = await Promise.all([
-          client.readContract({
-            address: matchedLitePsmRoute.wrapper,
-            abi: litePsmWrapperViewAbi,
-            functionName: 'tin',
-          }),
-          client.readContract({
-            address: matchedLitePsmRoute.wrapper,
-            abi: litePsmWrapperViewAbi,
-            functionName: 'tout',
-          }),
-          client.readContract({
-            address: matchedLitePsmRoute.wrapper,
-            abi: litePsmWrapperViewAbi,
-            functionName: 'to18ConversionFactor',
-          }),
-        ])
-
-        depositAssetRoute = resolveDepositAssetRoute({
-          chainId: parameters.chainId,
-          loanToken: parameters.loanToken,
-          vaultAsset: asset,
-          customRoutes: parameters.customLitePsmRoutes,
-          sellGemFeeWad,
-          buyGemFeeWad,
-          to18ConversionFactor,
-        })
-      } else if (parameters.loanToken.toLowerCase() === asset.toLowerCase()) {
-        depositAssetRoute = resolveDepositAssetRoute({
-          chainId: parameters.chainId,
-          loanToken: parameters.loanToken,
-          vaultAsset: asset,
-          customRoutes: parameters.customLitePsmRoutes,
-        })
-      }
-    }
-  }
-
-  return {
-    asset,
-    assetSymbol,
-    assetDecimals,
-    depositAssetRoute,
-    previewRedeemAssets,
-    redeemShares: parameters.shares,
-    previewDepositShares,
-    depositAssets: parameters.assets,
-    wrappedFlashLoanTargetAssets,
-    wrappedFlashLoanRequestedShares,
-    wrappedFlashLoanShares,
-    wrappedFlashLoanRedeemAssets,
-    wrappedFlashLoanRepaymentAssets,
-  }
-}
-
-function buildDepositPlanWithPreview(parameters: {
-  chainId: number
-  account: Address
-  snapshot: BaseSnapshot
-  vault: Address
-  depositAssetRoute?: MorphoBundlerDepositAssetRoute
-  flashAssetKind?: DepositFlashAssetKind
-  walletAssetsValue: bigint
-  flashAssetsValue: bigint
-  flashLoanCollateralAssets?: bigint
-  flashLoanRepaymentAssets?: bigint
-  targetDepositAssetsValue: bigint
-  targetBorrowAssetsValue: bigint
-  previewDepositShares: bigint
-  depositSlippageBps: bigint
-  authorizationDeadline: bigint
-  autoRevoke: boolean
-}) {
-  const maxVaultSharePriceE27 = computeMaxSharePriceE27({
-    assets: parameters.targetDepositAssetsValue,
-    previewShares: parameters.previewDepositShares,
-    slippageBps: parameters.depositSlippageBps,
-  })
-  const flashLoanMaxSharePriceE27 =
-    parameters.flashAssetKind === 'vault-shares' &&
-    parameters.flashAssetsValue > 0n &&
-    (parameters.flashLoanRepaymentAssets ?? 0n) > 0n
-      ? computeMaxSharePriceE27({
-          assets: parameters.flashLoanRepaymentAssets ?? 0n,
-          previewShares: parameters.flashAssetsValue,
-          slippageBps: parameters.depositSlippageBps,
-        })
-      : undefined
-
-  return buildMorphoBundlerDepositPlan({
-    chainId: parameters.chainId,
-    account: parameters.account,
-    marketParams: parameters.snapshot.marketParams,
-    vault: parameters.vault,
-    depositAssetRoute: parameters.depositAssetRoute,
-    flashAssetKind: parameters.flashAssetKind,
-    flashLoanLiquidityAssets: parameters.snapshot.maxFlashLoanAssets,
-    flashLoanLiquidityShares:
-      parameters.flashAssetKind === 'vault-shares' ? parameters.snapshot.maxWrappedFlashLoanShares : undefined,
-    marketBorrowLiquidityAssets: parameters.snapshot.marketBorrowLiquidityAssets,
-    walletAssets: parameters.walletAssetsValue,
-    flashAssets: parameters.flashAssetsValue,
-    flashLoanCollateralAssets: parameters.flashLoanCollateralAssets,
-    flashLoanRepaymentAssets: parameters.flashLoanRepaymentAssets,
-    flashLoanMaxSharePriceE27,
-    targetDepositAssets: parameters.targetDepositAssetsValue,
-    targetBorrowAssets: parameters.targetBorrowAssetsValue,
-    maxVaultSharePriceE27,
-    borrowSlippageBps: parameters.depositSlippageBps,
-    authorizationNonce: parameters.snapshot.morphoNonce,
-    authorizationDeadline: parameters.authorizationDeadline,
-    autoRevoke: parameters.autoRevoke,
-    skipInitialAuthorization: parameters.snapshot.isBundlerAuthorized,
-    accrualPosition: parameters.snapshot.accrualPosition,
-    previewDepositShares: parameters.previewDepositShares,
-  })
-}
-
-function scaleWrappedFlashQuote(parameters: {
-  baseShares: bigint
-  baseCollateralAssets: bigint
-  baseRepaymentAssets: bigint
-  shares: bigint
-}) {
-  if (parameters.shares <= 0n) {
-    return {
-      flashLoanCollateralAssets: 0n,
-      flashLoanRepaymentAssets: 0n,
-    }
-  }
-  if (parameters.baseShares <= 0n) {
-    throw new Error('Base wrapped-share flash quote is missing.')
-  }
-
-  // Keep the adjusted quote conservative: underestimate collateral value and overestimate re-mint cost.
-  const flashLoanCollateralAssets =
-    (parameters.baseCollateralAssets * parameters.shares) / parameters.baseShares
-  const flashLoanRepaymentAssets =
-    (parameters.baseRepaymentAssets * parameters.shares + parameters.baseShares - 1n) / parameters.baseShares
-
-  return {
-    flashLoanCollateralAssets,
-    flashLoanRepaymentAssets,
-  }
-}
-
-function withAdjustedDepositFlashSizing(parameters: {
-  sizing: ResolvedDepositSizing
-  flashAssets: bigint
-  route?: MorphoBundlerDepositAssetRoute
-}) {
-  if (parameters.sizing.flashAssetKind !== 'vault-shares') {
-    return {
-      ...parameters.sizing,
-      flashAssets: parameters.flashAssets,
-    }
-  }
-
-  const scaledQuote = scaleWrappedFlashQuote({
-    baseShares: parameters.sizing.flashAssets,
-    baseCollateralAssets: parameters.sizing.flashLoanCollateralAssets,
-    baseRepaymentAssets: parameters.sizing.flashLoanRepaymentAssets,
-    shares: parameters.flashAssets,
-  })
-  const remainingDepositAssets =
-    parameters.sizing.totalDepositAssets > scaledQuote.flashLoanCollateralAssets
-      ? parameters.sizing.totalDepositAssets - scaledQuote.flashLoanCollateralAssets
-      : 0n
-
-  return {
-    ...parameters.sizing,
-    flashAssets: parameters.flashAssets,
-    flashLoanCollateralAssets: scaledQuote.flashLoanCollateralAssets,
-    flashLoanRepaymentAssets: scaledQuote.flashLoanRepaymentAssets,
-    requiredLoanTokenForDeposit: requiredLoanTokenForDepositAssetOut({
-      route: parameters.route,
-      depositAssetAmount: remainingDepositAssets,
-    }),
-  }
-}
-
-function isExecutableDepositPlan(parameters: {
-  route?: MorphoBundlerDepositAssetRoute
-  flashAssets: bigint
-  summary: Awaited<ReturnType<typeof buildMorphoBundlerDepositPlan>>['summary']
-}) {
-  if (!parameters.route || parameters.route.kind !== 'psm') return true
-  if (parameters.flashAssets > 0n) return true
-  return !parameters.summary.iterations.slice(1).some((iteration) => iteration.depositAssets > 0n)
-}
-
-function findAdjustedDepositFlashPlan(parameters: {
-  chainId: number
-  account: Address
-  snapshot: BaseSnapshot
-  vault: Address
-  depositAssetRoute?: MorphoBundlerDepositAssetRoute
-  requestedSizing: ResolvedDepositSizing
-  previewDepositShares: bigint
-  depositSlippageBps: bigint
-  authorizationDeadline: bigint
-  autoRevoke: boolean
-  minimumFlashSample?: bigint
-  searchUpper?: bigint
-}): {
-  flashAssets: bigint
-  plan: Awaited<ReturnType<typeof buildMorphoBundlerDepositPlan>>
-} | null {
-  let searchUpper = parameters.searchUpper ?? parameters.requestedSizing.flashAssets
-  const minimumFlashSample =
-    parameters.minimumFlashSample ?? (parameters.requestedSizing.walletAssets > 0n ? 0n : 1n)
-  let evaluateFlashAssets: (flashAssets: bigint) => Awaited<ReturnType<typeof buildMorphoBundlerDepositPlan>>
-
-  if (parameters.requestedSizing.flashAssetKind === 'vault-shares') {
-    if (
-      parameters.requestedSizing.flashAssets <= 0n ||
-      parameters.requestedSizing.flashLoanCollateralAssets <= 0n ||
-      parameters.requestedSizing.flashLoanRepaymentAssets <= 0n
-    ) {
-      return null
-    }
-
-    const maxFlashByDepositTarget =
-      parameters.requestedSizing.flashLoanCollateralAssets > 0n
-        ? (parameters.requestedSizing.totalDepositAssets * parameters.requestedSizing.flashAssets) /
-          parameters.requestedSizing.flashLoanCollateralAssets
-        : 0n
-
-    if (searchUpper > parameters.snapshot.maxWrappedFlashLoanShares) {
-      searchUpper = parameters.snapshot.maxWrappedFlashLoanShares
-    }
-    if (searchUpper > maxFlashByDepositTarget) {
-      searchUpper = maxFlashByDepositTarget
-    }
-    if (searchUpper <= 0n || searchUpper < minimumFlashSample) {
-      return null
-    }
-
-    evaluateFlashAssets = (flashAssets: bigint) => {
-      const candidateSizing = withAdjustedDepositFlashSizing({
-        sizing: parameters.requestedSizing,
-        flashAssets,
-        route: parameters.depositAssetRoute,
-      })
-
-      return buildDepositPlanWithPreview({
-        chainId: parameters.chainId,
-        account: parameters.account,
-        snapshot: parameters.snapshot,
-        vault: parameters.vault,
-        depositAssetRoute: parameters.depositAssetRoute,
-        flashAssetKind: candidateSizing.flashAssetKind,
-        walletAssetsValue: candidateSizing.walletAssets,
-        flashAssetsValue: candidateSizing.flashAssets,
-        flashLoanCollateralAssets: candidateSizing.flashLoanCollateralAssets,
-        flashLoanRepaymentAssets: candidateSizing.flashLoanRepaymentAssets,
-        targetDepositAssetsValue: candidateSizing.totalDepositAssets,
-        targetBorrowAssetsValue: candidateSizing.targetBorrowAssets,
-        previewDepositShares: parameters.previewDepositShares,
-        depositSlippageBps: parameters.depositSlippageBps,
-        authorizationDeadline: parameters.authorizationDeadline,
-        autoRevoke: parameters.autoRevoke,
-      })
-    }
-  } else {
-    const additionalBorrowTarget =
-      parameters.requestedSizing.targetBorrowAssets > parameters.snapshot.borrowAssets
-        ? parameters.requestedSizing.targetBorrowAssets - parameters.snapshot.borrowAssets
-        : 0n
-    const requiredLoanTokenForDeposit = requiredLoanTokenForDepositAssetOut({
-      route: parameters.depositAssetRoute,
-      depositAssetAmount: parameters.requestedSizing.totalDepositAssets,
-    })
-
-    if (searchUpper <= 0n) {
-      searchUpper = requiredLoanTokenForDeposit
-    }
-    if (searchUpper > parameters.snapshot.maxFlashLoanAssets) {
-      searchUpper = parameters.snapshot.maxFlashLoanAssets
-    }
-    if (searchUpper > requiredLoanTokenForDeposit) {
-      searchUpper = requiredLoanTokenForDeposit
-    }
-    if (searchUpper > additionalBorrowTarget) {
-      searchUpper = additionalBorrowTarget
-    }
-    if (searchUpper <= 0n || searchUpper < minimumFlashSample) {
-      return null
-    }
-
-    evaluateFlashAssets = (flashAssets: bigint) =>
-      buildDepositPlanWithPreview({
-        chainId: parameters.chainId,
-        account: parameters.account,
-        snapshot: parameters.snapshot,
-        vault: parameters.vault,
-        depositAssetRoute: parameters.depositAssetRoute,
-        flashAssetKind: parameters.requestedSizing.flashAssetKind,
-        walletAssetsValue: parameters.requestedSizing.walletAssets,
-        flashAssetsValue: flashAssets,
-        flashLoanCollateralAssets: parameters.requestedSizing.flashLoanCollateralAssets,
-        flashLoanRepaymentAssets: parameters.requestedSizing.flashLoanRepaymentAssets,
-        targetDepositAssetsValue: parameters.requestedSizing.totalDepositAssets,
-        targetBorrowAssetsValue: parameters.requestedSizing.targetBorrowAssets,
-        previewDepositShares: parameters.previewDepositShares,
-        depositSlippageBps: parameters.depositSlippageBps,
-        authorizationDeadline: parameters.authorizationDeadline,
-        autoRevoke: parameters.autoRevoke,
-      })
-  }
-  const sampleCount = 24n
-  const samples = new Set<string>([minimumFlashSample.toString(), searchUpper.toString()])
-  for (let index = 1n; index < sampleCount; index += 1n) {
-    samples.add(((searchUpper * index) / sampleCount).toString())
-  }
-
-  const evaluations = [...samples]
-    .map((value) => BigInt(value))
-    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
-    .map((flashAssets) => ({
-      flashAssets,
-      plan: evaluateFlashAssets(flashAssets),
-    }))
-
-  let bestFeasible: { flashAssets: bigint; plan: Awaited<ReturnType<typeof buildMorphoBundlerDepositPlan>> } | null = null
-  let firstInfeasibleAbove: bigint | null = null
-
-  for (const evaluation of evaluations) {
-    if (
-      evaluation.plan.summary.completed &&
-      isExecutableDepositPlan({
-        route: parameters.depositAssetRoute,
-        flashAssets: evaluation.flashAssets,
-        summary: evaluation.plan.summary,
-      })
-    ) {
-      bestFeasible = evaluation
-      continue
-    }
-    if (bestFeasible && evaluation.flashAssets > bestFeasible.flashAssets) {
-      firstInfeasibleAbove = evaluation.flashAssets
-      break
-    }
-  }
-
-  if (!bestFeasible) {
-    return null
-  }
-
-  if (firstInfeasibleAbove == null || firstInfeasibleAbove <= bestFeasible.flashAssets) {
-    return bestFeasible
-  }
-
-  let low = bestFeasible.flashAssets
-  let high = firstInfeasibleAbove
-
-  for (let index = 0; index < 24 && low + 1n < high; index += 1) {
-    const mid = low + (high - low) / 2n
-    const candidatePlan = evaluateFlashAssets(mid)
-    if (
-      candidatePlan.summary.completed &&
-      isExecutableDepositPlan({
-        route: parameters.depositAssetRoute,
-        flashAssets: mid,
-        summary: candidatePlan.summary,
-      })
-    ) {
-      bestFeasible = {
-        flashAssets: mid,
-        plan: candidatePlan,
-      }
-      low = mid
-    } else {
-      high = mid
-    }
-  }
-
-  return bestFeasible
-}
-
-function resolveDepositStrategy(parameters: {
-  chainId: number
-  account: Address
-  snapshot: BaseSnapshot
-  vault: Address
-  depositAssetRoute?: MorphoBundlerDepositAssetRoute
-  flashAssetKind: DepositFlashAssetKind
-  requestedSizing: ResolvedDepositSizing
-  previewDepositShares: bigint
-  depositSlippageBps: bigint
-  authorizationDeadline: bigint
-  autoRevoke: boolean
-}): ResolvedDepositStrategy {
-  let requestedPlan: Awaited<ReturnType<typeof buildMorphoBundlerDepositPlan>> | null = null
-  let requestedPlanError = ''
-
-  try {
-    requestedPlan = buildDepositPlanWithPreview({
-      chainId: parameters.chainId,
-      account: parameters.account,
-      snapshot: parameters.snapshot,
-      vault: parameters.vault,
-      depositAssetRoute: parameters.depositAssetRoute,
-      flashAssetKind: parameters.requestedSizing.flashAssetKind,
-      walletAssetsValue: parameters.requestedSizing.walletAssets,
-      flashAssetsValue: parameters.requestedSizing.flashAssets,
-      flashLoanCollateralAssets: parameters.requestedSizing.flashLoanCollateralAssets,
-      flashLoanRepaymentAssets: parameters.requestedSizing.flashLoanRepaymentAssets,
-      targetDepositAssetsValue: parameters.requestedSizing.totalDepositAssets,
-      targetBorrowAssetsValue: parameters.requestedSizing.targetBorrowAssets,
-      previewDepositShares: parameters.previewDepositShares,
-      depositSlippageBps: parameters.depositSlippageBps,
-      authorizationDeadline: parameters.authorizationDeadline,
-      autoRevoke: parameters.autoRevoke,
-    })
-  } catch (error) {
-    requestedPlanError = error instanceof Error ? error.message : 'Failed to build the requested leverage path.'
-  }
-
-  const requestedPlanExecutable =
-    requestedPlan != null &&
-    isExecutableDepositPlan({
-      route: parameters.depositAssetRoute,
-      flashAssets: parameters.requestedSizing.flashAssets,
-      summary: requestedPlan.summary,
-    })
-
-  if (requestedPlan?.summary.completed && requestedPlanExecutable) {
-    return {
-      requestedSizing: parameters.requestedSizing,
-      solvedSizing: parameters.requestedSizing,
-      requestedPlan,
-      solvedPlan: requestedPlan,
-      autoAdjustedFlashAssets: false,
-    }
-  }
-
-  if (requestedPlan?.summary.completed && !requestedPlanExecutable) {
-    requestedPlanError =
-      'PSM-routed deposit loops that redeposit borrowed loan tokens require positive flash assets so the PSM conversions can execute inside the Morpho flash-loan callback.'
-  }
-
-  const adjustedFlashPlan = findAdjustedDepositFlashPlan({
-    ...parameters,
-    minimumFlashSample:
-      parameters.depositAssetRoute?.kind === 'psm' && requestedPlan?.summary.completed && !requestedPlanExecutable
-        ? 1n
-        : undefined,
-  })
-  if (!adjustedFlashPlan) {
-    if (!requestedPlan || !requestedPlanExecutable) {
-      throw new Error(requestedPlanError || 'The deposit builder could not reach the requested target.')
-    }
-
-    return {
-      requestedSizing: parameters.requestedSizing,
-      solvedSizing: parameters.requestedSizing,
-      requestedPlan,
-      solvedPlan: requestedPlan,
-      autoAdjustedFlashAssets: false,
-    }
-  }
-
-  const solvedSizing: ResolvedDepositSizing = {
-    ...withAdjustedDepositFlashSizing({
-      sizing: parameters.requestedSizing,
-      flashAssets: adjustedFlashPlan.flashAssets,
-      route: parameters.depositAssetRoute,
-    }),
-  }
-
-    return {
-      requestedSizing: parameters.requestedSizing,
-      solvedSizing,
-      requestedPlan: requestedPlan ?? adjustedFlashPlan.plan,
-      solvedPlan: adjustedFlashPlan.plan,
-      autoAdjustedFlashAssets: adjustedFlashPlan.flashAssets !== parameters.requestedSizing.flashAssets,
-      autoAdjustmentMessage:
-        adjustedFlashPlan.flashAssets !== parameters.requestedSizing.flashAssets
-        ? requestedPlan
-          ? parameters.requestedSizing.flashAssetKind === 'vault-shares'
-            ? `Requested wrapped-share flash helper ${formatUnits(parameters.requestedSizing.flashAssets, parameters.requestedSizing.flashAssetDecimals)} ${parameters.requestedSizing.flashAssetSymbol} is not executable at the requested final deposit and borrow target. Solver reduced it to ${formatUnits(
-                adjustedFlashPlan.flashAssets,
-                parameters.requestedSizing.flashAssetDecimals,
-              )} ${parameters.requestedSizing.flashAssetSymbol}.`
-            : `Requested flash helper ${formatUnits(parameters.requestedSizing.flashAssets, parameters.snapshot.loanTokenDecimals)} ${parameters.snapshot.loanTokenSymbol} would leave only ${formatUnits(
-                requestedPlan.summary.callbackBorrowLiquidityAfterFlash,
-                parameters.snapshot.loanTokenDecimals,
-              )} ${parameters.snapshot.loanTokenSymbol} of callback borrow liquidity. Solver reduced flash to ${formatUnits(
-                adjustedFlashPlan.flashAssets,
-                parameters.snapshot.loanTokenDecimals,
-              )} ${parameters.snapshot.loanTokenSymbol} and will use ${adjustedFlashPlan.plan.summary.iterationCount} loop leg(s) to reach the requested final deposit and final borrow.`
-          : parameters.requestedSizing.flashAssetKind === 'vault-shares'
-            ? `Requested wrapped-share flash helper ${formatUnits(parameters.requestedSizing.flashAssets, parameters.requestedSizing.flashAssetDecimals)} ${parameters.requestedSizing.flashAssetSymbol} exceeds the current executable range. Solver reduced it to ${formatUnits(
-                adjustedFlashPlan.flashAssets,
-                parameters.requestedSizing.flashAssetDecimals,
-              )} ${parameters.requestedSizing.flashAssetSymbol}.`
-            : `Requested flash helper ${formatUnits(parameters.requestedSizing.flashAssets, parameters.snapshot.loanTokenDecimals)} ${parameters.snapshot.loanTokenSymbol} exceeds the current executable range. Solver reduced flash to ${formatUnits(
-                adjustedFlashPlan.flashAssets,
-                parameters.snapshot.loanTokenDecimals,
-              )} ${parameters.snapshot.loanTokenSymbol} and will use ${adjustedFlashPlan.plan.summary.iterationCount} loop leg(s) to reach the requested final deposit and final borrow.`
-        : undefined,
-  }
-}
-
-
-async function signTypedDataWithProvider(
-  provider: Eip1193Provider,
-  account: Address,
-  typedData: any,
-): Promise<Hex> {
-  try {
-    const client = createWalletClient({
-      account,
-      transport: custom(provider),
-    })
-
-    return await client.signTypedData({
-      ...typedData,
-      account,
-    })
-  } catch (error) {
-    const payload = stringifyForDisplay(typedData)
-
-    try {
-      return String(
-        await provider.request({
-          method: 'eth_signTypedData_v4',
-          params: [account, payload],
-        }),
-      ) as Hex
-    } catch (fallbackError) {
-      throw fallbackError instanceof Error ? fallbackError : error
-    }
-  }
-}
-
-function detectInjectedProviders(): ProviderOption[] {
-  const globalWindow = window as WindowWithWallets
-  const seen = new Set<Eip1193Provider>()
-  const options: ProviderOption[] = []
-
-  const addProvider = (provider: Eip1193Provider | undefined, fallbackLabel?: string) => {
-    if (!provider || seen.has(provider)) return
-    seen.add(provider)
-    options.push(buildProviderOption(provider, fallbackLabel))
-  }
-
-  const okxProvider =
-    globalWindow.okxwallet && 'ethereum' in globalWindow.okxwallet
-      ? globalWindow.okxwallet.ethereum
-      : globalWindow.okxwallet && 'request' in globalWindow.okxwallet
-        ? globalWindow.okxwallet
-        : undefined
-
-  addProvider(okxProvider, 'OKX Wallet')
-
-  const ethereumProviders = globalWindow.ethereum?.providers ?? (globalWindow.ethereum ? [globalWindow.ethereum] : [])
-
-  for (const provider of ethereumProviders) {
-    if (provider.isOkxWallet || provider.isOKExWallet) addProvider(provider, 'OKX Wallet')
-    else if (provider.isMetaMask) addProvider(provider, 'MetaMask')
-    else if (provider.isCoinbaseWallet) addProvider(provider, 'Coinbase Wallet')
-    else if (provider.isRabby) addProvider(provider, 'Rabby')
-    else addProvider(provider, 'Injected wallet')
-  }
-
-  return options
-}
-
-function buildProviderOption(provider: Eip1193Provider, fallbackLabel = 'Injected wallet'): ProviderOption {
-  const label = describeProvider(provider, fallbackLabel)
-  return {
-    id: label.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-    label,
-    provider,
-  }
-}
-
-function describeProvider(provider: Eip1193Provider, fallbackLabel: string) {
-  if (provider.isOkxWallet || provider.isOKExWallet) return 'OKX Wallet'
-  if (provider.isMetaMask) return 'MetaMask'
-  if (provider.isCoinbaseWallet) return 'Coinbase Wallet'
-  if (provider.isRabby) return 'Rabby'
-  return fallbackLabel.trim() || 'Injected wallet'
-}
-
-function mergeProviderOptions(currentProviders: ProviderOption[], nextProviders: ProviderOption[]) {
-  if (nextProviders.length === 0) return currentProviders
-
-  const mergedProviders = [...currentProviders]
-
-  for (const nextProvider of nextProviders) {
-    const existingIndex = mergedProviders.findIndex((provider) => provider.provider === nextProvider.provider)
-
-    if (existingIndex >= 0) {
-      mergedProviders[existingIndex] = nextProvider
-      continue
-    }
-
-    if (!mergedProviders.some((provider) => provider.id === nextProvider.id && provider.label === nextProvider.label)) {
-      mergedProviders.push(nextProvider)
-      continue
-    }
-
-    mergedProviders.push({
-      ...nextProvider,
-      id: `${nextProvider.id}-${mergedProviders.length}`,
-    })
-  }
-
-  return mergedProviders
-}
-
-function refreshProviderSelection(
-  currentProviders: ProviderOption[],
-  setProviders: (value: ProviderOption[] | ((value: ProviderOption[]) => ProviderOption[])) => void,
-  setSelectedProviderId: (value: string) => void,
-) {
-  const detectedProviders = detectInjectedProviders()
-  const nextProviders = mergeProviderOptions(currentProviders, detectedProviders)
-
-  setProviders(nextProviders)
-
-  const nextProvider = nextProviders[0] ?? null
-  if (nextProvider) setSelectedProviderId(nextProvider.id)
-  return nextProvider
-}
-
-async function refreshWalletChain(provider: Eip1193Provider, setChainId: (value: number) => void) {
-  const chainIdHex = await provider.request({ method: 'eth_chainId' })
-  setChainId(Number.parseInt(String(chainIdHex), 16))
-}
-
-async function requestWithFallback(
-  provider: Eip1193Provider,
-  primaryMethod: string,
-  fallbackMethod: string,
-  params: unknown[],
-) {
-  try {
-    return await provider.request({ method: primaryMethod, params })
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    if (!/Method not found|unsupported|not support|Invalid params/i.test(message)) throw error
-    return provider.request({ method: fallbackMethod, params })
-  }
-}
-
-function parseMarketParams(parameters: {
-  loanToken: string
-  collateralToken: string
-  oracle: string
-  irm: string
-  lltv: string
-}): MarketParams {
-  return {
-    loanToken: assertAddress(parameters.loanToken),
-    collateralToken: assertAddress(parameters.collateralToken),
-    oracle: assertAddress(parameters.oracle),
-    irm: assertAddress(parameters.irm),
-    lltv: BigInt(parameters.lltv),
-  }
-}
-
-function parseOptionalMarketId(value: string): Hex | null {
-  const trimmed = value.trim()
-  if (!trimmed) return null
-  if (!/^0x[0-9a-fA-F]{64}$/.test(trimmed)) {
-    throw new Error(`Invalid market id: ${value}`)
-  }
-  return trimmed as Hex
-}
-
-function readWithdrawShares(parameters: {
-  withdrawAllCollateral: boolean
-  withdrawCollateralAssets: string
-  collateralTokenDecimals: string
-  collateralFromSnapshot?: bigint
-}) {
-  if (parameters.withdrawAllCollateral) return parameters.collateralFromSnapshot ?? 0n
-  if (!parameters.withdrawCollateralAssets.trim()) return 0n
-  return parseUnits(parameters.withdrawCollateralAssets, Number(parameters.collateralTokenDecimals))
-}
-
-function buildRedeemExecutionPlan(parameters: {
-  plan: MorphoBundlerRedeemPlan
-}): BundlerExecutionPlan<MorphoBundlerRedeemPlan> {
-  return {
-    ...parameters.plan,
-    actions: [...parameters.plan.actions],
-  }
-}
-
-function resolveRequestedRedeemRepay(parameters: {
-  snapshot: Pick<BaseSnapshot, 'borrowAssets' | 'estimatedFullRepayAssets' | 'loanTokenDecimals'>
-  repayAssets: string
-}) {
-  const repayInput = parameters.repayAssets.trim()
-  const parsedRepayAssets =
-    repayInput === ''
-      ? undefined
-      : parseUnits(repayInput, Number(parameters.snapshot.loanTokenDecimals))
-  const isFullRepay =
-    parsedRepayAssets == null || parsedRepayAssets >= parameters.snapshot.borrowAssets
-
-  return {
-    repayMode: (isFullRepay ? 'full-shares' : 'exact-assets') as RepayMode,
-    repayAssets: isFullRepay
-      ? parameters.snapshot.estimatedFullRepayAssets
-      : parsedRepayAssets ?? 0n,
-  }
-}
-
-function getRedeemFlashLoanTargetAssets(parameters: {
-  snapshot: Pick<BaseSnapshot, 'borrowAssets' | 'estimatedFullRepayAssets' | 'loanTokenDecimals'>
-  repayAssets: string
-  flashBufferBps: string
-}) {
-  const repay = resolveRequestedRedeemRepay({
-    snapshot: parameters.snapshot,
-    repayAssets: parameters.repayAssets,
-  })
-  return applyBpsBuffer(repay.repayAssets, parseBps(parameters.flashBufferBps))
-}
-
-function parseOptionalTokenAmount(parameters: {
-  value: string
-  label: string
-  decimals: number
-}) {
-  const trimmed = parameters.value.trim()
-  if (!trimmed) return undefined
-
-  const parsed = parseUnits(trimmed, parameters.decimals)
-  if (parsed < 0n) {
-    throw new Error(`${parameters.label} must be greater than or equal to zero.`)
-  }
-  return parsed
-}
-
-function resolveDepositSizing(parameters: {
-  flashAssetKind: DepositFlashAssetKind
-  walletAssets: string
-  flashAssets: string
-  totalDepositAssets: string
-  finalBorrowAssets: string
-  depositAssetRoute?: MorphoBundlerDepositAssetRoute
-  snapshot: Pick<
-    BaseSnapshot,
-    | 'borrowAssets'
-    | 'collateralTokenDecimals'
-    | 'collateralTokenSymbol'
-    | 'loanTokenDecimals'
-    | 'loanTokenSymbol'
-    | 'maxWrappedFlashLoanShares'
-    | 'walletLoanTokenBalance'
-    | 'walletLoanTokenAllowanceToAdapter'
-    | 'maxFlashLoanAssets'
-  >
-  vaultSnapshot?: Pick<
-    VaultSnapshot,
-    | 'wrappedFlashLoanRequestedShares'
-    | 'wrappedFlashLoanShares'
-    | 'wrappedFlashLoanRedeemAssets'
-    | 'wrappedFlashLoanRepaymentAssets'
-  >
-  loanTokenDecimals: string | number
-  vaultAssetSymbol: string
-}) {
-  const loanTokenDecimals = Number(parameters.loanTokenDecimals)
-  const flashAssetDecimals =
-    parameters.flashAssetKind === 'vault-shares'
-      ? parameters.snapshot.collateralTokenDecimals
-      : loanTokenDecimals
-  const flashAssetSymbol =
-    parameters.flashAssetKind === 'vault-shares'
-      ? parameters.snapshot.collateralTokenSymbol
-      : parameters.snapshot.loanTokenSymbol
-  const walletAssetsInput = parseOptionalTokenAmount({
-    value: parameters.walletAssets,
-    label: 'Wallet loan-token usage',
-    decimals: loanTokenDecimals,
-  })
-  const flashAssetsInput = parseOptionalTokenAmount({
-    value: parameters.flashAssets,
-    label: parameters.flashAssetKind === 'vault-shares' ? 'Flash loan shares' : 'Flash loan size',
-    decimals: flashAssetDecimals,
-  })
-  const totalDepositAssetsInput = parseOptionalTokenAmount({
-    value: parameters.totalDepositAssets,
-    label: 'Final deposit amount',
-    decimals: loanTokenDecimals,
-  })
-  const finalBorrowAssetsInput = parseOptionalTokenAmount({
-    value: parameters.finalBorrowAssets,
-    label: 'Final borrow amount',
-    decimals: loanTokenDecimals,
-  })
-
-  let flashAssets = flashAssetsInput ?? 0n
-  let flashLoanCollateralAssets = 0n
-  let flashLoanRepaymentAssets = 0n
-  const maxFlashAssetsAvailable =
-    parameters.flashAssetKind === 'vault-shares'
-      ? parameters.snapshot.maxWrappedFlashLoanShares
-      : parameters.snapshot.maxFlashLoanAssets
-
-  if (parameters.flashAssetKind === 'vault-shares' && flashAssets > 0n) {
-    if (!parameters.vaultSnapshot) {
-      throw new Error('Vault wrapped-share flash preview is not ready yet.')
-    }
-    if (parameters.vaultSnapshot.wrappedFlashLoanRequestedShares !== flashAssets) {
-      throw new Error('Vault wrapped-share flash preview is updating. Please wait a moment and retry.')
-    }
-    if (parameters.vaultSnapshot.wrappedFlashLoanShares < flashAssets) {
-      throw new Error(
-        `Flash loan shares exceed Morpho's available wrapped-share liquidity. Max available is ${formatUnits(
-          maxFlashAssetsAvailable,
-          parameters.snapshot.collateralTokenDecimals,
-        )} ${parameters.snapshot.collateralTokenSymbol}.`,
-      )
-    }
-
-    flashAssets = parameters.vaultSnapshot.wrappedFlashLoanShares
-    flashLoanCollateralAssets = parameters.vaultSnapshot.wrappedFlashLoanRedeemAssets
-    flashLoanRepaymentAssets = parameters.vaultSnapshot.wrappedFlashLoanRepaymentAssets
-  }
-
-  let totalDepositAssets: bigint
-  let autoDerivedTotalDepositAssets = false
-
-  if (totalDepositAssetsInput != null) {
-    totalDepositAssets = totalDepositAssetsInput
-  } else {
-    if (walletAssetsInput == null && flashAssetsInput == null) {
-      throw new Error('Set Final deposit amount, or provide Wallet loan-token usage / Flash loan helper so the deposit size can be derived.')
-    }
-
-    const autoLoanTokenFunding =
-      parameters.flashAssetKind === 'vault-shares'
-        ? walletAssetsInput ?? 0n
-        : (walletAssetsInput ?? 0n) + (flashAssetsInput ?? 0n)
-    totalDepositAssets =
-      flashLoanCollateralAssets +
-      quoteDepositAssetOutFromLoanToken({
-        route: parameters.depositAssetRoute,
-        loanTokenAmount: autoLoanTokenFunding,
-      })
-    autoDerivedTotalDepositAssets = true
-  }
-
-  if (totalDepositAssets <= 0n) {
-    throw new Error(`Final deposit amount must be greater than zero ${parameters.snapshot.loanTokenSymbol}.`)
-  }
-  if (parameters.flashAssetKind === 'vault-shares' && flashLoanCollateralAssets > totalDepositAssets) {
-    throw new Error(
-      `Flash loan shares already represent ${formatUnits(
-        flashLoanCollateralAssets,
-        parameters.snapshot.loanTokenDecimals,
-      )} ${parameters.snapshot.loanTokenSymbol}, which exceeds the requested Final deposit amount.`,
-    )
-  }
-
-  const routedDepositAssets =
-    parameters.flashAssetKind === 'vault-shares'
-      ? totalDepositAssets - flashLoanCollateralAssets
-      : totalDepositAssets
-  const requiredLoanTokenForDeposit = requiredLoanTokenForDepositAssetOut({
-    route: parameters.depositAssetRoute,
-    depositAssetAmount: routedDepositAssets,
-  })
-
-  let walletAssets = walletAssetsInput
-  let autoDerivedWalletAssets = false
-  let autoDerivedFlashAssets = false
-
-  if (parameters.flashAssetKind === 'vault-shares') {
-    if (walletAssets == null) {
-      autoDerivedWalletAssets = true
-
-      let preferredWalletAssets = requiredLoanTokenForDeposit
-      const maxWalletAssets =
-        parameters.snapshot.walletLoanTokenBalance < parameters.snapshot.walletLoanTokenAllowanceToAdapter
-          ? parameters.snapshot.walletLoanTokenBalance
-          : parameters.snapshot.walletLoanTokenAllowanceToAdapter
-      if (preferredWalletAssets > maxWalletAssets) {
-        preferredWalletAssets = maxWalletAssets
-      }
-
-      walletAssets = preferredWalletAssets
-    }
-
-    if (flashAssetsInput == null) {
-      autoDerivedFlashAssets = true
-    }
-  } else if (walletAssets != null && flashAssetsInput != null) {
-    // Both helper fields are explicit. Final deposit can exceed initial routed capital when loop mode redeposits borrowed assets.
-  } else if (walletAssets != null) {
-    if (walletAssets > requiredLoanTokenForDeposit) {
-      throw new Error('Wallet loan-token usage cannot exceed the loan-token input required for Final deposit amount.')
-    }
-    flashAssets = requiredLoanTokenForDeposit - walletAssets
-    autoDerivedFlashAssets = true
-  } else if (flashAssetsInput != null) {
-    if (flashAssets > requiredLoanTokenForDeposit) {
-      throw new Error('Flash loan size cannot exceed the loan-token input required for Final deposit amount.')
-    }
-    walletAssets = requiredLoanTokenForDeposit - flashAssets
-    autoDerivedWalletAssets = true
-  } else {
-    autoDerivedWalletAssets = true
-    autoDerivedFlashAssets = true
-
-    let preferredWalletAssets = requiredLoanTokenForDeposit
-    const maxWalletAssets =
-      parameters.snapshot.walletLoanTokenBalance < parameters.snapshot.walletLoanTokenAllowanceToAdapter
-        ? parameters.snapshot.walletLoanTokenBalance
-        : parameters.snapshot.walletLoanTokenAllowanceToAdapter
-    if (preferredWalletAssets > maxWalletAssets) {
-      preferredWalletAssets = maxWalletAssets
-    }
-
-    walletAssets = preferredWalletAssets
-    flashAssets = requiredLoanTokenForDeposit - walletAssets
-
-    if (flashAssets > parameters.snapshot.maxFlashLoanAssets) {
-      let balanceCappedWalletAssets = maxWalletAssets
-      if (balanceCappedWalletAssets > 0n) {
-        const walletNeededForMaxFlash =
-          requiredLoanTokenForDeposit > parameters.snapshot.maxFlashLoanAssets
-            ? requiredLoanTokenForDeposit - parameters.snapshot.maxFlashLoanAssets
-            : 0n
-        if (walletNeededForMaxFlash < balanceCappedWalletAssets) {
-          balanceCappedWalletAssets = walletNeededForMaxFlash
-        }
-      }
-      walletAssets = balanceCappedWalletAssets
-      flashAssets = requiredLoanTokenForDeposit - walletAssets
-    }
-  }
-
-  if (walletAssets == null) {
-    throw new Error('Failed to resolve the deposit sizing inputs.')
-  }
-  if (parameters.flashAssetKind === 'vault-shares') {
-    if (walletAssets <= 0n && flashAssets <= 0n) {
-      throw new Error('Wallet loan-token usage or Flash loan shares must be greater than zero to bootstrap the leverage path.')
-    }
-  } else if (walletAssets + flashAssets <= 0n) {
-    throw new Error('Wallet loan-token usage plus Flash loan size must be greater than zero to bootstrap the deposit loop.')
-  }
-  if (
-    walletAssets > 0n &&
-    quoteDepositAssetOutFromLoanToken({
-      route: parameters.depositAssetRoute,
-      loanTokenAmount: walletAssets,
-    }) <= 0n
-  ) {
-    throw new Error(
-      `Wallet loan-token usage is too small to produce any ${parameters.vaultAssetSymbol} through the deposit route.`,
-    )
-  }
-
-  const minimumFinalBorrowAssets =
-    parameters.flashAssetKind === 'vault-shares'
-      ? (() => {
-          const requiredAdditionalBorrow =
-            requiredLoanTokenForDeposit + flashLoanRepaymentAssets > walletAssets
-              ? requiredLoanTokenForDeposit + flashLoanRepaymentAssets - walletAssets
-              : 0n
-          return parameters.snapshot.borrowAssets + requiredAdditionalBorrow
-        })()
-      : (() => {
-          const minimumFinalBorrowAssetsForFlashRepayment = parameters.snapshot.borrowAssets + flashAssets
-          const additionalLoanTokenRequiredForDeposit =
-            requiredLoanTokenForDeposit > walletAssets ? requiredLoanTokenForDeposit - walletAssets : 0n
-          const minimumFinalBorrowAssetsForFunding =
-            parameters.snapshot.borrowAssets + additionalLoanTokenRequiredForDeposit
-          return minimumFinalBorrowAssetsForFlashRepayment > minimumFinalBorrowAssetsForFunding
-            ? minimumFinalBorrowAssetsForFlashRepayment
-            : minimumFinalBorrowAssetsForFunding
-        })()
-  const finalBorrowAssets = finalBorrowAssetsInput ?? minimumFinalBorrowAssets
-  const additionalBorrowTarget = finalBorrowAssets - parameters.snapshot.borrowAssets
-
-  if (finalBorrowAssets < minimumFinalBorrowAssets) {
-    throw new Error(
-      `Final borrow amount must be at least ${formatUnits(
-        minimumFinalBorrowAssets,
-        parameters.snapshot.loanTokenDecimals,
-      )} ${parameters.snapshot.loanTokenSymbol} so the flash helper can be repaid and the requested final deposit can be funded.`,
-    )
-  }
-
-  const maxFundableLoanToken =
-    parameters.flashAssetKind === 'vault-shares'
-      ? walletAssets + additionalBorrowTarget > flashLoanRepaymentAssets
-        ? walletAssets + additionalBorrowTarget - flashLoanRepaymentAssets
-        : 0n
-      : walletAssets + additionalBorrowTarget
-  const maxFundableDepositAssets =
-    (parameters.flashAssetKind === 'vault-shares' ? flashLoanCollateralAssets : 0n) +
-    quoteDepositAssetOutFromLoanToken({
-      route: parameters.depositAssetRoute,
-      loanTokenAmount: maxFundableLoanToken,
-    })
-  if (totalDepositAssets > maxFundableDepositAssets) {
-    throw new Error(
-      `Final deposit amount exceeds what the requested wallet loan-token usage plus final additional borrow can fund through the deposit route. Max deposit with these inputs is ${formatUnits(
-        maxFundableDepositAssets,
-        parameters.snapshot.loanTokenDecimals,
-      )} ${parameters.snapshot.loanTokenSymbol}.`,
-    )
-  }
-  if (walletAssets > parameters.snapshot.walletLoanTokenBalance) {
-    throw new Error(
-      `Wallet loan-token usage exceeds the connected wallet balance. Available balance is ${formatUnits(
-        parameters.snapshot.walletLoanTokenBalance,
-        parameters.snapshot.loanTokenDecimals,
-      )} ${parameters.snapshot.loanTokenSymbol}.`,
-    )
-  }
-  if (walletAssets > parameters.snapshot.walletLoanTokenAllowanceToAdapter) {
-    throw new Error(
-      `Wallet loan-token usage exceeds the current GeneralAdapter1 allowance. Available allowance is ${formatUnits(
-        parameters.snapshot.walletLoanTokenAllowanceToAdapter,
-        parameters.snapshot.loanTokenDecimals,
-      )} ${parameters.snapshot.loanTokenSymbol}.`,
-    )
-  }
-  return {
-    flashAssetKind: parameters.flashAssetKind,
-    walletAssets,
-    flashAssets,
-    flashLoanCollateralAssets,
-    flashLoanRepaymentAssets,
-    flashAssetDecimals,
-    flashAssetSymbol,
-    maxFlashAssetsAvailable,
-    totalDepositAssets,
-    requiredLoanTokenForDeposit,
-    finalBorrowAssets,
-    targetBorrowAssets: finalBorrowAssets,
-    autoDerivedWalletAssets,
-    autoDerivedFlashAssets,
-    autoDerivedTotalDepositAssets,
-  }
-}
-
-function simulateRedeemExecutionPreview(parameters: {
-  snapshot: BaseSnapshot
-  repayMode: RepayMode
-  repayAssets: bigint
-  requestedWithdrawCollateral: bigint
-  loopSummary?: Awaited<ReturnType<typeof buildMorphoBundlerRedeemPlan>>['loop']
-}): RedeemExecutionPreview {
-  if (parameters.loopSummary?.enabled) {
-    return {
-      kind: 'redeem',
-      repayAssets: parameters.loopSummary.totalRepayAssets,
-      repayShares: parameters.snapshot.borrowShares - parameters.loopSummary.finalPosition.borrowShares,
-      requestedWithdrawCollateral: parameters.loopSummary.totalWithdrawCollateralAssets,
-      maxSafeWithdrawAfterRepay: parameters.loopSummary.completed
-        ? parameters.requestedWithdrawCollateral
-        : parameters.loopSummary.totalWithdrawCollateralAssets,
-      afterRepayPosition: parameters.loopSummary.finalPosition,
-      afterWithdrawPosition: parameters.loopSummary.finalPosition,
-      withdrawError: parameters.loopSummary.completed ? null : parameters.loopSummary.message ?? 'Loop did not complete.',
-      loopIterations: parameters.loopSummary.iterationCount,
-      netLoanTokenOut: parameters.loopSummary.netLoanTokenOut,
-      usedLoop: true,
-    }
-  }
-
-  const repayResult =
-    parameters.repayMode === 'full-shares'
-      ? parameters.snapshot.accrualPosition.repay(0n, parameters.snapshot.borrowShares)
-      : parameters.snapshot.accrualPosition.repay(parameters.repayAssets, 0n)
-
-  const afterRepayPosition = repayResult.position
-  const maxSafeWithdrawAfterRepay = afterRepayPosition.withdrawableCollateral
-
-  try {
-    const afterWithdrawPosition = afterRepayPosition.withdrawCollateral(parameters.requestedWithdrawCollateral)
-    return {
-      kind: 'redeem',
-      repayAssets: repayResult.assets,
-      repayShares: repayResult.shares,
-      requestedWithdrawCollateral: parameters.requestedWithdrawCollateral,
-      maxSafeWithdrawAfterRepay,
-      afterRepayPosition,
-      afterWithdrawPosition,
-      withdrawError: null,
-      loopIterations: 1,
-      usedLoop: false,
-    }
-  } catch (error) {
-    return {
-      kind: 'redeem',
-      repayAssets: repayResult.assets,
-      repayShares: repayResult.shares,
-      requestedWithdrawCollateral: parameters.requestedWithdrawCollateral,
-      maxSafeWithdrawAfterRepay,
-      afterRepayPosition,
-      afterWithdrawPosition: null,
-      withdrawError: error instanceof Error ? error.message : 'Withdraw would leave the position unhealthy.',
-      loopIterations: 1,
-      usedLoop: false,
-    }
-  }
-}
-
-function simulateDepositExecutionPreview(parameters: {
-  summary: Awaited<ReturnType<typeof buildMorphoBundlerDepositPlan>>['summary']
-  previewDepositShares: bigint
-}): DepositExecutionPreview {
-  return {
-    kind: 'deposit',
-    flashAssetKind: parameters.summary.flashAssetKind,
-    walletAssetsIn: parameters.summary.walletAssetsIn,
-    currentBorrowAssets: parameters.summary.currentBorrowAssets,
-    targetDepositAssets: parameters.summary.targetDepositAssets,
-    targetBorrowAssets: parameters.summary.targetBorrowAssets,
-    flashAssets: parameters.summary.flashAssets,
-    flashLoanCollateralAssets: parameters.summary.flashLoanCollateralAssets,
-    flashLoanRepaymentAssets: parameters.summary.flashLoanRepaymentAssets,
-    initialDepositAssets: parameters.summary.initialDepositAssets,
-    totalDepositAssets: parameters.summary.totalDepositAssets,
-    previewDepositShares: parameters.previewDepositShares,
-    suppliedCollateralAssets: parameters.summary.suppliedCollateralAssets,
-    additionalBorrowAssets: parameters.summary.additionalBorrowAssets,
-    maxSafeBorrowAfterInitialDeposit: parameters.summary.maxSafeBorrowAfterInitialDeposit,
-    callbackBorrowLiquidityAfterFlash: parameters.summary.callbackBorrowLiquidityAfterFlash,
-    maxTargetBorrowAssetsAfterConstraints: parameters.summary.maxTargetBorrowAssetsAfterConstraints,
-    finalBorrowAssets: parameters.summary.finalBorrowAssets,
-    netLoanTokenOut: parameters.summary.netLoanTokenOut,
-    finalPosition: parameters.summary.finalPosition,
-    loopEnabled: parameters.summary.loopEnabled,
-    iterationCount: parameters.summary.iterationCount,
-    iterations: parameters.summary.iterations.map((iteration) => ({
-      index: iteration.index,
-      depositAssets: iteration.depositAssets,
-      borrowAssets: iteration.borrowAssets,
-      loanTokenBalanceAfter: iteration.loanTokenBalanceAfter,
-    })),
-    completed: parameters.summary.completed,
-    message: parameters.summary.message,
-  }
-}
-
-function describeDepositAssetRoute(parameters: {
-  route: MorphoBundlerDepositAssetRoute
-  loanTokenSymbol: string
-  vaultAssetSymbol: string
-  vaultSymbol: string
-}) {
-  if (parameters.route.kind === 'direct') {
-    return `${parameters.loanTokenSymbol} -> ${parameters.vaultSymbol}`
-  }
-
-  return `${parameters.loanTokenSymbol} -> LitePSM -> ${parameters.vaultAssetSymbol} -> ${parameters.vaultSymbol}`
-}
-
-function formatPercent(value: number | null | undefined, digits = 2) {
-  if (value == null || !Number.isFinite(value)) return 'N/A'
-  return `${(value * 100).toFixed(digits)}%`
-}
-
-function formatWadPercent(value: bigint | null | undefined, digits = 2) {
-  if (value == null) return 'N/A'
-  return `${(Number(formatUnits(value, 18)) * 100).toFixed(digits)}%`
-}
-
-function formatWadPercentValue(value: bigint | null | undefined, digits = 2) {
-  if (value == null) return ''
-  return (Number(formatUnits(value, 18)) * 100).toFixed(digits)
-}
-
-function formatFactor(value: bigint | null | undefined, digits = 3) {
-  if (value == null) return 'N/A'
-  const normalized = Number(formatUnits(value, 18))
-  if (!Number.isFinite(normalized)) return 'N/A'
-  return `${normalized.toFixed(digits)}x`
-}
-
-function parseUnsignedInt(value: string, label: string) {
-  const trimmed = value.trim()
-  if (!trimmed) throw new Error(`${label} is required.`)
-  const parsed = Number.parseInt(trimmed, 10)
-  if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`${label} must be a non-negative integer.`)
-  return parsed
-}
-
-function parseBps(value: string) {
-  return BigInt(parseUnsignedInt(value, 'Bps'))
-}
-
-function parseOptionalPercentWad(value: string, label: string) {
-  const trimmed = value.trim()
-  if (!trimmed) return undefined
-  const parsed = parseUnits(trimmed, 16)
-  if (parsed <= 0n) throw new Error(`${label} must be greater than zero.`)
-  if (parsed > 1_000_000_000_000_000_000n) throw new Error(`${label} cannot exceed 100%.`)
-  return parsed
-}
-
-function parseOptionalFactorWad(value: string, label: string) {
-  const trimmed = value.trim()
-  if (!trimmed) return undefined
-  const parsed = parseUnits(trimmed, 18)
-  if (parsed <= 0n) throw new Error(`${label} must be greater than zero.`)
-  return parsed
-}
-
-function hasDepositRiskConstraints(constraints: DepositRiskConstraints) {
-  return constraints.maxLtvAfter != null || constraints.minHealthAfter != null
-}
-
-function satisfiesDepositRiskConstraints(position: AccrualPosition, constraints: DepositRiskConstraints) {
-  const positionLtv = position.ltv
-  const positionHealthFactor = position.healthFactor
-
-  if (constraints.maxLtvAfter != null && (positionLtv == null || positionLtv > constraints.maxLtvAfter)) {
-    return false
-  }
-  if (
-    constraints.minHealthAfter != null &&
-    (positionHealthFactor == null || positionHealthFactor < constraints.minHealthAfter)
-  ) {
-    return false
-  }
-  return true
-}
-
-function findClosestDepositAutoLeveragePoint(parameters: {
-  points: DepositAutoLeveragePoint[]
-  flashAssets: bigint | null
-  targetBorrowAssets: bigint | null
-}) {
-  if (parameters.points.length === 0) return 0
-
-  let bestIndex = 0
-  let bestScore: bigint | null = null
-
-  for (let index = 0; index < parameters.points.length; index += 1) {
-    const point = parameters.points[index]
-    const flashDistance = parameters.flashAssets == null ? 0n : absBigInt(point.flashAssets - parameters.flashAssets)
-    const targetDistance =
-      parameters.targetBorrowAssets == null ? 0n : absBigInt(point.targetBorrowAssets - parameters.targetBorrowAssets)
-    const score = targetDistance * 2n + flashDistance
-
-    if (bestScore == null || score < bestScore) {
-      bestIndex = index
-      bestScore = score
-    }
-  }
-
-  return bestIndex
-}
-
-function findDepositAutoLeverageIndexForUtilization(parameters: {
-  points: DepositAutoLeveragePoint[]
-  targetUtilizationAfter: bigint
-}) {
-  if (parameters.points.length === 0) return 0
-
-  let bestIndex = 0
-  for (let index = 0; index < parameters.points.length; index += 1) {
-    const point = parameters.points[index]
-    if (point.utilizationAfter <= parameters.targetUtilizationAfter) {
-      bestIndex = index
-      continue
-    }
-    break
-  }
-
-  return bestIndex
-}
-
-function applyBpsBuffer(value: bigint, bps: bigint) {
-  if (bps < 0n) throw new Error('Buffer bps cannot be negative.')
-  return (value * (10_000n + bps) + 9_999n) / 10_000n
-}
-
-function clampFlashAssets(requested: bigint, maxAvailable: bigint) {
-  return requested < maxAvailable ? requested : maxAvailable
-}
-
-
-function findMaxWithdrawForConstraints(parameters: {
-  afterRepayPosition: AccrualPosition
-  maxWithdraw: bigint
-  riskConstraints: { maxLtvAfter?: bigint; minHealthAfter?: bigint }
-}): bigint {
-  const { afterRepayPosition, maxWithdraw, riskConstraints } = parameters
-
-  if (!hasDepositRiskConstraints(riskConstraints)) return maxWithdraw
-  if (maxWithdraw <= 0n) return 0n
-
-  // 0 withdrawal check
-  if (!satisfiesDepositRiskConstraints(afterRepayPosition, riskConstraints)) return 0n
-
-  // Max withdrawal check
-  try {
-    const atMax = afterRepayPosition.withdrawCollateral(maxWithdraw)
-    if (satisfiesDepositRiskConstraints(atMax, riskConstraints)) return maxWithdraw
-  } catch { /* fall through to binary search */ }
-
-  // Binary search
-  let low = 0n
-  let high = maxWithdraw
-  let best = 0n
-
-  for (let i = 0; i < 24 && low < high; i++) {
-    const mid = low + (high - low + 1n) / 2n
-    try {
-      const pos = afterRepayPosition.withdrawCollateral(mid)
-      if (satisfiesDepositRiskConstraints(pos, riskConstraints)) {
-        best = mid
-        low = mid
-      } else {
-        high = mid - 1n
-      }
-    } catch {
-      high = mid - 1n
-    }
-  }
-
-  return best
-}
-
-function loadCustomLitePsmRoutes(): SupportedLitePsmRouteConfig[] {
-  if (typeof window === 'undefined') return []
-
-  try {
-    const rawValue = window.localStorage.getItem(CUSTOM_LITE_PSM_ROUTES_STORAGE_KEY)
-    if (!rawValue) return []
-
-    const parsed = JSON.parse(rawValue)
-    if (!Array.isArray(parsed)) return []
-
-    return parsed.flatMap((value) => normalizeCustomLitePsmRoute(value))
-  } catch {
-    return []
-  }
-}
-
-function persistCustomLitePsmRoutes(routes: SupportedLitePsmRouteConfig[]) {
-  if (typeof window === 'undefined') return
-
-  try {
-    window.localStorage.setItem(CUSTOM_LITE_PSM_ROUTES_STORAGE_KEY, stringifyForDisplay(routes))
-  } catch {
-    // Ignore persistence failures and keep the in-memory config.
-  }
-}
-
-function normalizeCustomLitePsmRoute(value: unknown): SupportedLitePsmRouteConfig[] {
-  if (typeof value !== 'object' || value == null) return []
-
-  const candidate = value as {
-    chainId?: unknown
-    loanToken?: unknown
-    vaultAsset?: unknown
-    wrapper?: unknown
-  }
-  const normalizedChainId =
-    typeof candidate.chainId === 'number'
-      ? candidate.chainId
-      : typeof candidate.chainId === 'string'
-        ? Number.parseInt(candidate.chainId, 10)
-        : NaN
-
-  if (!Number.isInteger(normalizedChainId) || normalizedChainId <= 0) return []
-  if (typeof candidate.loanToken !== 'string' || !isAddress(candidate.loanToken)) return []
-  if (typeof candidate.vaultAsset !== 'string' || !isAddress(candidate.vaultAsset)) return []
-  if (typeof candidate.wrapper !== 'string' || !isAddress(candidate.wrapper)) return []
-
-  return [
-    {
-      chainId: normalizedChainId,
-      loanToken: candidate.loanToken,
-      vaultAsset: candidate.vaultAsset,
-      wrapper: candidate.wrapper,
-    },
-  ]
-}
-
-function buildCustomLitePsmRouteKey(route: SupportedLitePsmRouteConfig) {
-  return `${route.chainId}:${route.loanToken.toLowerCase()}:${route.vaultAsset.toLowerCase()}:${route.wrapper.toLowerCase()}`
-}
-
-function upsertCustomLitePsmRoute(
-  routes: SupportedLitePsmRouteConfig[],
-  nextRoute: SupportedLitePsmRouteConfig,
-): SupportedLitePsmRouteConfig[] {
-  const nextKey = `${nextRoute.chainId}:${nextRoute.loanToken.toLowerCase()}:${nextRoute.vaultAsset.toLowerCase()}`
-  const filtered = routes.filter(
-    (route) => `${route.chainId}:${route.loanToken.toLowerCase()}:${route.vaultAsset.toLowerCase()}` !== nextKey,
-  )
-
-  return [...filtered, nextRoute].sort((left, right) => {
-    if (left.chainId !== right.chainId) return left.chainId - right.chainId
-    const leftKey = `${left.loanToken.toLowerCase()}:${left.vaultAsset.toLowerCase()}:${left.wrapper.toLowerCase()}`
-    const rightKey = `${right.loanToken.toLowerCase()}:${right.vaultAsset.toLowerCase()}:${right.wrapper.toLowerCase()}`
-    return leftKey.localeCompare(rightKey)
-  })
-}
-
-function formatLitePsmRouteConfig(route: SupportedLitePsmRouteConfig) {
-  return `chain ${route.chainId}: ${route.loanToken} -> ${route.vaultAsset} via ${route.wrapper}`
-}
-
-function assertAddress(value: string): Address {
-  if (!isAddress(value)) throw new Error(`Invalid address: ${value}`)
-  return value
-}
-
-function stringifyForDisplay(value: unknown): string {
-  return JSON.stringify(
-    value,
-    (_, currentValue) => (typeof currentValue === 'bigint' ? currentValue.toString() : currentValue),
-    2,
-  )
-}
-
-function absBigInt(value: bigint) {
-  return value < 0n ? -value : value
-}
-
-function minBigInt(left: bigint, right: bigint) {
-  return left < right ? left : right
-}
-
-function clampNumber(value: number, min: number, max: number) {
-  if (max < min) return min
-  return Math.min(Math.max(value, min), max)
 }
 
 function Stat(props: { label: string; value: string; monospace?: boolean }) {

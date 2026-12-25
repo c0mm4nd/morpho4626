@@ -1,13 +1,9 @@
 import { getChainAddresses } from '@morpho-org/blue-sdk'
 import { BLUE_API_GRAPHQL_URL } from '@morpho-org/morpho-ts'
-import { createPublicClient, custom, isAddress, parseAbi, type Address, type Hex } from 'viem'
+import { type PublicClient, isAddress, parseAbi, type Address, type Hex } from 'viem'
 
-import { findSupportedLitePsmRouteConfig, type SupportedLitePsmRouteConfig } from './depositFunding.js'
+import { findSupportedLitePsmRouteConfig, type SupportedLitePsmRouteConfig } from '@/lib/leverage/depositFunding'
 import type { MarketParams } from '../sdk/morphoBundlerOfficial.js'
-
-type ProviderWithRequest = {
-  request: (args: { method: string; params?: unknown[] | object }) => Promise<any>
-}
 
 type DiscoveredVaultMarketCandidate = {
   marketId: Hex
@@ -96,7 +92,7 @@ export async function fetchMorphoChains(): Promise<MorphoChainInfo[]> {
 }
 
 export async function discoverErc4626MarketsOnChain(parameters: {
-  provider: ProviderWithRequest
+  client: PublicClient
   chainId: number
   customLitePsmRoutes?: SupportedLitePsmRouteConfig[]
 }): Promise<DiscoveredVaultMarket[]> {
@@ -267,9 +263,7 @@ export async function discoverErc4626MarketsOnChain(parameters: {
     if (skip >= data.markets.pageInfo.countTotal || data.markets.pageInfo.count === 0) break
   }
 
-  const client = createPublicClient({
-    transport: custom(parameters.provider),
-  })
+  const { client } = parameters
 
   const assetMatchedCandidates: Array<
     DiscoveredVaultMarketCandidate & {
@@ -413,7 +407,7 @@ function compareDiscoveredMarkets(left: DiscoveredVaultMarket, right: Discovered
 }
 
 async function previewPositiveDepositShares(parameters: {
-  client: ReturnType<typeof createPublicClient>
+  client: PublicClient
   vault: Address
   decimals: number
 }) {
@@ -435,7 +429,7 @@ async function previewPositiveDepositShares(parameters: {
 }
 
 async function previewPositiveRedeemAssets(parameters: {
-  client: ReturnType<typeof createPublicClient>
+  client: PublicClient
   vault: Address
   shares: bigint
 }) {

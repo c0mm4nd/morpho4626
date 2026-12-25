@@ -1,6 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 
-:root {
+.legacy {
+  color-scheme: light;
   --topbar-h: 52px;
   --sidebar-w: 210px;
   --color-bg: #f4f6f3;
@@ -39,9 +40,8 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-}
 
-* { box-sizing: border-box; margin: 0; padding: 0; }
+* { box-sizing: border-box; }
 
 button, input, select, textarea { font: inherit; color: inherit; }
 
@@ -63,6 +63,7 @@ code, .mono { font-family: 'JetBrains Mono', monospace; font-size: 0.86em; }
 
 .topbar {
   grid-area: topbar;
+  color: var(--sidebar-text);
   position: sticky;
   top: 0;
   z-index: 200;
@@ -1074,6 +1075,11 @@ code, .mono { font-family: 'JetBrains Mono', monospace; font-size: 0.86em; }
 /* ─── Responsive ─── */
 
 @media (max-width: 900px) {
+  .progress-bar-wrap { overflow-x: auto; }
+  .market-selector__header { flex-direction: column; }
+  .topbar { gap: 6px; padding: 0 8px; }
+  .topbar__tag, .topbar__chip { display: none; }
+
   .admin-shell {
     grid-template-columns: 1fr;
     grid-template-areas:
@@ -1107,4 +1113,5 @@ code, .mono { font-family: 'JetBrains Mono', monospace; font-size: 0.86em; }
     flex-direction: column;
     align-items: flex-start;
   }
+}
 }

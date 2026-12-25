@@ -8,7 +8,7 @@ import {
   type MorphoAuthorizationPair,
   type MorphoBundlerDepositAssetRoute,
   type MorphoBundlerDepositLoopIteration,
-} from '../sdk/morphoBundlerOfficial.js'
+} from '../../../sdk/morphoBundlerOfficial.js'
 
 const erc20ApproveAbi = parseAbi(['function approve(address spender,uint256 amount) returns (bool)'])
 const litePsmWrapperAbi = parseAbi([
@@ -227,7 +227,6 @@ export function buildPsmAwareDepositActions(parameters: {
   const { bundler3 } = getChainAddresses(parameters.chainId)
   const adapter = bundler3.generalAdapter1
   const psmRoute = isPsmDepositAssetRoute(parameters.route) ? parameters.route : null
-  const needsCallbackRoute = psmRoute != null && parameters.bundleHasFlashCallback
   const needsWalletPrefundRoute = psmRoute != null && !parameters.bundleHasFlashCallback && parameters.walletAssets > 0n
 
   if (
