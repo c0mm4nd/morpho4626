@@ -132,8 +132,15 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     ] : [],
     query: { enabled: !!params && !!morphoAddress && form.mode === 'redeem' },
   })
-  const syncRedeemBlocked = redeemability.data?.[0]?.status === 'success' && redeemability.data[1]?.status === 'success'
-    && redeemability.data[0].result === 0n && (redeemability.data[1].result as bigint) > 0n
+  // Fail closed: a direct (redeem-based) exit is only built once synchronous redemption is confirmed.
+  const redeemCheck: 'pending' | 'error' | 'ok' | 'blocked' = (() => {
+    if (form.mode !== 'redeem') return 'ok'
+    if (!redeemability.data) return redeemability.isError ? 'error' : 'pending'
+    const [max, held] = redeemability.data
+    if (max?.status !== 'success' || held?.status !== 'success') return 'error'
+    return max.result === 0n && (held.result as bigint) > 0n ? 'blocked' : 'ok'
+  })()
+  const syncRedeemBlocked = redeemCheck === 'blocked'
 
   const snapshot = useMemo(
     () => (base.data ? { ...base.data, walletLoanTokenAllowanceToAdapter: maxUint256 } : null),
@@ -286,6 +293,14 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     now: Date.now(),
   }), [address, debounced, snapshot, chainId, params, activeSizing, strategy, depositSizing, redeemSizing, base.error, vault, vaultQuote.error, vaultSnapshot])
 
+  const gatedDraft = useMemo(() => {
+    if (redeemCheck === 'ok') return draft
+    const error = redeemCheck === 'blocked'
+      ? 'This vault does not allow synchronous redemption right now.'
+      : redeemCheck === 'error' ? 'Could not verify that this vault can redeem synchronously.' : ''
+    return { ...draft, plan: null, executionPreview: undefined, error }
+  }, [draft, redeemCheck])
+
   const risk = useMemo(() => {
     const preview = draft.executionPreview
     if (preview?.kind !== 'deposit') return { ok: true, error: '' }
@@ -299,7 +314,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     return { ok: checked.result !== false && !checked.error, error: checked.error || (checked.result === false ? 'Result violates your risk limits' : '') }
   }, [draft.executionPreview, debounced.maxLtvAfter, debounced.minHealthAfter])
 
-  const pending = form !== debounced || base.isFetching || vaultQuote.isFetching
+  const pending = form !== debounced || base.isFetching || vaultQuote.isFetching || redeemCheck === 'pending'
 
   /** Wallet steps: exact approval to GeneralAdapter1, then fresh rebuild + Morpho authorization signatures + bundle. */
   function buildSteps(): TxStep[] {
@@ -368,7 +383,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     strategy,
     constraints,
     redeemSizing,
-    draft,
+    draft: gatedDraft,
     risk,
     pending,
     isLoading: marketConfig.isLoading || base.isLoading,
