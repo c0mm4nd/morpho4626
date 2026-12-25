@@ -135,7 +135,9 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
   // Fail closed: a direct (redeem-based) exit is only built once synchronous redemption is confirmed.
   const redeemCheck: 'pending' | 'error' | 'ok' | 'blocked' = (() => {
     if (form.mode !== 'redeem') return 'ok'
-    if (!redeemability.data) return redeemability.isError ? 'error' : 'pending'
+    // A refetch in flight or a failed refetch must not fall back to an earlier cached "ok".
+    if (redeemability.isFetching || !redeemability.data) return redeemability.isError ? 'error' : 'pending'
+    if (redeemability.isError) return 'error'
     const [max, held] = redeemability.data
     if (max?.status !== 'success' || held?.status !== 'success') return 'error'
     return max.result === 0n && (held.result as bigint) > 0n ? 'blocked' : 'ok'
