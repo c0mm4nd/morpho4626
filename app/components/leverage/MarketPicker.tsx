@@ -1,0 +1,93 @@
+import { Check, ChevronsUpDown } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { erc4626Abi, type Address } from 'viem'
+import { useReadContracts } from 'wagmi'
+import { TokenPair } from '@/components/data/display'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Switch } from '@/components/ui/switch'
+import { fmt } from '@/lib/format'
+import { findSupportedLitePsmRouteConfig } from '@/lib/leverage/depositFunding'
+import { loadCustomLitePsmRoutes } from '@/lib/leverage/customRoutes'
+import { useMarketRows, type MarketRow } from '@/lib/morpho-api/rows'
+import { cn } from '@/lib/utils'
+
+export type RouteKind = 'erc4626' | 'psm' | 'none'
+
+/** Classifies each market's collateral: ERC-4626 over the loan token, LitePSM-reachable, or unsupported. */
+function useCollateralRoutes(chainId: number, rows: MarketRow[]) {
+  const collaterals = [...new Set(rows.map((r) => r.api.collateral_token))]
+  const assets = useReadContracts({
+    contracts: collaterals.map((address) => ({ chainId, address, abi: erc4626Abi, functionName: 'asset' } as const)),
+    query: { enabled: collaterals.length > 0, staleTime: Infinity },
+  })
+  return useMemo(() => {
+    const customRoutes = loadCustomLitePsmRoutes()
+    const assetOf = new Map(collaterals.map((c, i) => [c.toLowerCase(), assets.data?.[i]?.status === 'success' ? (assets.data[i]!.result as Address) : null]))
+    const kinds = new Map<string, RouteKind>()
+    rows.forEach((row) => {
+      const asset = assetOf.get(row.api.collateral_token.toLowerCase())
+      if (!asset) return kinds.set(row.id, 'none')
+      if (asset.toLowerCase() === row.api.loan_token.toLowerCase()) return kinds.set(row.id, 'erc4626')
+      const psm = findSupportedLitePsmRouteConfig({ chainId, loanToken: row.api.loan_token, vaultAsset: asset, customRoutes })
+      kinds.set(row.id, psm ? 'psm' : 'none')
+    })
+    return { kinds, isLoading: assets.isLoading }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assets.data, rows, chainId])
+}
+
+export function MarketPicker({ chainId, value, onChange }: { chainId: number; value: string; onChange: (marketId: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [compatibleOnly, setCompatibleOnly] = useState(true)
+  const { rows } = useMarketRows(chainId)
+  const sized = useMemo(() => rows.filter((r) => (r.supplyUsd ?? 0) >= 10_000).sort((a, b) => (b.supplyUsd ?? 0) - (a.supplyUsd ?? 0)), [rows])
+  const { kinds, isLoading } = useCollateralRoutes(chainId, sized)
+  const visible = compatibleOnly ? sized.filter((r) => kinds.get(r.id) && kinds.get(r.id) !== 'none') : sized
+  const selected = rows.find((r) => r.id.toLowerCase() === value.toLowerCase())
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" role="combobox" aria-expanded={open} className="h-10 w-full justify-between px-2.5">
+          {selected ? <TokenPair collateral={selected.collateral} loan={selected.loan} sub={`LLTV ${fmt.wadPct(selected.lltv, 1)} · ${fmt.usd(selected.liquidityUsd)} liquidity`} /> : <span className="text-muted-foreground">Select a market…</span>}
+          <ChevronsUpDown className="size-3.5 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[420px] p-0" align="start">
+        <Command>
+          <CommandInput placeholder="Search collateral / loan…" className="h-9 text-xs" />
+          <div className="flex items-center justify-between border-b px-3 py-1.5 text-[11px] text-muted-foreground">
+            <span>{isLoading ? 'Detecting ERC-4626 collateral…' : `${visible.length} markets`}</span>
+            <label className="flex items-center gap-1.5">Leverage-compatible only <Switch checked={compatibleOnly} onCheckedChange={setCompatibleOnly} className="scale-75" /></label>
+          </div>
+          <CommandList className="max-h-80">
+            <CommandEmpty>No market found.</CommandEmpty>
+            <CommandGroup>
+              {visible.map((row) => {
+                const kind = kinds.get(row.id)
+                return (
+                  <CommandItem
+                    key={row.id}
+                    value={`${row.collateral?.symbol} ${row.loan?.symbol} ${row.id}`}
+                    onSelect={() => {
+                      onChange(row.id)
+                      setOpen(false)
+                    }}
+                    className="gap-2"
+                  >
+                    <Check className={cn('size-3.5', row.id === selected?.id ? 'opacity-100' : 'opacity-0')} />
+                    <TokenPair collateral={row.collateral} loan={row.loan} sub={`LLTV ${fmt.wadPct(row.lltv, 1)} · ${fmt.usd(row.liquidityUsd)} liq · ${fmt.pct(row.borrowApy)} borrow`} />
+                    {kind && kind !== 'none' && <Badge variant="outline" className="ml-auto h-4 px-1 text-[10px]">{kind === 'psm' ? 'PSM + 4626' : '4626'}</Badge>}
+                  </CommandItem>
+                )
+              })}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  )
+}

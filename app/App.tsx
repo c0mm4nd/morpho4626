@@ -4,7 +4,7 @@ import { Dashboard } from '@/routes/dashboard'
 import { Markets } from '@/routes/markets'
 import { MarketDetail } from '@/routes/markets/detail'
 import { Settings } from '@/routes/settings'
-import { Leverage } from '@/routes/strategies/leverage'
+import { Leverage } from '@/routes/leverage'
 import { Vaults } from '@/routes/vaults'
 import { VaultDetail } from '@/routes/vaults/detail'
 
