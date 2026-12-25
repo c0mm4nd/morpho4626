@@ -24,6 +24,8 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
+    "@fontsource-variable/geist": "^6.0.0",
+    "@fontsource-variable/geist-mono": "^6.0.0",
     "@hookform/resolvers": "^7.0.29",
     "@morpho-org/blue-sdk": "^5.23.3",
     "@morpho-org/blue-sdk-viem": "^4.6.6",
@@ -38,7 +40,6 @@
     "cmdk": "^1.1.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.96.0",
-    "next-themes": "^0.4.6",
     "radix-ui": "^1.9.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

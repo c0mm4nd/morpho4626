@@ -8,11 +8,14 @@ import { RainbowKitProvider, darkTheme, lightTheme } from '@rainbow-me/rainbowki
 import { App } from './App'
 import { config } from '@/lib/wagmi'
 import { Toaster } from '@/components/ui/sonner'
+import '@fontsource-variable/geist'
+import '@fontsource-variable/geist-mono'
 import './globals.css'
 import '@rainbow-me/rainbowkit/styles.css'
 
-const queryClient = new QueryClient()
-const themes = { dark: darkTheme({ borderRadius: 'small' }), light: lightTheme({ borderRadius: 'small' }) }
+const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } })
+const accent = { accentColor: 'oklch(0.6 0.19 259)', accentColorForeground: 'white', borderRadius: 'small', fontStack: 'system' } as const
+const themes = { dark: darkTheme(accent), light: lightTheme(accent) }
 
 function Console() {
   const { theme } = useTheme()
@@ -21,7 +24,7 @@ function Console() {
       <BrowserRouter>
         <App />
       </BrowserRouter>
-      <Toaster theme={theme} />
+      <Toaster />
     </RainbowKitProvider>
   )
 }

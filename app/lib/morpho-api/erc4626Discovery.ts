@@ -3,7 +3,7 @@ import { BLUE_API_GRAPHQL_URL } from '@morpho-org/morpho-ts'
 import { type PublicClient, isAddress, parseAbi, type Address, type Hex } from 'viem'
 
 import { findSupportedLitePsmRouteConfig, type SupportedLitePsmRouteConfig } from '@/lib/leverage/depositFunding'
-import type { MarketParams } from '../sdk/morphoBundlerOfficial.js'
+import type { MarketParams } from '../../../sdk/morphoBundlerOfficial.js'
 
 type DiscoveredVaultMarketCandidate = {
   marketId: Hex

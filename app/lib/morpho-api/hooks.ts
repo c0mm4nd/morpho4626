@@ -1,0 +1,183 @@
+import { Market, MarketParams, type MarketId } from '@morpho-org/blue-sdk'
+import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { useCallback, useMemo } from 'react'
+import type { Address, Hex } from 'viem'
+import {
+  fetchCurators, fetchListedMarkets, fetchListedVaults, fetchMarketsById, fetchMarketState, fetchToken, fetchTokenPrice,
+  fetchUserBluePositions, fetchUserVaultPositions, fetchVaultAllocations, fetchVaultApy, fetchVaultState,
+  type ApiCurator, type ApiMarket, type ApiMarketState, type ApiToken, type ApiVault, type VaultVersion,
+} from './rest'
+
+const minute = 60_000
+const key = (address: string) => address.toLowerCase()
+
+export function toMarketParams(market: ApiMarket) {
+  return new MarketParams({
+    loanToken: market.loan_token,
+    collateralToken: market.collateral_token,
+    oracle: market.oracle_address,
+    irm: market.irm_address,
+    lltv: market.lltv_wad,
+  })
+}
+
+export function toMarket(market: ApiMarket, state: ApiMarketState) {
+  return new Market({
+    params: toMarketParams(market),
+    totalSupplyAssets: state.total_supply_assets,
+    totalSupplyShares: state.total_supply_shares,
+    totalBorrowAssets: state.total_borrow_assets,
+    totalBorrowShares: state.total_borrow_shares,
+    lastUpdate: BigInt(state.last_accrual_timestamp),
+    fee: state.fee_wad,
+    rateAtTarget: state.rate_at_target_per_second_wad ?? undefined,
+  })
+}
+
+export function useListedMarkets(chainId: number) {
+  return useQuery({
+    queryKey: ['morpho-api', 'markets', chainId],
+    queryFn: ({ signal }) => fetchListedMarkets(chainId, signal),
+    staleTime: 10 * minute,
+  })
+}
+
+export function useMarketsById(chainId: number, marketIds: Hex[]) {
+  const ids = [...new Set(marketIds.map((id) => id.toLowerCase() as Hex))].sort()
+  return useQuery({
+    queryKey: ['morpho-api', 'markets-by-id', chainId, ids],
+    queryFn: async ({ signal }) => {
+      const chunks = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100))
+      return (await Promise.all(chunks.map((chunk) => fetchMarketsById(chainId, chunk, signal)))).flat()
+    },
+    enabled: ids.length > 0,
+    staleTime: 10 * minute,
+  })
+}
+
+/** Builds blue-sdk `Market` instances from API state so APY/utilization use the SDK's own math. */
+export function useMarketStates(chainId: number, markets: ApiMarket[] | undefined) {
+  const combine = useCallback((results: UseQueryResult<ApiMarketState>[]) => {
+    const byId = new Map<MarketId, Market>()
+    results.forEach((result, index) => {
+      const market = markets?.[index]
+      if (market && result.data) byId.set(market.market_id as MarketId, toMarket(market, result.data))
+    })
+    return { byId, loaded: results.filter((r) => r.isSuccess).length, total: results.length }
+  }, [markets])
+  return useQueries({
+    queries: (markets ?? []).map((market) => ({
+      queryKey: ['morpho-api', 'market-state', chainId, market.market_id],
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchMarketState(chainId, market.market_id, signal),
+      staleTime: minute,
+    })),
+    combine,
+  })
+}
+
+const uniqueAddresses = (addresses: (Address | undefined)[]) =>
+  [...new Set(addresses.filter((a): a is Address => !!a).map(key))].sort() as Address[]
+
+function combineByAddress<T>(addresses: Address[]) {
+  return (results: UseQueryResult<T>[]) => {
+    const byAddress = new Map<string, T>()
+    results.forEach((result, index) => result.data != null && byAddress.set(addresses[index]!, result.data))
+    return byAddress
+  }
+}
+
+export function useTokens(chainId: number, addresses: (Address | undefined)[]) {
+  const unique = uniqueAddresses(addresses)
+  const combine = useCallback(combineByAddress<ApiToken>(unique), [unique.join()])
+  return useQueries({
+    queries: unique.map((address) => ({
+      queryKey: ['morpho-api', 'token', chainId, address],
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchToken(chainId, address, signal),
+      staleTime: Infinity,
+      retry: 1,
+    })),
+    combine,
+  })
+}
+
+export function useTokenPrices(chainId: number, addresses: (Address | undefined)[]) {
+  const unique = uniqueAddresses(addresses)
+  const combine = useCallback(combineByAddress<number | null>(unique), [unique.join()])
+  return useQueries({
+    queries: unique.map((address) => ({
+      queryKey: ['morpho-api', 'price', chainId, address],
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchTokenPrice(chainId, address, signal),
+      staleTime: 5 * minute,
+      retry: 1,
+    })),
+    combine,
+  }) as Map<string, number>
+}
+
+export const lookup = <T,>(map: Map<string, T>, address: string | undefined) => (address ? map.get(key(address)) : undefined)
+
+export function useListedVaults(chainId: number) {
+  return useQuery({
+    queryKey: ['morpho-api', 'vaults', chainId],
+    queryFn: ({ signal }) => fetchListedVaults(chainId, signal),
+    staleTime: 10 * minute,
+  })
+}
+
+export function useVaultApys(chainId: number, vaults: Pick<ApiVault, 'address' | 'version'>[] | undefined) {
+  const list = vaults ?? []
+  const combine = useCallback((results: UseQueryResult<number | null>[]) => {
+    const byAddress = new Map<string, number | null>()
+    results.forEach((result, index) => result.isSuccess && byAddress.set(key(list[index]!.address), result.data))
+    return { byAddress, loaded: results.filter((r) => !r.isPending).length }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vaults])
+  return useQueries({
+    queries: list.map((vault) => ({
+      queryKey: ['morpho-api', 'vault-apy', chainId, vault.address],
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchVaultApy(vault.version, chainId, vault.address, 'one_day', signal),
+      staleTime: 5 * minute,
+      retry: 1,
+    })),
+    combine,
+  })
+}
+
+export function useVaultAllocations(version: VaultVersion | undefined, chainId: number, vault: Address | undefined) {
+  return useQuery({
+    queryKey: ['morpho-api', 'vault-allocations', chainId, vault],
+    queryFn: ({ signal }) => fetchVaultAllocations(version!, chainId, vault!, signal),
+    enabled: !!vault && !!version,
+    staleTime: minute,
+  })
+}
+
+export function useCurators() {
+  const query = useQuery({
+    queryKey: ['morpho-api', 'curators'],
+    queryFn: ({ signal }) => fetchCurators(signal),
+    staleTime: 60 * minute,
+  })
+  return useMemo(() => {
+    const byAddress = new Map<string, ApiCurator>()
+    query.data?.forEach((curator) => curator.addresses.forEach(({ chain_id, curator_address }) =>
+      byAddress.set(`${chain_id}:${key(curator_address)}`, curator)))
+    return byAddress
+  }, [query.data])
+}
+
+export function useUserPositions(user: Address | undefined) {
+  const blue = useQuery({
+    queryKey: ['morpho-api', 'user-blue', user],
+    queryFn: ({ signal }) => fetchUserBluePositions(user!, signal),
+    enabled: !!user,
+    staleTime: minute,
+  })
+  const vaults = useQuery({
+    queryKey: ['morpho-api', 'user-vaults', user],
+    queryFn: ({ signal }) => fetchUserVaultPositions(user!, signal),
+    enabled: !!user,
+    staleTime: minute,
+  })
+  return { blue, vaults }
+}

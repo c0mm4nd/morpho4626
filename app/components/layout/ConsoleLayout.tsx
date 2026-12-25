@@ -1,53 +1,62 @@
 import type { CSSProperties } from 'react'
-import { ArrowUpRight, ChartNoAxesCombined, History, Landmark, LayoutDashboard, Settings, Vault } from 'lucide-react'
+import { ChartNoAxesCombined, Landmark, LayoutDashboard, Settings, Vault } from 'lucide-react'
 import { Link, Outlet, useLocation } from 'react-router'
 import {
-  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarInset, SidebarMenu,
-  SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, SidebarSeparator, useSidebar,
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu,
+  SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, useSidebar,
 } from '@/components/ui/sidebar'
 import { Topbar } from './Topbar'
 
-const navigation = [
-  { label: 'Dashboard', to: '/', icon: LayoutDashboard },
-  { label: 'Vaults', to: '/vaults', icon: Vault },
-  { label: 'Markets', to: '/markets', icon: Landmark },
-  { label: 'Leverage', to: '/strategies/leverage', icon: ChartNoAxesCombined },
-  { label: 'Settings', to: '/settings', icon: Settings },
-  { label: 'Legacy', to: '/legacy', icon: History },
+export const navigation = [
+  { group: 'Overview', items: [{ label: 'Dashboard', to: '/', icon: LayoutDashboard }] },
+  { group: 'Earn', items: [{ label: 'Vaults', to: '/vaults', icon: Vault }] },
+  { group: 'Borrow', items: [{ label: 'Markets', to: '/markets', icon: Landmark }] },
+  { group: 'Strategies', items: [{ label: 'Leverage', to: '/leverage', icon: ChartNoAxesCombined }] },
 ]
+const footer = [{ label: 'Settings', to: '/settings', icon: Settings }]
+
+const isActive = (to: string, path: string) => (to === '/' ? path === '/' : path === to || path.startsWith(`${to}/`))
+
+function NavItems({ items, path }: { items: typeof footer; path: string }) {
+  const { setOpenMobile } = useSidebar()
+  return (
+    <SidebarMenu>
+      {items.map(({ label, to, icon: Icon }) => (
+        <SidebarMenuItem key={to}>
+          <SidebarMenuButton asChild size="sm" tooltip={label} isActive={isActive(to, path)} className="h-8">
+            <Link to={to} onClick={() => setOpenMobile(false)}>
+              <Icon />
+              <span>{label}</span>
+            </Link>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      ))}
+    </SidebarMenu>
+  )
+}
 
 function ConsoleSidebar({ path }: { path: string }) {
-  const { setOpenMobile } = useSidebar()
-  function menu(items: typeof navigation) {
-    return (
-      <SidebarMenu>
-        {items.map(({ label, to, icon: Icon }) => (
-          <SidebarMenuItem key={to}>
-            <SidebarMenuButton asChild tooltip={label} isActive={to === path}>
-              <Link to={to} onClick={() => setOpenMobile(false)} aria-current={to === path ? 'page' : undefined}>
-                <Icon />
-                <span>{label}</span>
-                {to === '/legacy' && <ArrowUpRight className="ml-auto text-muted-foreground" />}
-              </Link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        ))}
-      </SidebarMenu>
-    )
-  }
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader className="h-14 justify-center border-b">
-        <Link to="/" className="flex items-center gap-2 font-semibold" onClick={() => setOpenMobile(false)}>
-          <img src="/console.svg" className="size-8" alt="" />
-          <span className="whitespace-nowrap group-data-[collapsible=icon]:sr-only">Morpho Console</span>
+      <SidebarHeader className="h-12 justify-center border-b border-sidebar-border px-3 group-data-[collapsible=icon]:px-2">
+        <Link to="/" className="flex items-center gap-2">
+          <img src="/console.svg" className="size-6 shrink-0" alt="" />
+          <span className="truncate text-sm font-semibold tracking-tight text-sidebar-accent-foreground group-data-[collapsible=icon]:hidden">
+            Morpho Console
+          </span>
         </Link>
       </SidebarHeader>
-      <SidebarContent>
-        <SidebarGroup>{menu(navigation.slice(0, 4))}</SidebarGroup>
+      <SidebarContent className="gap-0 py-1">
+        {navigation.map(({ group, items }) => (
+          <SidebarGroup key={group} className="py-1">
+            <SidebarGroupLabel className="h-6 text-[10px] uppercase tracking-wider">{group}</SidebarGroupLabel>
+            <NavItems items={items} path={path} />
+          </SidebarGroup>
+        ))}
       </SidebarContent>
-      <SidebarSeparator className="mx-0" />
-      <SidebarFooter>{menu(navigation.slice(4))}</SidebarFooter>
+      <SidebarFooter className="border-t border-sidebar-border">
+        <NavItems items={footer} path={path} />
+      </SidebarFooter>
       <SidebarRail />
     </Sidebar>
   )
@@ -57,11 +66,11 @@ export function ConsoleLayout() {
   const { pathname } = useLocation()
   const path = pathname.replace(/\/$/, '') || '/'
   return (
-    <SidebarProvider style={{ '--sidebar-width': '13rem' } as CSSProperties}>
+    <SidebarProvider style={{ '--sidebar-width': '12.5rem' } as CSSProperties}>
       <ConsoleSidebar path={path} />
       <SidebarInset className="min-w-0">
-        <Topbar title={navigation.find((item) => item.to === path)?.label ?? 'Console'} />
-        <div className="p-4 sm:p-6"><Outlet /></div>
+        <Topbar path={path} />
+        <main className="mx-auto w-full max-w-[1600px] p-4 lg:p-5"><Outlet /></main>
       </SidebarInset>
     </SidebarProvider>
   )

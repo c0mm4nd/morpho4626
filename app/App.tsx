@@ -1,13 +1,12 @@
-import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { ConsoleLayout } from '@/components/layout/ConsoleLayout'
 import { Dashboard } from '@/routes/dashboard'
-import { Vaults } from '@/routes/vaults'
 import { Markets } from '@/routes/markets'
-import { Leverage } from '@/routes/strategies/leverage'
+import { MarketDetail } from '@/routes/markets/detail'
 import { Settings } from '@/routes/settings'
-
-const Legacy = lazy(() => import('./BundlerApp').then(({ BundlerApp }) => ({ default: BundlerApp })))
+import { Leverage } from '@/routes/strategies/leverage'
+import { Vaults } from '@/routes/vaults'
+import { VaultDetail } from '@/routes/vaults/detail'
 
 export function App() {
   return (
@@ -15,16 +14,12 @@ export function App() {
       <Route element={<ConsoleLayout />}>
         <Route index element={<Dashboard />} />
         <Route path="vaults" element={<Vaults />} />
+        <Route path="vaults/:chainId/:address" element={<VaultDetail />} />
         <Route path="markets" element={<Markets />} />
-        <Route path="strategies/leverage" element={<Leverage />} />
-        <Route path="leverage" element={<Navigate to="/strategies/leverage" replace />} />
+        <Route path="markets/:chainId/:marketId" element={<MarketDetail />} />
+        <Route path="leverage" element={<Leverage />} />
         <Route path="settings" element={<Settings />} />
       </Route>
-      <Route path="legacy" element={
-        <Suspense fallback={<p className="p-4">Loading builder…</p>}>
-          <div className="legacy"><Legacy /></div>
-        </Suspense>
-      } />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )

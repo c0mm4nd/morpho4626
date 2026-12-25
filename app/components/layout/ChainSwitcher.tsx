@@ -16,7 +16,7 @@ export function ChainSwitcher() {
         onError: () => toast.error('Could not switch networks. Check your wallet and try again.'),
       })}
     >
-      <SelectTrigger size="sm" aria-label="Network" className="min-w-0 gap-1 px-2 text-xs">
+      <SelectTrigger size="sm" aria-label="Network" className="h-8 min-w-0 gap-1 px-2 text-xs">
         <SelectValue placeholder="Switch network" />
       </SelectTrigger>
       <SelectContent className="z-[250]">

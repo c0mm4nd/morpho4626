@@ -26,7 +26,7 @@ it('falls back to default endpoints when local storage is unavailable or corrupt
   expect(readRpcUrls()).toEqual({})
 })
 
-it('configures HTTP transports for Blue markets and keeps injected wallets available without a project ID', async () => {
+it('configures fallback transports (custom > public > default) for Blue markets and keeps injected wallets available without a project ID', async () => {
   vi.stubEnv('VITE_WALLETCONNECT_PROJECT_ID', '')
   vi.stubGlobal('localStorage', { getItem: () => '{"chain-1":"https://rpc.example.test"}' })
   const { getChainAddresses } = await import('@morpho-org/blue-sdk')
@@ -36,7 +36,9 @@ it('configures HTTP transports for Blue markets and keeps injected wallets avail
   for (const chain of chains) {
     expect(getChainAddresses(chain.id).bundler3.generalAdapter1).toBeTruthy()
     const client = config.getClient({ chainId: chain.id })
-    expect(client.transport.type).toBe('http')
-    expect(client.transport.url).toBe(chain.id === 1 ? 'https://rpc.example.test' : chain.rpcUrls.default.http[0])
+    expect(client.transport.type).toBe('fallback')
+    const urls = client.transport.transports.map((t) => t.value?.url)
+    expect(urls.at(-1)).toBe(chain.rpcUrls.default.http[0])
+    if (chain.id === 1) expect(urls[0]).toBe('https://rpc.example.test')
   }
 })
