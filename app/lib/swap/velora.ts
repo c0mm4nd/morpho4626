@@ -1,7 +1,7 @@
-import { getParaswapContractMethodOffsets } from '@morpho-org/simulation-sdk'
-import { getAddress, hexToBigInt, isAddressEqual, sliceHex, size, type Address, type Hex } from 'viem'
+import { decodeFunctionData, getAddress, hexToBigInt, isAddressEqual, numberToHex, sliceHex, size, zeroAddress, type Address, type Hex } from 'viem'
 import { z } from 'zod'
 import type { SwapSellQuote } from '../../../sdk/morphoSwapLeverage.js'
+import { augustusV6_2ExactInAbi } from './augustusV6_2'
 
 // Velora (formerly ParaSwap) public API. Quotes target Augustus v6.2, which Bundler3's ParaswapAdapter supports.
 export const VELORA_API_URL = 'https://api.paraswap.io'
@@ -21,39 +21,76 @@ const transactionSchema = z.object({ to: z.string(), data: z.string() }).loose()
 
 export class VeloraError extends Error {}
 
-type Offsets = { exactAmount: bigint; limitAmount: bigint; quotedAmount: bigint }
-
-const wordAt = (data: Hex, offset: bigint) =>
-  Number(offset) + 32 <= size(data) ? hexToBigInt(sliceHex(data, Number(offset), Number(offset) + 32)) : null
-
-/**
- * Locates the (exact, limit, quoted) amount words that the ParaswapAdapter rewrites in Augustus calldata.
- * The static table in simulation-sdk is wrong for methods whose data struct is dynamic (e.g.
- * swapExactAmountInOnUniswapV3 carries a 3-word ABI head), so the table is only trusted when it points at
- * the sold amount; otherwise the calldata is scanned for the `[srcAmount, limit, quotedAmount]` triple.
- * Fails closed when neither matches.
- */
-export function resolveSellOffsets(callData: Hex, contractMethod: string, srcAmount: bigint, quotedAmount: bigint): Offsets {
-  let table: Offsets | undefined
-  try {
-    table = getParaswapContractMethodOffsets(contractMethod)
-  } catch {
-    table = undefined
-  }
-  if (table && wordAt(callData, table.exactAmount) === srcAmount && wordAt(callData, table.quotedAmount) === quotedAmount) return table
-  for (let offset = 4n; offset + 96n <= BigInt(size(callData)); offset += 32n) {
-    if (wordAt(callData, offset) === srcAmount && wordAt(callData, offset + 64n) === quotedAmount) {
-      return { exactAmount: offset, limitAmount: offset + 32n, quotedAmount: offset + 64n }
-    }
-  }
-  throw new VeloraError(`Could not locate swap amounts in Velora calldata (${contractMethod}).`)
-}
-
 async function call<T extends z.ZodType>(url: string, schema: T, init?: RequestInit): Promise<z.infer<T>> {
   const response = await fetch(url, init)
   const body = await response.json().catch(() => ({}))
   if (!response.ok) throw new VeloraError(`Velora: ${(body as { error?: string }).error ?? response.statusText}`)
   return schema.parse(body)
+}
+
+type Offsets = { exactAmount: bigint; limitAmount: bigint; quotedAmount: bigint }
+
+const wordAt = (data: Hex, offset: bigint) =>
+  Number(offset) + 32 <= size(data) ? hexToBigInt(sliceHex(data, Number(offset), Number(offset) + 32)) : null
+
+type Component = { name: string; type: string; components?: readonly Component[] }
+const isDynamic = (c: Component): boolean =>
+  c.type === 'bytes' || c.type === 'string' || c.type.endsWith('[]') || (c.type === 'tuple' && (c.components ?? []).some(isDynamic))
+
+/**
+ * Decodes Augustus v6.2 exact-in calldata and derives the byte offsets the ParaswapAdapter rewrites
+ * (fromAmount / toAmount / quotedAmount) from the ABI layout, following the head pointer for dynamic
+ * structs (simulation-sdk's static table gets UniswapV2/V3 wrong). Rejects anything that is not a
+ * whitelisted exact-in method, does not match the quote, pays out to a third party, or allows more
+ * slippage than requested.
+ */
+export function verifySellCalldata(callData: Hex, expected: {
+  contractMethod: string
+  srcToken: Address
+  dstToken: Address
+  srcAmount: bigint
+  quotedAmount: bigint
+  minAmount: bigint
+  paraswapAdapter: Address
+}): { offsets: Offsets; limit: bigint } {
+  let decoded: ReturnType<typeof decodeFunctionData<typeof augustusV6_2ExactInAbi>>
+  try {
+    decoded = decodeFunctionData({ abi: augustusV6_2ExactInAbi, data: callData })
+  } catch {
+    throw new VeloraError('Velora calldata is not a supported Augustus v6.2 exact-in swap.')
+  }
+  if (decoded.functionName !== expected.contractMethod) throw new VeloraError('Velora calldata does not match the quoted method.')
+
+  const fragment = augustusV6_2ExactInAbi.find((f) => f.name === decoded.functionName)!
+  const argIndex = fragment.inputs.findIndex((input) => input.type === 'tuple')
+  const struct = fragment.inputs[argIndex] as Component
+  const data = (decoded.args as readonly unknown[])[argIndex] as Record<string, bigint | Address | Hex>
+  const fields = struct.components!.map((c) => c.name)
+
+  const fromAmount = data.fromAmount as bigint
+  const toAmount = data.toAmount as bigint
+  const quotedAmount = data.quotedAmount as bigint
+  if (fromAmount !== expected.srcAmount || quotedAmount !== expected.quotedAmount) throw new VeloraError('Velora calldata amounts do not match the quote.')
+  if (toAmount > quotedAmount || toAmount < expected.minAmount) throw new VeloraError('Velora calldata limit is outside the requested slippage.')
+  if ('srcToken' in data && (!isAddressEqual(data.srcToken as Address, expected.srcToken) || !isAddressEqual(data.destToken as Address, expected.dstToken))) {
+    throw new VeloraError('Velora calldata tokens do not match the quote.')
+  }
+  const beneficiary = 'beneficiary' in data
+    ? (data.beneficiary as Address)
+    : getAddress(numberToHex((data.beneficiaryAndApproveFlag as bigint) & ((1n << 160n) - 1n), { size: 20 }))
+  if (!isAddressEqual(beneficiary, zeroAddress) && !isAddressEqual(beneficiary, expected.paraswapAdapter)) {
+    throw new VeloraError('Velora calldata pays the swap output to an unexpected beneficiary.')
+  }
+
+  // Preceding arguments are single static words; dynamic structs are referenced by a head pointer.
+  const head = 4n + 32n * BigInt(argIndex)
+  const base = isDynamic(struct) ? 4n + (wordAt(callData, head) ?? 0n) : head
+  const exactAmount = base + 32n * BigInt(fields.indexOf('fromAmount'))
+  const offsets = { exactAmount, limitAmount: base + 32n * BigInt(fields.indexOf('toAmount')), quotedAmount: base + 32n * BigInt(fields.indexOf('quotedAmount')) }
+  if (wordAt(callData, offsets.exactAmount) !== fromAmount || wordAt(callData, offsets.limitAmount) !== toAmount || wordAt(callData, offsets.quotedAmount) !== quotedAmount) {
+    throw new VeloraError('Could not locate swap amounts in Velora calldata.')
+  }
+  return { offsets, limit: toAmount }
 }
 
 /**
@@ -111,11 +148,16 @@ export async function fetchSellQuote(parameters: {
   const callData = tx.data as Hex
   const srcAmount = BigInt(priceRoute.srcAmount)
   const quoted = BigInt(priceRoute.destAmount)
-  const offsets = resolveSellOffsets(callData, priceRoute.contractMethod, srcAmount, quoted)
-  // The limit Augustus will enforce is the one encoded in calldata; use it for every safety check.
-  const minDstAmount = wordAt(callData, offsets.limitAmount)!
-  const expectedMin = (quoted * BigInt(10_000 - parameters.slippageBps)) / 10_000n
-  if (minDstAmount < expectedMin) throw new VeloraError('Velora calldata allows more slippage than requested.')
+  // The limit Augustus enforces is the one encoded in calldata; it becomes the plan's minimum output.
+  const { offsets, limit: minDstAmount } = verifySellCalldata(callData, {
+    contractMethod: priceRoute.contractMethod,
+    srcToken: parameters.srcToken,
+    dstToken: parameters.dstToken,
+    srcAmount,
+    quotedAmount: quoted,
+    minAmount: (quoted * BigInt(10_000 - parameters.slippageBps)) / 10_000n,
+    paraswapAdapter: parameters.paraswapAdapter,
+  })
   return {
     augustus: AUGUSTUS_V6_2,
     callData,

@@ -72,3 +72,12 @@ describe('vault actions', () => {
     expect(planVaultAction({ action: 'withdraw', vault, asset, user, amount: 40n, isMax: false, userAssets: 50n, maxWithdraw: 30n }).error).toMatch(/liquidity/)
   })
 })
+
+describe('full repay allowance', () => {
+  it('caps the interest buffer at the wallet balance so an exact balance still repays in full', () => {
+    const p = position({ collateral: 1_000n, borrowShares: 300_000_000n })
+    const plan = planMarketAction({ ...base, action: 'repay', position: p, amount: 300n, isMax: true, loanBalance: 300n })
+    expect(plan.error).toBeUndefined()
+    expect(plan.steps[0]!.kind === 'approve' && plan.steps[0]!.amount).toBe(300n)
+  })
+})

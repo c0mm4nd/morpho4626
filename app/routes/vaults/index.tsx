@@ -102,6 +102,7 @@ export function Vaults() {
         data={filtered}
         loading={isLoading}
         initialSorting={[{ id: 'tvl', desc: true }]}
+        resetKey={`${search}|${asset}|${version}|${size}|${chainId}`}
         rowKey={(row) => row.address}
         onRowClick={(row) => navigate(`/vaults/${row.chainId}/${row.address}`)}
       />

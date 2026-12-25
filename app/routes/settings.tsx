@@ -188,7 +188,7 @@ export function Settings() {
   return (
     <div className="space-y-4">
       <PageHeader title="Settings" description="Stored locally in this browser." />
-      <div className="grid items-start gap-4 xl:grid-cols-2">
+      <div className="grid items-start gap-4 [&>*]:min-w-0 xl:grid-cols-2">
         <RpcSettings />
         <PsmRoutes />
       </div>

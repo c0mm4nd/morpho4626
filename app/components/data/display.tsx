@@ -158,7 +158,7 @@ export function PageHeader({ title, description, actions, meta }: { title: React
         {description && <p className="text-xs text-muted-foreground">{description}</p>}
         {meta && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">{meta}</div>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">{actions}</div>}
     </div>
   )
 }

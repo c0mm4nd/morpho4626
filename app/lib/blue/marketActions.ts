@@ -119,8 +119,11 @@ export function planMarketAction(input: MarketActionInput): MarketActionPlan {
       case 'repay': {
         const fullRepay = isMax && amount >= position.borrowAssets
         if (amount > position.borrowAssets) return { steps: [], error: 'Exceeds outstanding debt' }
+        // Repaying by shares settles interest accrued until inclusion, so the approval carries a small buffer,
+        // capped by the wallet balance (any unused remainder is at most REPAY_ALLOWANCE_BUFFER_BPS of the debt).
+        const owed = market.toBorrowAssets(position.borrowShares, 'Up')
         const required = fullRepay
-          ? MathLib.wMulUp(market.toBorrowAssets(position.borrowShares, 'Up'), MathLib.WAD + REPAY_ALLOWANCE_BUFFER_BPS * 10n ** 14n)
+          ? MathLib.max(owed, MathLib.min(MathLib.wMulUp(owed, MathLib.WAD + REPAY_ALLOWANCE_BUFFER_BPS * 10n ** 14n), loanBalance))
           : amount
         if (required > loanBalance) return { steps: [], error: 'Exceeds wallet balance' }
         const next = fullRepay ? position.repay(0n, position.borrowShares).position : position.repay(amount, 0n).position

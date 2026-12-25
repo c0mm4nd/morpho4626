@@ -304,6 +304,16 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
           depositFinalBorrowAmount: form.finalBorrow, redeemSlippageBps: form.redeemSlippageBps,
           depositSlippageBps: form.depositSlippageBps, autoRevoke: form.autoRevoke,
         })
+        // Re-check the user's risk limits against the plan rebuilt from fresh state.
+        if (form.mode === 'deposit' && 'summary' in plan && plan.summary.finalPosition) {
+          const limits = {
+            maxLtvAfter: parseOptionalPercentWad(form.maxLtvAfter, 'Max LTV after'),
+            minHealthAfter: parseOptionalFactorWad(form.minHealthAfter, 'Min health after'),
+          }
+          if (!satisfiesDepositRiskConstraints(plan.summary.finalPosition, limits)) {
+            throw new Error('Fresh state violates your risk limits; review the preview and retry.')
+          }
+        }
         for (const action of plan.actions as BundlerExecutionAction[]) {
           if (!isMorphoAuthorizationAction(action) || action.type !== 'morphoSetAuthorizationWithSig' || action.args[1] != null) continue
           action.args[1] = await signTypedData(config, { account: address, ...getAuthorizationTypedData(action.args[0], chainId) })

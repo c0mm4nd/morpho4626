@@ -1,6 +1,8 @@
 import { getChainAddresses } from '@morpho-org/blue-sdk'
 import type { ReactNode } from 'react'
 import { useParams } from 'react-router'
+import { UnsupportedChain } from '@/components/layout/UnsupportedChain'
+import { isSupportedChain } from '@/lib/wagmi'
 import { isHex, type Hex } from 'viem'
 import { formatPrice, MarketActionPanel, positionRows } from '@/components/blue/MarketActionPanel'
 import {
@@ -15,8 +17,12 @@ import { useMarketDetail } from '@/lib/blue/useMarketDetail'
 import { fmt, oraclePrice, toUsd } from '@/lib/format'
 
 export function MarketDetail() {
+  const chainId = Number(useParams().chainId)
+  return isSupportedChain(chainId) ? <MarketDetailView chainId={chainId} /> : <UnsupportedChain chainId={chainId} />
+}
+
+function MarketDetailView({ chainId }: { chainId: number }) {
   const params = useParams()
-  const chainId = Number(params.chainId)
   const marketId = (isHex(params.marketId) ? params.marketId : '0x') as Hex
   const detail = useMarketDetail(chainId, marketId)
   const { market, position, loan, collateral, loanPrice } = detail
@@ -60,7 +66,7 @@ export function MarketDetail() {
         </StatGrid>
       )}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="grid items-start gap-4 [&>*]:min-w-0 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-4">
           <Section title="Your position">
             <Card className="py-0">

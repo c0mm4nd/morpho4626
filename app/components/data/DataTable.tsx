@@ -24,7 +24,7 @@ export type Columns<T extends RowData> = ColumnDef<Features, T, any>[]
 export const columnsFor = <T extends RowData>() => createColumnHelper<Features, T>()
 
 export function DataTable<T extends RowData>({
-  columns, data, loading, initialSorting = [], pageSize = 25, onRowClick, empty = 'No results.', rowKey,
+  columns, data, loading, initialSorting = [], pageSize = 25, onRowClick, empty = 'No results.', rowKey, resetKey,
 }: {
   columns: Columns<T>
   data: T[]
@@ -34,6 +34,8 @@ export function DataTable<T extends RowData>({
   onRowClick?: (row: T) => void
   empty?: ReactNode
   rowKey?: (row: T) => string
+  /** Changing this (e.g. the serialized filters) sends the table back to the first page. */
+  resetKey?: string
 }) {
   const table = useTable({
     features,
@@ -43,7 +45,10 @@ export function DataTable<T extends RowData>({
     initialState: { sorting: initialSorting, pagination: { pageIndex: 0, pageSize } },
     autoResetPageIndex: false,
   })
-  // Filters live outside the table; jump back to the first page whenever the filtered set shrinks past it.
+  // Filters live outside the table: reset paging when they change, and never stay on a page that no longer exists.
+  useEffect(() => {
+    table.setPageIndex(0)
+  }, [resetKey, table])
   useEffect(() => {
     if (table.state.pagination.pageIndex > 0 && table.state.pagination.pageIndex >= table.getPageCount()) table.setPageIndex(0)
   }, [data.length, table])

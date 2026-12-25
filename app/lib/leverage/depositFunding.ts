@@ -262,7 +262,7 @@ export function buildPsmAwareDepositActions(parameters: {
     })
   }
 
-  const callbackActions = buildDepositCallbackActions(parameters)
+  const callbackActions = buildDepositCallbackActions({ ...parameters, firstIterationPrefunded: needsWalletPrefundRoute })
   if (parameters.flashAssets > 0n) {
     actions.push({
       type: 'morphoFlashLoan',
@@ -310,6 +310,8 @@ function buildDepositCallbackActions(parameters: {
   route: MorphoBundlerDepositAssetRoute
   iterations: MorphoBundlerDepositLoopIteration[]
   bundleHasFlashCallback: boolean
+  /** Without a flash callback the wallet assets are already sold through the PSM before the first iteration. */
+  firstIterationPrefunded?: boolean
 }) {
   const adapter = getChainAddresses(parameters.chainId).bundler3.generalAdapter1
   const callbackActions: BundlerExecutionAction[] = []
@@ -322,7 +324,7 @@ function buildDepositCallbackActions(parameters: {
 
   for (const iteration of parameters.iterations) {
     if (iteration.depositAssets > 0n) {
-      if (psmRoute) {
+      if (psmRoute && !(parameters.firstIterationPrefunded && iteration === parameters.iterations[0])) {
         if (iteration.loanTokenSpentForDeposit <= 0n) {
           throw new Error('PSM-routed deposit iteration requires positive loan-token input.')
         }

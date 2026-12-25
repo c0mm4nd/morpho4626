@@ -39,3 +39,5 @@ export const config = getDefaultConfig({
   chains,
   transports: Object.fromEntries(chains.map(({ id }) => [id, transport(id)])),
 })
+
+export const isSupportedChain = (chainId: number) => chains.some((chain) => chain.id === chainId)

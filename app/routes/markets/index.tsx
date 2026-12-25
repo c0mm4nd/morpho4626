@@ -92,6 +92,7 @@ export function Markets() {
         data={filtered}
         loading={isLoading}
         initialSorting={[{ id: 'supply', desc: true }]}
+        resetKey={`${search}|${loanAsset}|${size}|${chainId}`}
         rowKey={(row) => row.id}
         onRowClick={(row) => navigate(`/markets/${row.chainId}/${row.id}`)}
       />

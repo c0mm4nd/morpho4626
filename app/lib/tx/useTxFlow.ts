@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { BaseError, erc20Abi, type Abi, type Address, type Hex } from 'viem'
 import { useAccount, useConfig } from 'wagmi'
 import {
-  readContract, sendTransaction, simulateContract, switchChain, waitForTransactionReceipt, writeContract,
+  call, readContract, sendTransaction, simulateContract, switchChain, waitForTransactionReceipt, writeContract,
 } from 'wagmi/actions'
 import { explorerUrl } from '@/components/data/display'
 
@@ -77,6 +77,9 @@ export function useTxFlow(chainId: number) {
           const { request } = await simulateContract(config, { chainId, account, ...step.call } as Parameters<typeof simulateContract>[1])
           hash = await writeContract(config, request as Parameters<typeof writeContract>[1])
         } else if (step.kind === 'raw') {
+          // Simulate the full bundle first so reverts (e.g. vaults that only redeem through a request queue)
+          // surface with their reason before the wallet prompt.
+          await call(config, { chainId, account, to: step.to, data: step.data, value: step.value })
           hash = await sendTransaction(config, { chainId, account, to: step.to, data: step.data, value: step.value })
         } else {
           const extra = await step.run()

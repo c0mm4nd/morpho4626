@@ -27,6 +27,8 @@ import { describeDepositAssetRoute, stringifyForDisplay } from '@/lib/leverage/u
 import { useSwapEngine } from '@/lib/swap/useSwapEngine'
 import type { TxStep } from '@/lib/tx/useTxFlow'
 import { useTxFlow } from '@/lib/tx/useTxFlow'
+import { UnsupportedChain } from '@/components/layout/UnsupportedChain'
+import { isSupportedChain } from '@/lib/wagmi'
 
 type Token = { symbol: string; decimals: number }
 
@@ -85,9 +87,14 @@ type View = {
 }
 
 export function Leverage() {
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
   const walletChain = useChainId()
   const chainId = Number(params.get('chain')) || walletChain
+  return isSupportedChain(chainId) ? <Workbench chainId={chainId} /> : <UnsupportedChain chainId={chainId} />
+}
+
+function Workbench({ chainId }: { chainId: number }) {
+  const [params, setParams] = useSearchParams()
   const form = useForm<LeverageForm>({ defaultValues: { ...defaultLeverageForm, marketId: params.get('market') ?? '' } })
   const values = useWatch({ control: form.control }) as LeverageForm
   const isSwap = values.route === 'swap'
@@ -99,10 +106,12 @@ export function Leverage() {
     if (values.marketId && values.marketId !== params.get('market')) setParams({ chain: String(chainId), market: values.marketId }, { replace: true })
   }, [values.marketId, chainId, params, setParams])
 
-  // Markets whose collateral has no ERC-4626 / PSM route default to the swap route.
+  // The vault route needs an ERC-4626 path: none for plain collateral, and exits from PSM-routed vaults
+  // (redeem → buyGem) are not built, so both fall back to the Velora swap route.
+  const vaultRouteAvailable = !!engine.route?.depositAssetRoute && !(values.mode === 'redeem' && engine.route.depositAssetRoute.kind === 'psm')
   useEffect(() => {
-    if (engine.route && !engine.route.depositAssetRoute && values.route === 'vault') form.setValue('route', 'swap')
-  }, [engine.route, values.route, form])
+    if (engine.route && !vaultRouteAvailable && values.route === 'vault') form.setValue('route', 'swap')
+  }, [engine.route, vaultRouteAvailable, values.route, form])
 
   const view = useMemo<View>(() => {
     if (isSwap) {
@@ -127,7 +136,12 @@ export function Leverage() {
         actions: plan.result?.actions as BundlerExecutionAction[] | undefined,
         rawDetails: plan.result && { actions: plan.result.actions, authorization: plan.result.authorization, quote },
         rows,
-        notes: ['Velora (ParaSwap) Augustus v6.2 route executed by Bundler3 ParaswapAdapter; leftover tokens are swept back to you.'],
+        notes: [
+          'Velora (ParaSwap) Augustus v6.2 route executed by Bundler3 ParaswapAdapter; leftover tokens are swept back to you.',
+          ...(values.mode === 'redeem' && engine.route?.depositAssetRoute?.kind === 'psm'
+            ? ['PSM-routed vaults exit through a swap: the collateral is sold for the loan token directly instead of redeem + LitePSM buyGem.']
+            : []),
+        ],
         warnings: [],
         error: swap.quoteError || plan.error,
         pending: swap.quoting,
@@ -144,12 +158,14 @@ export function Leverage() {
     const collateral = { symbol: snapshot?.collateralTokenSymbol ?? '', decimals: snapshot?.collateralTokenDecimals ?? 18 }
     const preview = draft.executionPreview
     const amount = (v: bigint | undefined, t: Token = loan) => (v == null ? '—' : `${fmt.exact(v, t.decimals, 4)} ${t.symbol}`)
+    // Vault deposits are denominated in the vault asset, which differs from the loan token on PSM routes.
+    const depositToken = { symbol: route?.assetSymbol ?? loan.symbol, decimals: route?.assetDecimals ?? loan.decimals }
     const rows: PreviewRow[] = []
     if (preview?.kind === 'deposit') {
       rows.push(
         { label: 'Wallet in', before: amount(preview.walletAssetsIn) },
         { label: 'Flash loan', before: amount(preview.flashAssets, preview.flashAssetKind === 'vault-shares' ? collateral : loan) },
-        { label: 'Deposited into vault', before: amount(preview.totalDepositAssets) },
+        { label: 'Deposited into vault', before: amount(preview.totalDepositAssets, depositToken) },
         { label: 'Additional borrow', before: amount(preview.additionalBorrowAssets) },
         { label: 'Net loan token out', before: amount(preview.netLoanTokenOut) },
         { label: 'Loop iterations', before: preview.loopEnabled ? `${preview.iterationCount}${preview.completed ? '' : ' (partial)'}` : 'single pass' },
@@ -233,7 +249,7 @@ export function Leverage() {
         meta={view.routeLabel && <Badge variant="outline" className="h-5 gap-1 font-mono text-[11px]">{isSwap ? <ArrowRightLeft className="size-3" /> : <Repeat className="size-3" />}{view.routeLabel}</Badge>}
       />
 
-      <div className="grid items-start gap-4 xl:grid-cols-[380px_minmax(0,1fr)]">
+      <div className="grid items-start gap-4 [&>*]:min-w-0 xl:grid-cols-[380px_minmax(0,1fr)]">
         <Card className="gap-0 py-0">
           <CardHeader className="space-y-3 border-b px-3 py-3 [.border-b]:pb-3">
             <MarketPicker chainId={chainId} value={values.marketId} onChange={(id) => { form.setValue('marketId', id); form.setValue('route', 'vault'); flow.reset() }} />
@@ -247,7 +263,7 @@ export function Leverage() {
               control={form.control} name="route" label="Route"
               hint="Vault: deposit into / redeem from the ERC-4626 collateral (direct or via LitePSM). Swap: trade loan ↔ collateral through Velora — works for any collateral."
               options={[
-                { value: 'vault', label: engine.route && !engine.route.depositAssetRoute ? 'ERC-4626 (n/a)' : 'ERC-4626 / PSM' },
+                { value: 'vault', label: engine.route && !vaultRouteAvailable ? 'ERC-4626 (n/a)' : 'ERC-4626 / PSM' },
                 { value: 'swap', label: 'Swap · Velora' },
               ]}
             />
@@ -282,7 +298,7 @@ export function Leverage() {
                 />
                 {!isSwap && (
                   <div className="grid grid-cols-2 gap-2">
-                    <TextField control={form.control} name="finalDeposit" label="Total deposit" suffix={loan.symbol} placeholder="auto" hint="Total amount deposited into the vault (loan-token units). Blank = wallet + flash." />
+                    <TextField control={form.control} name="finalDeposit" label="Total deposit" suffix={engine.route?.assetSymbol ?? loan.symbol} placeholder="auto" hint="Total vault-asset amount deposited in this bundle (after the PSM conversion on PSM routes). Blank = wallet + flash." />
                     <TextField control={form.control} name="finalBorrow" label="Final debt" suffix={loan.symbol} placeholder="auto" hint="Debt after execution. Blank = enough to repay the flash loan." />
                   </div>
                 )}
@@ -350,7 +366,7 @@ export function Leverage() {
           ) : (
             <>
               {view.error && !view.pending && <Alert variant="destructive"><AlertTriangle /><AlertDescription>{view.error}</AlertDescription></Alert>}
-              <div className="grid gap-4 lg:grid-cols-2">
+              <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
                 <Section title={<span className="flex items-center gap-2">Position {view.pending && <Loader2 className="size-3 animate-spin" />}</span>}>
                   <Preview rows={positionCompare(view.before, view.after, loan, collateral)} className="bg-card" />
                 </Section>
@@ -385,7 +401,7 @@ export function Leverage() {
                         Raw actions & typed data <ChevronDown className="size-3 transition-transform group-data-[state=open]:rotate-180" />
                       </CollapsibleTrigger>
                       <CollapsibleContent>
-                        <pre className="mt-2 max-h-72 overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-[10px] leading-relaxed">{stringifyForDisplay(view.rawDetails)}</pre>
+                        <pre className="mt-2 max-h-72 max-w-full overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-[10px] leading-relaxed">{stringifyForDisplay(view.rawDetails)}</pre>
                       </CollapsibleContent>
                     </Collapsible>
                   )}

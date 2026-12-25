@@ -89,13 +89,13 @@ export function Dashboard() {
 
   const watch = (
     <form
-      className="flex items-center gap-2"
+      className="flex w-full items-center gap-2 sm:w-auto"
       onSubmit={(e) => {
         e.preventDefault()
         if (isAddress(draft)) setParams({ address: draft })
       }}
     >
-      <Input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Watch any address 0x…" className="h-8 w-80 font-mono text-xs md:text-xs" />
+      <Input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Watch any address 0x…" className="h-8 w-full font-mono text-xs sm:w-80 md:text-xs" />
       <Button size="sm" variant="outline" className="h-8" type="submit" disabled={!isAddress(draft)}><Eye /> View</Button>
       {watched && <Button size="sm" variant="ghost" className="h-8" type="button" onClick={() => setParams({})}>Clear</Button>}
     </form>

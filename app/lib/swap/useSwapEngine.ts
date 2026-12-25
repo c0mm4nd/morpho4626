@@ -1,9 +1,9 @@
 import { getChainAddresses, type MarketId } from '@morpho-org/blue-sdk'
-import { blueAbi, getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
+import { blueAbi, fetchAccrualPosition, getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { isHex, parseUnits, type Address, type Hex } from 'viem'
-import { useConfig, useReadContracts } from 'wagmi'
+import { useConfig, usePublicClient, useReadContracts } from 'wagmi'
 import { readContracts, signTypedData } from 'wagmi/actions'
 import { buildSwapDeleveragePlan, buildSwapLeveragePlan, type SwapPlan, type SwapSellQuote } from '../../../sdk/morphoSwapLeverage.js'
 import { useMarketDetail } from '@/lib/blue/useMarketDetail'
@@ -25,6 +25,7 @@ const bps = (value: string, fallback: bigint) => (/^\d+$/.test(value.trim()) ? B
 /** Leverage / deleverage any Blue market by swapping between loan and collateral token through Velora. */
 export function useSwapEngine(chainId: number, form: LeverageForm, enabled: boolean) {
   const config = useConfig()
+  const client = usePublicClient({ chainId })
   const marketId = (isHex(form.marketId) && form.marketId.length === 66 ? form.marketId : '0x') as Hex
   const detail = useMarketDetail(chainId, marketId)
   const { user, market, position, loan, collateral } = detail
@@ -75,13 +76,13 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
   const nonce = auth.data?.[0]?.result as bigint | undefined
   const isAuthorized = auth.data?.[1]?.result as boolean | undefined
 
-  function build(swap: SwapSellQuote, authorizationNonce: bigint, alreadyAuthorized: boolean): SwapPlan {
-    if (!user || !market || !position) throw new Error('Connect a wallet to build the bundle.')
+  function build(swap: SwapSellQuote, authorizationNonce: bigint, alreadyAuthorized: boolean, current = position): SwapPlan {
+    if (!user || !market || !current) throw new Error('Connect a wallet to build the bundle.')
     const common = {
       chainId,
       account: user,
       marketParams: market.params,
-      position,
+      position: current,
       authorizationNonce,
       authorizationDeadline: BigInt(Math.floor(Date.now() / 1000) + 60 * Number(bps(form.deadlineMinutes, 30n))),
       autoRevoke: form.autoRevoke,
@@ -120,7 +121,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
       label: 'Requote swap and sign Morpho authorization',
       run: async () => {
         // Fresh quote and nonce right before signing so calldata and authorization match current state.
-        const [swap, [freshNonce, freshAuthorized]] = await Promise.all([
+        const [swap, [freshNonce, freshAuthorized], freshPosition] = await Promise.all([
           fetchSellQuote(quoteRequest),
           readContracts(config, {
             allowFailure: false,
@@ -129,8 +130,10 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
               { chainId, address: addresses.morpho, abi: blueAbi, functionName: 'isAuthorized', args: [user, generalAdapter1] },
             ],
           }),
+          fetchAccrualPosition(user, marketId as MarketId, client!, { chainId }),
         ])
-        const fresh = build(swap, freshNonce as bigint, freshAuthorized as boolean)
+        // Rebuild against the fresh position so health checks use current debt, collateral and oracle price.
+        const fresh = build(swap, freshNonce as bigint, freshAuthorized as boolean, freshPosition.accrueInterest(BigInt(Math.floor(Date.now() / 1000))))
         const actions = fresh.actions as BundlerExecutionAction[]
         for (const action of actions) {
           if ('type' in action && action.type === 'morphoSetAuthorizationWithSig' && action.args[1] == null) {

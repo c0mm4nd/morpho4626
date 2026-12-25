@@ -52,11 +52,11 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" role="combobox" aria-expanded={open} className="h-10 w-full justify-between px-2.5">
-          {selected ? <TokenPair collateral={selected.collateral} loan={selected.loan} sub={`LLTV ${fmt.wadPct(selected.lltv, 1)} · ${fmt.usd(selected.liquidityUsd)} liquidity`} /> : <span className="text-muted-foreground">Select a market…</span>}
+          {selected ? <TokenPair collateral={selected.collateral} loan={selected.loan} sub={`LLTV ${fmt.wadPct(selected.lltv, 1)} · ${fmt.usd(selected.liquidityUsd)} liquidity`} /> : <span className="text-muted-foreground">{value ? <span className="font-mono text-xs">{value.slice(0, 10)}…{value.slice(-6)}</span> : 'Select a market…'}</span>}
           <ChevronsUpDown className="size-3.5 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[420px] p-0" align="start">
+      <PopoverContent className="w-[min(420px,calc(100vw-2rem))] p-0" align="start">
         <Command>
           <CommandInput placeholder="Search collateral / loan…" className="h-9 text-xs" />
           <div className="flex items-center justify-between border-b px-3 py-1.5 text-[11px] text-muted-foreground">

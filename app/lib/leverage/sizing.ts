@@ -11,6 +11,12 @@ import {
 import { type BuilderMode, type BaseSnapshot, type VaultSnapshot } from './types'
 import { parseOptionalTokenAmount, parseBps } from './utils'
 
+/** Decimals of the asset deposited into the vault: the loan token for direct routes, scaled up by the PSM factor otherwise. */
+export function depositAssetDecimals(route: MorphoBundlerDepositAssetRoute | undefined, loanTokenDecimals: number) {
+  if (!route || route.kind === 'direct') return loanTokenDecimals
+  return loanTokenDecimals + route.to18ConversionFactor.toString().length - 1
+}
+
 export function resolveDepositSizing(parameters: {
   flashAssetKind: DepositFlashAssetKind
   walletAssets: string
@@ -59,10 +65,12 @@ export function resolveDepositSizing(parameters: {
     label: parameters.flashAssetKind === 'vault-shares' ? 'Flash loan shares' : 'Flash loan size',
     decimals: flashAssetDecimals,
   })
+  // Deposit amounts are denominated in the vault asset (e.g. 18-decimal USDS behind a USDC LitePSM).
+  const depositDecimals = depositAssetDecimals(parameters.depositAssetRoute, loanTokenDecimals)
   const totalDepositAssetsInput = parseOptionalTokenAmount({
     value: parameters.totalDepositAssets,
     label: 'Final deposit amount',
-    decimals: loanTokenDecimals,
+    decimals: depositDecimals,
   })
   const finalBorrowAssetsInput = parseOptionalTokenAmount({
     value: parameters.finalBorrowAssets,
@@ -123,14 +131,14 @@ export function resolveDepositSizing(parameters: {
   }
 
   if (totalDepositAssets <= 0n) {
-    throw new Error(`Final deposit amount must be greater than zero ${parameters.snapshot.loanTokenSymbol}.`)
+    throw new Error(`Final deposit amount must be greater than zero ${parameters.vaultAssetSymbol}.`)
   }
   if (parameters.flashAssetKind === 'vault-shares' && flashLoanCollateralAssets > totalDepositAssets) {
     throw new Error(
       `Flash loan shares already represent ${formatUnits(
         flashLoanCollateralAssets,
-        parameters.snapshot.loanTokenDecimals,
-      )} ${parameters.snapshot.loanTokenSymbol}, which exceeds the requested Final deposit amount.`,
+        depositDecimals,
+      )} ${parameters.vaultAssetSymbol}, which exceeds the requested Final deposit amount.`,
     )
   }
 

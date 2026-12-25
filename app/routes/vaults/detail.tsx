@@ -1,4 +1,6 @@
 import { useParams } from 'react-router'
+import { UnsupportedChain } from '@/components/layout/UnsupportedChain'
+import { isSupportedChain } from '@/lib/wagmi'
 import { isAddress, type Address } from 'viem'
 import {
   AddressLink, Apy, chainName, PageHeader, Section, Stat, StatGrid, TokenIcon, VersionBadge,
@@ -12,8 +14,12 @@ import { fmt, toUsd } from '@/lib/format'
 import { useVaultDetail } from '@/lib/vault/useVaultDetail'
 
 export function VaultDetail() {
+  const chainId = Number(useParams().chainId)
+  return isSupportedChain(chainId) ? <VaultDetailView chainId={chainId} /> : <UnsupportedChain chainId={chainId} />
+}
+
+function VaultDetailView({ chainId }: { chainId: number }) {
   const params = useParams()
-  const chainId = Number(params.chainId)
   const vault = (isAddress(params.address ?? '') ? params.address : '0x0000000000000000000000000000000000000000') as Address
   const detail = useVaultDetail(chainId, vault)
   const { assetToken, assetPrice, meta } = detail
@@ -60,7 +66,7 @@ export function VaultDetail() {
         />
       </StatGrid>
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="grid items-start gap-4 [&>*]:min-w-0 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-4">
           <Section title="Market allocation">
             <VaultAllocations

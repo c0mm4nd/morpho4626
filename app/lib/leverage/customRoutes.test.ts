@@ -65,3 +65,35 @@ describe('PSM-aware deposit actions', () => {
     expect(!isRawBundlerAction(move) && move.type === 'erc20Transfer' && move.args.slice(0, 4)).toEqual([preset!.loanToken, bundler3.bundler3, 30n, bundler3.generalAdapter1])
   })
 })
+
+describe('PSM deposit units (acceptance H1/H3)', () => {
+  const psm = { kind: 'psm', loanToken: preset!.loanToken, vaultAsset: preset!.vaultAsset, psmWrapper: preset!.wrapper, sellGemFeeWad: 0n, buyGemFeeWad: 0n, to18ConversionFactor: 10n ** 12n } as const
+  const snap = {
+    borrowAssets: 0n, collateralTokenDecimals: 18, collateralTokenSymbol: 'sUSDS', loanTokenDecimals: 6, loanTokenSymbol: 'USDC',
+    maxWrappedFlashLoanShares: 0n, walletLoanTokenBalance: 10n ** 12n, walletLoanTokenAllowanceToAdapter: 10n ** 12n, maxFlashLoanAssets: 10n ** 12n,
+  }
+
+  it('parses an explicit total deposit in vault-asset decimals, matching the auto-derived amount', async () => {
+    const { depositAssetDecimals, resolveDepositSizing } = await import('./sizing')
+    expect(depositAssetDecimals(psm, 6)).toBe(18)
+    const common = { flashAssetKind: 'loan-token' as const, walletAssets: '1', flashAssets: '2', finalBorrowAssets: '', depositAssetRoute: psm, snapshot: snap, loanTokenDecimals: 6, vaultAssetSymbol: 'USDS' }
+    const auto = resolveDepositSizing({ ...common, totalDepositAssets: '' })
+    const explicit = resolveDepositSizing({ ...common, totalDepositAssets: '3' })
+    expect(auto.totalDepositAssets).toBe(3n * 10n ** 18n)
+    expect(explicit.totalDepositAssets).toBe(auto.totalDepositAssets)
+    expect(explicit.requiredLoanTokenForDeposit).toBe(3_000_000n)
+  })
+
+  it('sells the wallet assets through the PSM exactly once without a flash loan', async () => {
+    const { buildPsmAwareDepositActions, isRawBundlerAction } = await import('./depositFunding')
+    const actions = buildPsmAwareDepositActions({
+      chainId: 1, account: '0x1111111111111111111111111111111111111111', authorization: {},
+      marketParams: { loanToken: preset!.loanToken, collateralToken: '0x2222222222222222222222222222222222222222', oracle: '0x3333333333333333333333333333333333333333', irm: '0x4444444444444444444444444444444444444444', lltv: 9n * 10n ** 17n },
+      vault: '0x2222222222222222222222222222222222222222', walletAssets: 1_000_000n, flashAssets: 0n, maxVaultSharePriceE27: 10n ** 27n, borrowSlippageBps: 30n,
+      route: psm, bundleHasFlashCallback: false,
+      iterations: [{ index: 0, depositAssets: 10n ** 18n, loanTokenSpentForDeposit: 1_000_000n, depositShares: 1n, borrowAssets: 0n, borrowShares: 0n, loanTokenBalanceAfter: 0n, totalDepositAssetsAfter: 0n, totalBorrowAssetsAfter: 0n, borrowAssetsAfter: 0n, borrowSharesAfter: 0n, collateralAfter: 0n }],
+    })
+    const sells = actions.filter((a) => isRawBundlerAction(a) && a.args[0] === preset!.wrapper)
+    expect(sells).toHaveLength(1)
+  })
+})
