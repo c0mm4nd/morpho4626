@@ -17,9 +17,14 @@ import { resolveDepositStrategy } from './strategy'
 import type { BuilderMode, VaultSnapshot } from './types'
 import { assertAddress, parseBps, parseOptionalFactorWad, parseOptionalPercentWad, parseOptionalTokenAmount } from './utils'
 
+export type LeverageRoute = 'vault' | 'swap'
+
 export type LeverageForm = {
   mode: BuilderMode
+  /** `vault`: ERC-4626 deposit/redeem (direct or LitePSM). `swap`: Velora swap between loan and collateral token. */
+  route: LeverageRoute
   marketId: string
+  swapSlippageBps: string
   // Leverage (deposit) inputs; amounts are decimal strings in token units.
   walletAssets: string
   finalDeposit: string
@@ -43,7 +48,9 @@ export type LeverageForm = {
 
 export const defaultLeverageForm: LeverageForm = {
   mode: 'deposit',
+  route: 'vault',
   marketId: '',
+  swapSlippageBps: '50',
   walletAssets: '',
   finalDeposit: '',
   finalBorrow: '',

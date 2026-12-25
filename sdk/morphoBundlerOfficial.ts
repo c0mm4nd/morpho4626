@@ -289,7 +289,8 @@ export function requiredLoanTokenForDepositAssetOut(parameters: {
   return (parameters.depositAssetAmount * 10n ** 18n + denominator - 1n) / denominator
 }
 
-function cloneAccrualPosition(position: AccrualPosition) {
+/** blue-sdk's `AccrualPosition.supplyCollateral` mutates `this`; clone before simulating on shared instances. */
+export function cloneAccrualPosition(position: AccrualPosition) {
   return new AccrualPosition(
     {
       user: position.user,

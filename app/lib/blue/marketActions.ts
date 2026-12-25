@@ -2,6 +2,7 @@ import { MathLib, type AccrualPosition, type MarketParams } from '@morpho-org/bl
 import { blueAbi } from '@morpho-org/blue-sdk-viem'
 import type { Abi, Address } from 'viem'
 import type { TxStep } from '@/lib/tx/useTxFlow'
+import { cloneAccrualPosition } from '../../../sdk/morphoBundlerOfficial.js'
 
 export type MarketAction = 'supply' | 'withdraw' | 'supplyCollateral' | 'withdrawCollateral' | 'borrow' | 'repay'
 
@@ -96,7 +97,7 @@ export function planMarketAction(input: MarketActionInput): MarketActionPlan {
       case 'supplyCollateral': {
         if (amount > collateralBalance) return { steps: [], error: 'Exceeds wallet balance' }
         return {
-          next: position.supplyCollateral(amount),
+          next: cloneAccrualPosition(position).supplyCollateral(amount),
           steps: [
             { kind: 'approve', label: 'Approve collateral', token: market.params.collateralToken, spender: morpho, amount },
             call('supplyCollateral', [params, amount, user, '0x'], 'Add collateral'),
@@ -135,6 +136,9 @@ export function planMarketAction(input: MarketActionInput): MarketActionPlan {
       }
     }
   } catch (error) {
-    return { steps: [], error: error instanceof Error ? error.message : String(error) }
+    const message = error instanceof Error ? error.message : String(error)
+    if (/insufficient collateral/i.test(message)) return { steps: [], error: 'Position would become liquidatable' }
+    if (/insufficient liquidity/i.test(message)) return { steps: [], error: 'Exceeds available market liquidity' }
+    return { steps: [], error: message }
   }
 }

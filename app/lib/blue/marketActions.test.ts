@@ -1,0 +1,74 @@
+import { AccrualPosition, Market, MarketParams } from '@morpho-org/blue-sdk'
+import type { Address } from 'viem'
+import { describe, expect, it } from 'vitest'
+import { planVaultAction } from '@/lib/vault/vaultActions'
+import { maxAmount, planMarketAction } from './marketActions'
+
+const user = '0x1111111111111111111111111111111111111111' as Address
+const morpho = '0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb' as Address
+const params = new MarketParams({
+  loanToken: '0x2222222222222222222222222222222222222222', collateralToken: '0x3333333333333333333333333333333333333333',
+  oracle: '0x4444444444444444444444444444444444444444', irm: '0x5555555555555555555555555555555555555555', lltv: 800000000000000000n,
+})
+
+function position(p: { collateral?: bigint; borrowShares?: bigint; supplyShares?: bigint } = {}) {
+  const market = new Market({
+    params, price: 10n ** 36n, fee: 0n, lastUpdate: 1n,
+    totalSupplyAssets: 10_000n, totalSupplyShares: 10_000_000_000n, totalBorrowAssets: 5_000n, totalBorrowShares: 5_000_000_000n,
+  })
+  return new AccrualPosition({ user, collateral: p.collateral ?? 0n, borrowShares: p.borrowShares ?? 0n, supplyShares: p.supplyShares ?? 0n }, market)
+}
+const base = { user, morpho, isMax: false, loanBalance: 1_000n, collateralBalance: 1_000n }
+const kinds = (steps: { kind: string; label: string }[]) => steps.map((s) => `${s.kind}:${s.label}`)
+
+describe('market actions', () => {
+  it('approves exactly then supplies, and previews the new supply', () => {
+    const plan = planMarketAction({ ...base, action: 'supply', position: position(), amount: 500n })
+    expect(kinds(plan.steps)).toEqual(['approve:Approve loan token', 'call:Supply'])
+    expect(plan.steps[0]!.kind === 'approve' && plan.steps[0]!.amount).toBe(500n)
+    expect(plan.next?.supplyAssets).toBe(500n)
+  })
+
+  it('rejects amounts above balances and liquidity', () => {
+    expect(planMarketAction({ ...base, action: 'supply', position: position(), amount: 1_001n }).error).toMatch(/balance/)
+    expect(planMarketAction({ ...base, action: 'borrow', position: position({ collateral: 100_000n }), amount: 6_000n }).error).toMatch(/liquidity/)
+  })
+
+  it('blocks borrows and collateral withdrawals past LLTV', () => {
+    const levered = position({ collateral: 1_000n, borrowShares: 700_000_000n })
+    expect(planMarketAction({ ...base, action: 'borrow', position: levered, amount: 200n }).error).toMatch(/LLTV|liquidatable/)
+    expect(planMarketAction({ ...base, action: 'withdrawCollateral', position: levered, amount: 200n }).error).toMatch(/liquidatable/)
+    expect(maxAmount('borrow', levered)).toBe(100n)
+  })
+
+  it('repays and withdraws everything by shares when MAX is used', () => {
+    const repay = planMarketAction({ ...base, action: 'repay', position: position({ collateral: 1_000n, borrowShares: 300_000_000n }), amount: 300n, isMax: true })
+    const call = repay.steps[1]!
+    expect(call.kind === 'call' && call.call.args?.slice(1, 3)).toEqual([0n, 300_000_000n])
+    expect(repay.steps[0]!.kind === 'approve' && repay.steps[0]!.amount).toBeGreaterThan(300n)
+    expect(repay.next?.borrowShares).toBe(0n)
+
+    const withdraw = planMarketAction({ ...base, action: 'withdraw', position: position({ supplyShares: 400_000_000n }), amount: 400n, isMax: true })
+    const w = withdraw.steps[0]!
+    expect(w.kind === 'call' && w.call.args?.slice(1, 3)).toEqual([0n, 400_000_000n])
+  })
+
+  it('does not mutate the live position when previewing collateral', () => {
+    const live = position()
+    planMarketAction({ ...base, action: 'supplyCollateral', position: live, amount: 500n })
+    planMarketAction({ ...base, action: 'supplyCollateral', position: live, amount: 500n })
+    expect(live.collateral).toBe(0n)
+  })
+})
+
+describe('vault actions', () => {
+  const vault = '0x6666666666666666666666666666666666666666' as Address
+  const asset = '0x7777777777777777777777777777777777777777' as Address
+  it('deposits with an exact approval, redeems all shares on MAX, and respects liquidity', () => {
+    const deposit = planVaultAction({ action: 'deposit', vault, asset, user, amount: 100n, isMax: false, assetBalance: 100n })
+    expect(kinds(deposit.steps)).toEqual(['approve:Approve asset', 'call:Deposit'])
+    const all = planVaultAction({ action: 'withdraw', vault, asset, user, amount: 50n, isMax: true, userAssets: 50n, shares: 49n, maxWithdraw: 50n })
+    expect(all.steps[0]!.kind === 'call' && all.steps[0]!.call.functionName).toBe('redeem')
+    expect(planVaultAction({ action: 'withdraw', vault, asset, user, amount: 40n, isMax: false, userAssets: 50n, maxWithdraw: 30n }).error).toMatch(/liquidity/)
+  })
+})
