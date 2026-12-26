@@ -1,3 +1,4 @@
+import { VaultAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
 import { useParams } from 'react-router'
 import { Card, CardContent } from '@/components/ui/card'
 import { RewardBadge, RewardList } from '@/components/rewards/RewardBadge'
@@ -35,7 +36,10 @@ function VaultDetailView({ chainId }: { chainId: number }) {
   const rewards = merkl.vault(chainId, vault)
   const fees = useVaultFees(chainId, vault, detail.version, meta)
 
-  if (detail.error) return <Alert variant="destructive"><AlertDescription>{detail.error.message}</AlertDescription></Alert>
+  if (detail.error) return <>
+    <Alert variant="destructive"><AlertDescription>{detail.error.message}</AlertDescription></Alert>
+    {detail.asset ? <VaultActionPanel detail={detail} chainId={chainId} /> : <VaultAllowanceRecovery chainId={chainId} vault={vault} />}
+  </>
 
   const usd = (v: bigint | undefined) => fmt.usd(toUsd(v, assetToken?.decimals, assetPrice))
   const amount = (v: bigint | undefined) => `${fmt.amount(v, assetToken?.decimals)} ${assetToken?.symbol ?? ''}`
@@ -122,7 +126,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
           </TabsContent>
         </Tabs>
         <div className="lg:sticky lg:top-16">
-          {detail.assetToken ? <VaultActionPanel detail={detail} chainId={chainId} /> : <Skeleton className="h-80 w-full" />}
+          <VaultActionPanel key={`${chainId}-${vault}-${detail.user}`} detail={detail} chainId={chainId} />
         </div>
       </div>
     </div>

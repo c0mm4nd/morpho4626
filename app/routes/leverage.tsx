@@ -1,4 +1,4 @@
-import type { AccrualPosition } from '@morpho-org/blue-sdk'
+import { getChainAddresses, type AccrualPosition } from '@morpho-org/blue-sdk'
 import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { AlertTriangle, ArrowRightLeft, ChevronDown, Info, Loader2, Repeat } from 'lucide-react'
 import { useEffect, useMemo, useRef } from 'react'
@@ -12,6 +12,7 @@ import { WalletButton } from '@/components/layout/WalletButton'
 import { ChoiceField, SwitchField, TextField } from '@/components/leverage/fields'
 import { MarketPicker } from '@/components/leverage/MarketPicker'
 import { Preview, type PreviewRow } from '@/components/tx/Preview'
+import { RevokeAllowance } from '@/components/tx/RevokeAllowance'
 import { TxSteps } from '@/components/tx/TxSteps'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -454,6 +455,9 @@ function Workbench({ chainId }: { chainId: number }) {
                     </Collapsible>
                   )}
                   <Separator />
+                  <RevokeAllowance chainId={chainId} flow={flow} token={swap.detail.loanToken}
+                    spender={getChainAddresses(chainId).bundler3.generalAdapter1} decimals={swap.detail.loan?.decimals}
+                    label={`${swap.detail.loan?.symbol ?? 'Loan'} → GeneralAdapter1`} />
                   <TxSteps steps={flow.steps} chainId={chainId} />
                   {view.account ? (
                     <Button className="h-9 w-full" disabled={!canExecute} onClick={execute}>

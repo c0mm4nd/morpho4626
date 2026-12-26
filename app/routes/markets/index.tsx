@@ -197,7 +197,7 @@ export function Markets() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Markets" description={`Lending markets on Morpho, Aave, Spark, Lista, Fluid and Euler on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Morpho markets can be used directly; the others are read-only for now.`} />
+      <PageHeader title="Markets" description={`Lending markets on Morpho, Aave, Spark, Lista, Fluid and Euler on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Supply, withdraw, borrow and repay on Morpho, Aave and SparkLend. Other markets are read-only.`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load markets: {String(error.message)}</AlertDescription></Alert>}
       {byMine && <PositionNotices positions={other} />}
       <MineNotice state={mineMode} noun="positions" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />

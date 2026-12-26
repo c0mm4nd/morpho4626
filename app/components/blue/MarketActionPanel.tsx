@@ -6,6 +6,7 @@ import { zeroAddress } from 'viem'
 import { HealthFactor, healthTone, toneClass } from '@/components/data/display'
 import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
 import { Preview, type PreviewRow } from '@/components/tx/Preview'
+import { RevokeAllowance } from '@/components/tx/RevokeAllowance'
 import { TxSteps } from '@/components/tx/TxSteps'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
@@ -82,12 +83,12 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
   const token = usesCollateral ? collateral : loan
   const amount = parseAmount(value, token?.decimals)
 
-  const plan = useMemo(() => position && user
+  const plan = useMemo(() => !detail.error && position && user
     ? planMarketAction({
       action, position, user, morpho, amount: amount ?? 0n, isMax,
       loanBalance: detail.loanBalance, collateralBalance: detail.collateralBalance,
     })
-    : undefined, [action, position, user, morpho, amount, isMax, detail.loanBalance, detail.collateralBalance])
+    : undefined, [detail.error, action, position, user, morpho, amount, isMax, detail.loanBalance, detail.collateralBalance])
 
   const max = position ? maxAmount(action, position, detail.loanBalance, detail.collateralBalance) : undefined
   const balance = ({
@@ -173,6 +174,10 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
           </div>
         )}
 
+        <RevokeAllowance chainId={chainId} flow={flow} token={detail.loanToken} spender={morpho}
+          decimals={loan?.decimals} label={`${loan?.symbol ?? 'Loan'} → Morpho`} />
+        <RevokeAllowance chainId={chainId} flow={flow} token={detail.collateralToken} spender={morpho}
+          decimals={collateral?.decimals} label={`${collateral?.symbol ?? 'Collateral'} → Morpho`} />
         <TxSteps steps={flow.steps} chainId={chainId} />
 
         {user ? (

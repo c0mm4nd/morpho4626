@@ -1,3 +1,5 @@
+import { PoolAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
+import { isSupportedChain } from '@/lib/wagmi'
 import { PoolActionPanel } from '@/components/protocols/PoolActionPanel'
 import { ProtocolParams, ReadFailure } from '@/components/protocols/Parameters'
 import { address, numeric, parseEach } from '@/lib/protocols/parse'
@@ -39,7 +41,11 @@ export function LendDetail() {
   const failure = <ReadFailure protocol={protocol} chainId={chainId} retry={() => retry(protocol, chains)} />
 
   if (!row) {
-    if (unavailable) return failure
+    if (unavailable) return <>
+      {failure}
+      {(protocol === 'spark' || protocol === 'aave') && isSupportedChain(chainId) &&
+        <PoolAllowanceRecovery chainId={chainId} protocol={protocol} parts={parts} />}
+    </>
     if (loadingProtocols.includes(protocol)) return <Skeleton className="h-64 w-full" />
     return <Alert><AlertDescription>This {protocols[protocol].name} market is not listed on {chainName(chainId)}.</AlertDescription></Alert>
   }

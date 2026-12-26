@@ -1,6 +1,6 @@
 import { maxUint256, zeroAddress, type Address, type PublicClient } from 'viem'
 import { describe, expect, it } from 'vitest'
-import { readPool, type PoolTarget } from './read'
+import { readPool, verifiedPoolAsset, type PoolTarget } from './read'
 import { pendingTreasury, RAY } from './math'
 
 const provider: Address = '0x2f39d218133AFaB8F2B819B1066c7E434Ad94E9e'
@@ -62,4 +62,31 @@ it('rejects an unknown Aave provider even if it reports the listed Pool', async 
 })
 it('includes accrued treasury shares in the supply cap', () => {
   expect(pendingTreasury(1000000n, RAY, RAY * 11n / 10n, 2n * RAY, 1000n, true)).toBe(5000n)
+})
+
+it.each(['aave', 'spark'] as const)('decodes legacy isolation bits only where applicable (%s)', async protocol => {
+  const config = (1n << 168n) | (6n << 48n) | (1n << 56n) | (8000n << 16n) | 7500n | (1n << 212n) | (1n << 62n)
+  const state = await readPool(mock(protocol === 'spark', {
+    getReserveData: [config, RAY, 0n, RAY, 0n, 0n, 0, 5, aToken, pool, pool, pool, 0n, 0n, 0n],
+  }), { ...target, protocol })
+  expect(state.reserve.siloed).toBe(protocol === 'spark')
+  expect(state.reserve.ceiling).toBe(protocol === 'spark' ? 1n : 0n)
+})
+
+it('verifies the recovery token and spender without any batch, oracle, account or configuration preview', async () => {
+  const client = (current: Address, reserve: Address) => ({
+    readContract: async (req: Read & { account: Address }) => {
+      expect(req.account).toBe(target.user)
+      switch (req.functionName) {
+        case 'ADDRESSES_PROVIDER': return provider
+        case 'getPool': return current
+        case 'getReserveData': return [...Array(8), reserve]
+        default: throw Error('Unexpected preview dependency')
+      }
+    },
+  } as unknown as PublicClient)
+  const recover = (current: Address, reserve: Address) => verifiedPoolAsset(client(current, reserve), 1, 'aave', pool, asset, target.user)
+  await expect(recover(pool, aToken)).resolves.toEqual({ pool, asset })
+  await expect(recover(asset, aToken)).rejects.toThrow(/Pool mismatch/)
+  await expect(recover(pool, zeroAddress)).rejects.toThrow(/Unknown reserve/)
 })

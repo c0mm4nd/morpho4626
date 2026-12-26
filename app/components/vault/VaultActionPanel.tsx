@@ -1,30 +1,29 @@
 import { useState, type ReactNode } from 'react'
+import { formatUnits } from 'viem'
+import { usePublicClient } from 'wagmi'
 import { WalletButton } from '@/components/layout/WalletButton'
 import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
 import { Preview } from '@/components/tx/Preview'
+import { RevokeAllowance } from '@/components/tx/RevokeAllowance'
 import { TxSteps } from '@/components/tx/TxSteps'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { fmt } from '@/lib/format'
-import { guardedSteps, type ActionPlan } from '@/lib/tx/guarded'
-import { planEarn, type EarnInput, type EarnState } from '@/lib/vault/earnActions'
+import { guardedSteps, useLiveQuote } from '@/lib/tx/guarded'
+import { vaultBundler } from '@/lib/vault/shareProtection'
+import { readEarn, quoteEarn } from '@/lib/vault/earnActions'
 import { useTxFlow } from '@/lib/tx/useTxFlow'
 import type { useVaultDetail } from '@/lib/vault/useVaultDetail'
-import { planVaultAction, type VaultAction } from '@/lib/vault/vaultActions'
+import type { VaultAction } from '@/lib/vault/vaultActions'
 
 type Detail = Pick<ReturnType<typeof useVaultDetail>, 'user' | 'vault' | 'asset' | 'assetToken'> &
-  Partial<Pick<ReturnType<typeof useVaultDetail>, 'assetPrice' | 'assetBalance' | 'userAssets' | 'shares' | 'maxWithdraw'>> &
+  Partial<Pick<ReturnType<typeof useVaultDetail>, 'assetPrice' | 'version' | 'liquidity'>> &
   { apy?: { one_day?: number | null } }
-type Live = {
-  data?: EarnState
-  blocked?: string
-  retry: () => void
-  rebuild: (input: EarnInput) => Promise<ActionPlan>
-  accountPicker?: (running: boolean) => ReactNode
-}
 
-export function VaultActionPanel({ detail, chainId, live }: { detail: Detail; chainId: number; live?: Live }) {
+export function VaultActionPanel({ detail, chainId, kind, subId = 0, accountPicker }: {
+  detail: Detail; chainId: number; kind?: string; subId?: number; accountPicker?: (running: boolean) => ReactNode
+}) {
   const [action, setAction] = useState<VaultAction>('deposit')
   const [value, setValue] = useState('')
   const [isMax, setIsMax] = useState(false)
@@ -32,27 +31,41 @@ export function VaultActionPanel({ detail, chainId, live }: { detail: Detail; ch
   const { user, assetToken } = detail
   const amount = parseAmount(value, assetToken?.decimals)
 
+  const client = usePublicClient({ chainId })
+  const target = user && detail.asset && assetToken && {
+    chainId, user, asset: detail.asset, decimals: assetToken.decimals, vault: detail.vault, subId,
+    kind: kind ?? (detail.version === 'v2' ? 'Morpho V2' : 'Morpho V1'),
+  }
+  const load = async () => {
+    const data = await readEarn(client!, target!)
+    if (data.kind === 'Morpho V2' && detail.liquidity != null && detail.liquidity < data.maxWithdraw) {
+      data.maxWithdraw = detail.liquidity
+    }
+    return data
+  }
+  const live = useLiveQuote(['earn-action', target, detail.liquidity?.toString()], !!target, load)
+  const state = live.data
   const input = { action, amount: amount ?? 0n, isMax }
-  const plan = live ? live.data && planEarn(live.data, input) : user && detail.asset
-    ? planVaultAction({
-      action, vault: detail.vault, asset: detail.asset, user, amount: amount ?? 0n, isMax,
-      assetBalance: detail.assetBalance, userAssets: detail.userAssets, shares: detail.shares, maxWithdraw: detail.maxWithdraw,
-    })
-    : undefined
-
-  // Unknown until the share balance and its conversion have loaded (never shown as a zero deposit).
-  const depositLimit = live?.data && live.data.maxDeposit < live.data.assetBalance ? live.data.maxDeposit : detail.assetBalance
-  const current = user ? detail.userAssets : undefined
-  const next = current == null || amount == null || plan?.error ? undefined : action === 'deposit' ? current + amount : current - amount
+  const quote = useLiveQuote(['earn-quote', target, state?.blockNumber.toString(), state?.maxWithdraw.toString(), action, value, isMax],
+    !!state && !!amount, () => quoteEarn(client!, state!, input))
+  const plan = quote.data
+  const conversion = plan?.conversion
+  const blocked = !assetToken || !detail.asset ? 'Asset data unavailable.' : live.blocked ?? quote.blocked
+  const adapter = kind?.startsWith('Euler') ? undefined : vaultBundler(chainId)?.generalAdapter1
+  const depositLimit = state && (state.maxDeposit < state.assetBalance ? state.maxDeposit : state.assetBalance)
+  const current = state?.userAssets
+  const next = conversion?.nextAssets
+  const exactAsset = (v: bigint) => `${formatUnits(v, assetToken!.decimals)} ${assetToken?.symbol ?? ''}`
+  const exactShares = (v: bigint) => formatUnits(v, state!.shareDecimals)
   const apy = detail.apy?.one_day
-  const fmtAsset = (v: bigint | undefined) => `${fmt.exact(v, assetToken?.decimals, 4)} ${assetToken?.symbol ?? ''}`
+  const fmtAsset = (v: bigint | undefined) => v == null ? '—' : exactAsset(v)
   const yearly = (v: bigint | undefined) => (v == null || apy == null || !assetToken
     ? '—'
     : `${fmt.exact(BigInt(Math.floor(Number(v) * apy)), assetToken.decimals, 4)} ${assetToken.symbol ?? ''}`)
 
   const submit = async () => {
     if (!plan?.steps.length) return
-    const steps = live ? guardedSteps(plan, () => live.rebuild(input)) : plan.steps
+    const steps = guardedSteps(plan, async () => quoteEarn(client!, await load(), input, plan))
     if (await flow.run(steps, { successMessage: `${action === 'deposit' ? 'Deposit' : 'Withdrawal'} complete` })) {
       setValue('')
       setIsMax(false)
@@ -64,45 +77,63 @@ export function VaultActionPanel({ detail, chainId, live }: { detail: Detail; ch
       <CardHeader className="border-b px-3 py-2.5 [.border-b]:pb-2.5">
         <Tabs value={action} onValueChange={(v) => { setAction(v as VaultAction); setValue(''); setIsMax(false); flow.reset() }}>
           <TabsList className="h-8 w-full">
-            <TabsTrigger disabled={!!live && flow.running} value="deposit" className="text-xs">Deposit</TabsTrigger>
-            <TabsTrigger disabled={!!live && flow.running} value="withdraw" className="text-xs">Withdraw</TabsTrigger>
+            <TabsTrigger disabled={flow.running} value="deposit" className="text-xs">Deposit</TabsTrigger>
+            <TabsTrigger disabled={flow.running} value="withdraw" className="text-xs">Withdraw</TabsTrigger>
           </TabsList>
         </Tabs>
       </CardHeader>
       <CardContent className="space-y-3 px-3 py-3">
-        {live?.accountPicker?.(flow.running)}
+        {accountPicker?.(flow.running)}
         <AmountInput
           label={action === 'deposit' ? 'Deposit' : 'Withdraw'}
           value={value}
-          onChange={(v, fromMax) => { setValue(v); setIsMax(fromMax) }}
+          onChange={(v, fromMax) => { setValue(v); setIsMax(fromMax && action === 'withdraw' && state?.maxWithdraw === state?.userAssets) }}
           token={assetToken}
-          balance={user ? (action === 'deposit' ? detail.assetBalance : detail.userAssets) : undefined}
+          balance={user ? (action === 'deposit' ? state?.assetBalance : current) : undefined}
           balanceLabel={action === 'deposit' ? 'Wallet' : 'Deposited'}
-          max={user ? (action === 'deposit' ? depositLimit : detail.maxWithdraw) : undefined}
+          max={user ? (action === 'deposit' ? depositLimit : state?.maxWithdraw) : undefined}
           price={detail.assetPrice}
           disabled={flow.running}
           error={value && amount == null ? 'Invalid amount' : plan?.error}
         />
-        <Preview rows={[
-          { label: 'Your deposit', before: fmtAsset(current), after: next != null ? fmtAsset(next) : undefined, changed: next != null && next !== current },
+        <Preview className="[&_dd]:min-w-0 [&_dd]:break-all" rows={[
+          { label: 'Your deposit', before: fmtAsset(current) },
           { label: 'Projected yearly earnings', before: yearly(current), after: next != null ? yearly(next) : undefined, changed: next != null && next !== current },
-          { label: live ? 'APY' : 'APY (24h)', before: fmt.pct(apy) },
-          ...(action === 'withdraw' ? [{ label: 'Withdrawable now', before: fmtAsset(detail.maxWithdraw) }] : []),
+          ...(conversion ? [
+            { label: action === 'deposit' ? 'Shares minted' : 'Shares burned', before: exactShares(conversion.shares) },
+            { label: 'Redeemable value of shares', before: exactAsset(conversion.redeemable) },
+            { label: 'Deposit after action', before: exactAsset(conversion.nextAssets) },
+            ...(action === 'withdraw' ? [{ label: 'Wallet receives', before: exactAsset(conversion.assets) }] : []),
+          ] : []),
+          { label: kind ? 'APY' : 'APY (24h)', before: fmt.pct(apy) },
+          ...(action === 'withdraw' ? [{ label: 'Withdrawable now', before: fmtAsset(state?.maxWithdraw) }] : []),
         ]} />
-        {live?.blocked && <p className="break-words text-xs text-muted-foreground">{live.blocked} <button className="underline" onClick={live.retry}>Refresh</button></p>}
-        {live?.data && live.data.evc && <p className="text-xs text-muted-foreground">Euler EVC batch. The wallet funds deposits and receives withdrawals.</p>}
+        {conversion?.rounding === 'warn' && <p className="text-xs text-destructive">Rounding loss is at least 0.1%. Consider a larger amount.</p>}
+        {isMax && <p className="text-xs">Max redeems all shares. Proceeds change with interest.</p>}
+        {blocked && <p className="break-words text-xs text-muted-foreground">{blocked} <button className="underline" onClick={() => live.blocked ? live.retry() : quote.retry()}>Refresh</button></p>}
+        {state?.evc && <p className="text-xs text-muted-foreground">Euler EVC batch. The wallet funds deposits and receives withdrawals.</p>}
+        <p className="text-xs text-muted-foreground">{adapter
+          ? 'Bundler3 · GeneralAdapter1 enforces a 1 bp share price limit on-chain.'
+          : 'No on-chain slippage protection. The quote is checked before signing.'}</p>
+        {plan?.limits && action === 'withdraw' && <p className="text-xs text-muted-foreground">
+          Approve and transfer {exactShares(plan.limits.transfer)} shares to GeneralAdapter1. Unused shares return in the same transaction.
+        </p>}
         <TxSteps steps={flow.steps} chainId={chainId} />
         {user ? (
-          <Button className="h-9 w-full" disabled={!plan?.steps.length || !!live?.blocked || flow.running} onClick={submit}>
+          <Button className="h-9 w-full" disabled={!plan?.steps.length || !!blocked || flow.running} onClick={submit}>
             {flow.running ? 'Confirm in wallet…' : action === 'deposit' ? 'Deposit' : 'Withdraw'}
           </Button>
         ) : <div className="[&>button]:h-9 [&>button]:w-full"><WalletButton /></div>}
-        {live?.data && live.data.allowance > 0n && !flow.running &&
-          <Button className="w-full" variant="outline" size="sm" disabled={!!live.blocked} onClick={() => flow.run([{
-            kind: 'approve', exact: true, amount: 0n, spender: detail.vault, token: detail.asset!, label: 'Revoke vault allowance',
-          }])}>Revoke allowance ({fmtAsset(live.data.allowance)})</Button>}
+        <RevokeAllowance chainId={chainId} flow={flow} token={detail.asset} spender={detail.vault}
+          decimals={assetToken?.decimals} label={`${assetToken?.symbol ?? 'Asset'} → vault`} />
+        {adapter && <>
+          <RevokeAllowance chainId={chainId} flow={flow} token={detail.asset} spender={adapter}
+            decimals={assetToken?.decimals} label={`${assetToken?.symbol ?? 'Asset'} → GeneralAdapter1`} />
+          <RevokeAllowance chainId={chainId} flow={flow} token={detail.vault} spender={adapter}
+            decimals={state?.shareDecimals} label="Shares → GeneralAdapter1" />
+        </>}
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Standard ERC-4626 {action === 'deposit' ? 'deposit' : 'withdraw / redeem'} on the vault contract. Approvals use exact amounts and every call is simulated first.
+          Exact approvals. Every call is simulated before signing. Redeemable values are quotes subject to liquidity limits.
         </p>
       </CardContent>
     </Card>

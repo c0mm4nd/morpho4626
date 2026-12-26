@@ -168,7 +168,7 @@ export function Vaults() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Vaults" description={`Earn products on Morpho, Aave, Lista, Fluid, Euler and Spark on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Morpho vaults can be used directly; the others are read-only for now.`} />
+      <PageHeader title="Vaults" description={`Earn products on Morpho, Aave, Lista, Fluid, Euler and Spark on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Deposit and withdraw on supported vaults and Pool reserves. Check each product for limits and availability.`} />
       {(error || partialError) && <Alert variant={error ? 'destructive' : 'default'}><AlertDescription>
         {error ? 'Morpho vault listing is unavailable.' : partialError}
         <Button size="sm" variant="outline" onClick={() => retry(chainIds)}>Retry Morpho</Button>

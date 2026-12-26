@@ -38,7 +38,10 @@ function MarketDetailView({ chainId }: { chainId: number }) {
   const allCampaigns = [...supplyRewards.campaigns, ...borrowCampaigns]
 
   if (detail.error) {
-    return <Alert variant="destructive"><AlertDescription>Could not load market {marketId}: {detail.error.message}</AlertDescription></Alert>
+    return <>
+      <Alert variant="destructive"><AlertDescription>Could not load market {marketId}. {detail.error.message}</AlertDescription></Alert>
+      <MarketActionPanel detail={detail} chainId={chainId} />
+    </>
   }
 
   const usd = (value: bigint | undefined) => fmt.usd(toUsd(value, loan?.decimals, loanPrice))
@@ -131,7 +134,7 @@ function MarketDetailView({ chainId }: { chainId: number }) {
         </Tabs>
 
         <div className="lg:sticky lg:top-16">
-          {market && position ? <MarketActionPanel detail={detail} chainId={chainId} /> : <Skeleton className="h-96 w-full" />}
+          {market ? <MarketActionPanel detail={detail} chainId={chainId} /> : <Skeleton className="h-96 w-full" />}
         </div>
       </div>
     </div>

@@ -1,8 +1,9 @@
 import { AccrualPosition, getChainAddresses, type MarketId } from '@morpho-org/blue-sdk'
+import { blueAbi } from '@morpho-org/blue-sdk-viem'
 import { useMarket, usePosition } from '@morpho-org/blue-sdk-wagmi'
 import { useMemo } from 'react'
 import { erc20Abi, type Address, type Hex } from 'viem'
-import { useAccount, useReadContracts } from 'wagmi'
+import { useAccount, useReadContract, useReadContracts } from 'wagmi'
 import { lookup, useTokenPrices } from '@/lib/morpho-api/hooks'
 import { useOnchainTokens } from '@/lib/morpho-api/onchain'
 import { accrualTimestamp } from './accrual'
@@ -16,6 +17,12 @@ export function useMarketDetail(chainId: number, marketId: Hex) {
   const tokens = useOnchainTokens(chainId, [params?.loanToken, params?.collateralToken])
   const prices = useTokenPrices(chainId, [params?.loanToken, params?.collateralToken])
   const morpho = getChainAddresses(chainId).morpho
+
+  // A price or rate read can fail while the immutable approval targets are still available.
+  const immutable = useReadContract({
+    chainId, account: user, address: morpho, abi: blueAbi, functionName: 'idToMarketParams', args: [marketId],
+    query: { enabled: !!user && !params && market.isError && marketId.length === 66, staleTime: Infinity },
+  })
 
   const balances = useReadContracts({
     contracts: params && user ? [
@@ -37,6 +44,8 @@ export function useMarketDetail(chainId: number, marketId: Hex) {
   return {
     user,
     morpho,
+    loanToken: params?.loanToken ?? immutable.data?.[0],
+    collateralToken: params?.collateralToken ?? immutable.data?.[1],
     market: accrual?.market ?? market.data,
     position: accrual,
     isLoading: market.isPending,

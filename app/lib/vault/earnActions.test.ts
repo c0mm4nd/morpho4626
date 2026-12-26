@@ -1,7 +1,9 @@
+import { generalAdapter1Abi, type BundlerCall } from '@morpho-org/bundler-sdk-viem'
+import { vaultBundler } from './shareProtection'
 import { decodeFunctionData, erc4626Abi, type Address, type PublicClient } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { checkPlan } from '@/lib/tx/guarded'
-import { planEarn, readEarn, subAccount, type EarnState } from './earnActions'
+import { planEarn, quoteEarn, readEarn, subAccount, type EarnState } from './earnActions'
 
 const user: Address = '0x1111111111111111111111111111111111111111'
 const evc: Address = '0x2222222222222222222222222222222222222222'
@@ -15,7 +17,7 @@ function snapshot(kind: string): EarnState {
   const subId = euler ? 1 : 0
   return {
     user, vault, asset, decimals: 6, kind, subId, owner: subAccount(user, subId), evc: euler ? evc : undefined,
-    allowance: 0n, assetBalance: 100n, shares: 91n, maxDeposit: 100n, maxWithdraw: 100n, maxRedeem: 91n, userAssets: 100n,
+    chainId: 1, shareDecimals: 6, assetBalance: 100n, shares: 91n, maxDeposit: 100n, maxWithdraw: 100n, maxRedeem: 91n, userAssets: 100n,
     minimum: 0n, controlled: false, rounded: false, blockNumber: 1n, queue: kind === 'Lista vault' || kind === 'Euler Earn' ? 2n : undefined,
   }
 }
@@ -60,7 +62,7 @@ it('preserves the EVC prefix and blocks controller restrictions', () => {
 it('rejects insignificant Fluid deposits and never silently changes a full exit to a partial withdrawal', () => {
   const s = snapshot('Fluid fToken')
   expect(planEarn({ ...s, minimum: 101n }, deposit).error).toMatch(/minimum/)
-  expect(planEarn({ ...s, userAssets: 101n, maxWithdraw: 101n }, exit).steps).toEqual([])
+  expect(planEarn({ ...s, userAssets: 101n, maxWithdraw: 101n }, exit).steps[0]).toMatchObject({ call: { functionName: 'redeem' } })
 })
 
 it.each(['Bridged sUSDS', 'Unknown'])('rejects %s before querying a token or building an approval', async kind => {
@@ -86,4 +88,61 @@ it('rejects a disabled EVC prefix, a different owner and a paused Lista deployme
   await expect(readEarn(client(user, true), snapshot('Euler EVK'))).rejects.toThrow(/lockdown/)
   await expect(readEarn(client(asset, false), snapshot('Euler Earn'))).rejects.toThrow(/another wallet/)
   await expect(readEarn(client(user, false), snapshot('Lista vault'))).rejects.toThrow(/paused/)
+})
+
+describe('ERC-4626 execution quotes', () => {
+  function prices(minted: bigint, burned: bigint, redeemed?: bigint) {
+    return { readContract: async ({ functionName, args, blockNumber }: { functionName: string; args: bigint[]; blockNumber: bigint }) => {
+      expect(blockNumber).toBe(1n)
+      if (functionName === 'previewDeposit') return minted
+      if (functionName === 'previewWithdraw') return burned
+      expect(functionName).toBe('previewRedeem')
+      return redeemed ?? args[0]
+    } } as unknown as PublicClient
+  }
+  const s = { ...snapshot('Spark Savings'), maxDeposit: 100000n, assetBalance: 100000n,
+    shares: 50000n, userAssets: 50000n, maxRedeem: 50000n, maxWithdraw: 50000n }
+  const enter = { ...deposit, amount: 10000n }
+  const partial = { ...exit, amount: 10000n, isMax: false }
+
+  it('shows the quoted loss even on a blocked EVC deposit', async () => {
+    const plan = await quoteEarn(prices(87n, 0n, 98n), { ...snapshot('Euler EVK'), shares: 0n, userAssets: 0n }, deposit)
+    expect(plan).toMatchObject({ conversion: { shares: 87n, redeemable: 98n, nextAssets: 98n, rounding: 'block' }, steps: [] })
+    expect(plan.error).toMatch(/too small/)
+  })
+
+  it.each([['deposit', 10000n], ['withdraw', 10001n], ['redeem', 50000n]] as const)('routes %s through GA1 with bounded approval', async (operation, transfer) => {
+    const input = operation === 'deposit' ? enter : operation === 'withdraw' ? partial : exit
+    const plan = await quoteEarn(prices(10000n, 10000n), s, input)
+    const { bundler3, generalAdapter1 } = vaultBundler(1)!
+    const [approve, bundle] = plan.steps
+    expect(approve).toMatchObject({ amount: transfer, token: operation === 'deposit' ? asset : vault, spender: generalAdapter1 })
+    if (bundle?.kind !== 'call') throw Error()
+    expect(bundle.call.address).toBe(bundler3)
+    const calls = bundle.call.args![0] as BundlerCall[]
+    const decoded = calls.map(call => decodeFunctionData({ data: call.data, abi: generalAdapter1Abi }))
+    expect(decoded[0]).toMatchObject({ functionName: 'erc20TransferFrom', args: [operation === 'deposit' ? asset : vault, generalAdapter1, transfer] })
+    expect(decoded[1]?.args?.[2]).toBe(plan.limits!.price)
+    expect(decoded[1]?.args?.[3]).toBe(user)
+    if (operation !== 'deposit') expect(decoded[1]?.args?.[4]).toBe(generalAdapter1)
+    if (operation === 'withdraw') expect(decoded[2]?.functionName).toBe('erc20Transfer')
+  })
+
+  it('keeps the original limit while allowing better quotes, never reprices a worse quote', async () => {
+    const preview = await quoteEarn(prices(10000n, 0n), s, enter)
+    for (const n of [10010n, 9999n, 9998n]) {
+      const next = await quoteEarn(prices(n, 0n), s, enter, preview)
+      expect(next.limits).toEqual(preview.limits)
+      if (n === 9998n) expect(() => checkPlan(preview, next)).toThrow(/Share/)
+      else expect(() => checkPlan(preview, next)).not.toThrow()
+    }
+    const withdraw = await quoteEarn(prices(0n, 10000n), s, partial)
+    const worse = await quoteEarn(prices(0n, 10002n), s, partial, withdraw)
+    expect(() => checkPlan(withdraw, worse)).toThrow(/Share/)
+  })
+
+  it('uses direct exact withdraw when the typed amount matches the balance on a chain without GA1', async () => {
+    const plan = await quoteEarn(prices(0n, s.shares), { ...s, chainId: 123456789 }, { ...partial, amount: s.userAssets })
+    expect(plan.steps).toMatchObject([{ call: { address: vault, functionName: 'withdraw', args: [s.userAssets, user, user] } }])
+  })
 })

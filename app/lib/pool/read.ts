@@ -47,14 +47,33 @@ export type PoolTarget = {
 }
 const bit = (map: bigint, id: number) => !!(map & (1n << BigInt(id)))
 
+async function verifiedProvider(client: PublicClient, chainId: number, protocol: PoolTarget['protocol'], pool: Address, blockNumber?: bigint, account?: Address) {
+  if (protocol === 'spark') {
+    const provider = SPARKLEND[chainId]?.provider
+    if (!provider) throw new Error('Unverified Pool provider.')
+    return provider
+  }
+  const provider = await client.readContract({ address: pool, abi, blockNumber, account, functionName: 'ADDRESSES_PROVIDER' })
+  if (!providers[chainId]?.some(p => isAddressEqual(provider, p))) throw new Error('Unverified Pool provider.')
+  return provider
+}
+
+export async function verifiedPoolAsset(client: PublicClient, chainId: number, protocol: PoolTarget['protocol'], pool: Address, asset: Address, account: Address) {
+  // Specifying the caller keeps these reads out of viem's automatic Multicall3 batch.
+  const provider = await verifiedProvider(client, chainId, protocol, pool, undefined, account)
+  const current = await client.readContract({ address: provider, abi, account, functionName: 'getPool' })
+  if (!isAddressEqual(current, pool)) throw new Error('Pool mismatch.')
+  const reserve = await client.readContract({ address: pool, abi, account, functionName: 'getReserveData', args: [asset] })
+  if (reserve[8] === zeroAddress) throw new Error('Unknown reserve.')
+  return { pool, asset }
+}
+
 export async function readPool(client: PublicClient, target: PoolTarget): Promise<PoolState> {
   const { user, asset, protocol, chainId } = target
   const blockNumber = await latestBlock(client)
   const options = { blockNumber, allowFailure: false } as const
   const spark = protocol === 'spark'
-  const provider = spark ? SPARKLEND[chainId]?.provider
-    : await client.readContract({ address: target.pool, abi, blockNumber, functionName: 'ADDRESSES_PROVIDER' })
-  if (!provider || (!spark && !providers[chainId]?.some(p => isAddressEqual(provider, p)))) throw new Error('Unverified Pool provider.')
+  const provider = await verifiedProvider(client, chainId, protocol, target.pool, blockNumber)
   const [pool, oracle] = await client.multicall({ ...options, contracts: [
     { address: provider, abi, functionName: 'getPool' },
     { address: provider, abi, functionName: 'getPriceOracle' },
@@ -72,6 +91,9 @@ export async function readPool(client: PublicClient, target: PoolTarget): Promis
   ] })
   if (target.decimals !== decimals) throw new Error('Reserve decimals mismatch.')
   const modern = !spark && revision >= 9n
+  // These revisions were checked against the deployed Pools. Do not infer
+  // isolation semantics from the interest rounding version.
+  const isolation = spark && revision === 4n ? 'legacy' : !spark && revision === 12n ? 'removed' : 'unknown'
   const mode = Number(category)
   const modeRead = { ...base, blockNumber, args: [mode] } as const
   const ids = Array.from({ length: 128 }, (_, i) => i).filter(i => bit(flags, 2 * i) || bit(flags, 2 * i + 1))
@@ -93,6 +115,10 @@ export async function readPool(client: PublicClient, target: PoolTarget): Promis
     const [config, , , previousDebtIndex, , , , id, aToken, stable, variable, , treasury, , isolationDebt] = data
     const token = tokens[i]!
     const r = reserveConfig(config)
+    if (isolation === 'removed') {
+      r.ceiling = 0n
+      r.siloed = r.borrowInIsolation = false
+    }
     if (aToken === zeroAddress || (!i && (r.unit !== 10n ** BigInt(decimals) || (target.aToken && !isAddressEqual(target.aToken, aToken))))) {
       throw new Error('Reserve does not match the listing.')
     }
@@ -136,7 +162,7 @@ export async function readPool(client: PublicClient, target: PoolTarget): Promis
   ])
   const pending = pendingTreasury(totalScaledDebt, reserve.previousDebtIndex, debtIndex, supplyIndex, reserve.factor, modern)
   return {
-    user, pool, asset, wallet, allowance, modern, mode, reserve, others: positions.slice(1), health, available, liquidity: min(cash, virtual ?? cash),
+    user, pool, asset, wallet, allowance, isolation, modern, mode, reserve, others: positions.slice(1), health, available, liquidity: min(cash, virtual ?? cash),
     supplyIndex, debtIndex, scaledSupply, scaledDebt, totalScaledSupply: supply + reserve.treasury + pending, totalScaledDebt, stableTotal,
   }
 }

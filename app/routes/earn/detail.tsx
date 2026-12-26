@@ -1,3 +1,6 @@
+import { isAddress } from 'viem'
+import { VaultAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
+import { isSupportedChain } from '@/lib/wagmi'
 import { EarnActionPanel } from '@/components/protocols/EarnActionPanel'
 import { EulerParams, ReadFailure } from '@/components/protocols/Parameters'
 import { ExternalLink } from 'lucide-react'
@@ -39,7 +42,11 @@ export function EarnDetail() {
   const unavailable = failed.some((f) => f.protocol === protocol) || partial.some((p) => p.protocol === protocol)
   const failure = <ReadFailure protocol={protocol} chainId={chainId} retry={() => retryProtocol(protocol, chains)} />
   if (!row) {
-    if (unavailable) return failure
+    if (unavailable) return <>
+      {failure}
+      {params.address && isAddress(params.address) && isSupportedChain(chainId) &&
+        <VaultAllowanceRecovery chainId={chainId} vault={params.address} />}
+    </>
     if (loadingProtocols.includes(protocol)) return <Skeleton className="h-64 w-full" />
     return <Alert><AlertDescription>This {protocols[protocol].name} vault is not listed on {chainName(chainId)}.</AlertDescription></Alert>
   }

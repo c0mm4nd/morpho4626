@@ -17,8 +17,8 @@ export type ContractCall = {
 }
 
 export type TxStep =
-  | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; exact?: boolean; unlessAllowance?: bigint; beforeSign?: () => Promise<void> }
-  | { kind: 'call'; label: string; call: ContractCall; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
+  | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; exact?: boolean; standalone?: boolean; unlessAllowance?: bigint; beforeSign?: () => Promise<void> }
+  | { kind: 'call'; label: string; call: ContractCall; expectedResult?: bigint; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
   | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint }
   /** Runs arbitrary async work (e.g. typed-data signatures) and may return extra steps to append. */
   | { kind: 'task'; label: string; run: () => Promise<TxStep[] | void>; /** The task asks the wallet for something (e.g. a signature). */ wallet?: boolean }
@@ -79,10 +79,11 @@ export function useTxFlow(chainId: number) {
         }
         let hash: Hex | undefined
         if (step.kind === 'approve') {
-          const allowance = await readContract(config, {
-            chainId, address: step.token, abi: erc20Abi, functionName: 'allowance', args: [account, step.spender],
+          const standalone = step.standalone && step.exact && step.amount === 0n
+          const allowance = standalone ? undefined : await readContract(config, {
+            chainId, account, address: step.token, abi: erc20Abi, functionName: 'allowance', args: [account, step.spender],
           })
-          if (step.exact ? allowance === step.amount || allowance === step.unlessAllowance : allowance >= step.amount) {
+          if (allowance != null && (step.exact ? allowance === step.amount || allowance === step.unlessAllowance : allowance >= step.amount)) {
             update(index, { status: 'skipped' })
             continue
           }
@@ -101,7 +102,14 @@ export function useTxFlow(chainId: number) {
             hash = await writeContract(config, request)
           }
         } else if (step.kind === 'call') {
-          const { request } = await simulateContract(config, { chainId, account, ...step.call } as Parameters<typeof simulateContract>[1])
+          const { request, result } = await simulateContract(config, { chainId, account, ...step.call } as Parameters<typeof simulateContract>[1])
+            .catch(async error => {
+              // A stale price can already revert the simulation. Surface the
+              // actionable quote error instead of an opaque revert selector.
+              await step.beforeSign?.()
+              throw error
+            })
+          if (step.expectedResult != null && result !== step.expectedResult) throw new Error('Simulated amount differs from your input. Review the new preview.')
           if (step.beforeSign) {
             await step.beforeSign()
             checkWallet()
@@ -130,9 +138,13 @@ export function useTxFlow(chainId: number) {
         if (receipt.status !== 'success') throw new Error(`${step.label} reverted`)
         if (step.kind === 'approve' && step.exact) {
           const actual = await readContract(config, {
-            chainId, address: step.token, abi: erc20Abi, functionName: 'allowance', args: [account, step.spender],
+            chainId, account, address: step.token, abi: erc20Abi, functionName: 'allowance', args: [account, step.spender],
+          }).catch(error => {
+            if (!step.standalone || step.amount !== 0n) throw error
+            toast.warning('Revoke confirmed. Unable to verify the new allowance.')
+            return undefined
           })
-          if (actual !== step.amount) throw new Error('Allowance did not update as requested')
+          if (actual != null && actual !== step.amount) throw new Error('Allowance did not update as requested')
         }
         if (step.kind === 'call') step.onConfirmed?.()
         const url = explorerUrl(chainId, `tx/${hash}`)

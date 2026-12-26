@@ -1,8 +1,9 @@
 import {
-  encodeFunctionData, erc20Abi, erc4626Abi, getAddress, isAddressEqual, parseAbi, toHex, zeroAddress,
+  encodeFunctionData, erc20Abi, erc4626Abi, getAddress, isAddressEqual, maxUint256, parseAbi, toHex, zeroAddress,
   type Address, type PublicClient,
 } from 'viem'
 import { latestBlock, type ActionPlan } from '@/lib/tx/guarded'
+import { protectedSteps, roundingRisk, shareLimits, vaultBundler, type Conversion } from './shareProtection'
 import { planVaultAction, type VaultAction } from './vaultActions'
 
 const extraAbi = parseAbi([
@@ -17,7 +18,7 @@ const extraAbi = parseAbi([
   'function batch((address targetContract,address onBehalfOfAccount,uint256 value,bytes data)[] items) payable',
 ])
 export type EarnTarget = {
-  vault: Address; asset: Address; decimals: number; kind: string; user: Address; subId: number
+  chainId: number; vault: Address; asset: Address; decimals: number; kind: string; user: Address; subId: number
 }
 
 export function subAccount(user: Address, id: number) {
@@ -29,7 +30,8 @@ export async function readEarn(client: PublicClient, target: EarnTarget) {
   const { vault, asset, decimals, kind, user, subId } = target
   const euler = kind === 'Euler EVK' || kind === 'Euler Earn'
   const queued = kind === 'Euler Earn' || kind === 'Lista vault'
-  if (!euler && !queued && kind !== 'Spark Savings' && kind !== 'Fluid fToken') throw new Error('Unsupported vault type.')
+  const v2 = kind === 'Morpho V2'
+  if (!euler && !queued && !v2 && kind !== 'Morpho V1' && kind !== 'Spark Savings' && kind !== 'Fluid fToken') throw new Error('Unsupported vault type.')
   if (!euler && subId) throw new Error('Sub-accounts are only supported on Euler.')
   if (/^0x(e{40}|0{40})$/i.test(asset)) throw new Error('Native deposits are unsupported. Use a wrapped token.')
   const owner = subAccount(user, subId)
@@ -37,7 +39,7 @@ export async function readEarn(client: PublicClient, target: EarnTarget) {
   const base = { address: vault, abi: erc4626Abi }
   // Fluid computes the Liquidity withdrawal limit internally. Lista and Euler Earn simulate
   // their queues inside maxWithdraw/maxRedeem, including liquidity of each strategy.
-  const [underlying, scale, assetBalance, shares, maxDeposit, maxWithdraw, maxRedeem, allowance] = await client.multicall({
+  const [underlying, scale, assetBalance, shares, depositCap, withdrawalCap, redeemCap, shareDecimals] = await client.multicall({
     blockNumber, allowFailure: false, contracts: [
       { ...base, functionName: 'asset' },
       { address: asset, abi: erc20Abi, functionName: 'decimals' },
@@ -46,7 +48,7 @@ export async function readEarn(client: PublicClient, target: EarnTarget) {
       { ...base, functionName: 'maxDeposit', args: [owner] },
       { ...base, functionName: 'maxWithdraw', args: [owner] },
       { ...base, functionName: 'maxRedeem', args: [owner] },
-      { address: asset, abi: erc20Abi, functionName: 'allowance', args: [user, vault] },
+      { address: vault, abi: erc20Abi, functionName: 'decimals' },
     ],
   })
   if (!isAddressEqual(asset, underlying) || decimals !== scale) throw new Error('Listed asset or decimals do not match this vault.')
@@ -74,11 +76,16 @@ export async function readEarn(client: PublicClient, target: EarnTarget) {
     if (registered !== zeroAddress && !isAddressEqual(registered, user)) throw new Error('EVC prefix belongs to another wallet.')
     controlled = controllers.length > 0
   }
+  // Morpho V2 deliberately reports zero maxima. The detail view additionally
+  // limits withdrawals by indexed liquidity. Simulate the exact bundle on-chain.
+  const maxDeposit = v2 ? maxUint256 : depositCap
+  const maxWithdraw = v2 ? userAssets : withdrawalCap
+  const maxRedeem = v2 ? shares : redeemCap
   // MetaMorpho-style vaults convert the floored asset limit back to shares, rounding
   // down twice. Accept only this exact shortfall, never a zero or illiquid redemption.
-  const rounded = queued && maxRedeem > 0n && maxRedeem < shares && maxWithdraw === userAssets &&
+  const rounded = (queued || kind === 'Morpho V1') && maxRedeem > 0n && maxRedeem < shares && maxWithdraw === userAssets &&
     maxRedeem === await client.readContract({ ...base, blockNumber, functionName: 'convertToShares', args: [userAssets] })
-  return { ...target, owner, allowance, assetBalance, shares, maxDeposit, maxWithdraw, maxRedeem, userAssets, queue, evc, minimum, controlled, rounded, blockNumber }
+  return { ...target, owner, shareDecimals, assetBalance, shares, maxDeposit, maxWithdraw, maxRedeem, userAssets, queue, evc, minimum, controlled, rounded, blockNumber }
 }
 
 export type EarnState = Awaited<ReturnType<typeof readEarn>>
@@ -87,8 +94,9 @@ const deny = (error: string): ActionPlan => ({ steps: [], error })
 
 export function planEarn(state: EarnState, input: EarnInput): ActionPlan {
   const { owner, user, vault, kind, shares, maxRedeem, maxWithdraw, maxDeposit, userAssets, evc } = state
-  const { action, amount } = input
-  const all = action === 'withdraw' && amount === userAssets && !!shares
+  const { action } = input
+  const all = action === 'withdraw' && input.isMax
+  const amount = all ? userAssets : input.amount
   if (action === 'deposit') {
     if (amount && amount < state.minimum) return deny('Below Fluid minimum deposit.')
     if (amount > maxDeposit || !maxDeposit) return deny('Deposits disabled or above maxDeposit.')
@@ -96,13 +104,12 @@ export function planEarn(state: EarnState, input: EarnInput): ActionPlan {
     if (state.queue === 0n) return deny('The withdrawal queue is empty.')
     if (shares && !maxRedeem) return deny(state.controlled ? 'EVC controller restricts withdrawals.' :
       `${kind} does not allow synchronous redemption now. Check liquidity and withdrawal limits.`)
-    if (input.isMax && amount !== maxWithdraw) return deny('Withdrawable amount changed. Review and select Max again.')
     if (amount > maxWithdraw || (all && maxRedeem < shares && !state.rounded)) {
       return deny(kind === 'Fluid fToken' ? 'Exceeds Fluid withdrawal limit or cash.' :
         state.queue != null ? 'Insufficient liquidity in the withdrawal queue.' : 'Exceeds vault redemption limits.')
     }
   }
-  const plan = planVaultAction({ ...state, ...input, isMax: all, owner })
+  const plan = planVaultAction({ ...state, ...input, amount, isMax: all, owner })
   if (evc) {
     // Deposit spends the wallet's underlying, crediting the selected account. Withdrawal
     // authenticates that account and always pays the wallet, never a derived address.
@@ -116,17 +123,43 @@ export function planEarn(state: EarnState, input: EarnInput): ActionPlan {
   return { ...plan, confirmedAmount: all ? shares : amount }
 }
 
-export async function rebuildEarn(client: PublicClient, target: EarnTarget, input: EarnInput) {
-  const state = await readEarn(client, target)
+export type EarnPlan = ActionPlan & { conversion?: Conversion; limits?: ReturnType<typeof shareLimits> }
+
+export async function quoteEarn(client: PublicClient, state: EarnState, input: EarnInput, confirmed?: EarnPlan): Promise<EarnPlan> {
   const plan = planEarn(state, input)
-  if (plan.error) return plan
-  const { vault: address, blockNumber } = state
-  if (input.action === 'deposit') {
-    const shares = await client.readContract({ address, blockNumber, abi: erc4626Abi, functionName: 'previewDeposit', args: [input.amount] })
-    if (!shares) return deny('Deposit would mint zero shares.')
-  } else if (input.amount !== state.userAssets) {
-    const shares = await client.readContract({ address, blockNumber, abi: erc4626Abi, functionName: 'previewWithdraw', args: [input.amount] })
-    if (shares > state.maxRedeem) return deny('Exceeds redeemable shares.')
+  if (!plan.steps.length) return plan
+  const { vault, blockNumber, chainId } = state
+  const read = (functionName: 'previewDeposit' | 'previewWithdraw' | 'previewRedeem', amount: bigint) =>
+    client.readContract({ address: vault, blockNumber, abi: erc4626Abi, functionName, args: [amount] })
+  const deposit = input.action === 'deposit'
+  const operation = deposit ? 'deposit' : input.isMax ? 'redeem' : 'withdraw'
+  const assets = operation === 'redeem' ? state.userAssets : input.amount
+  const shares = operation === 'redeem' ? state.shares : await read(deposit ? 'previewDeposit' : 'previewWithdraw', assets)
+  if (!deposit && (shares > state.shares || (operation === 'withdraw' && shares > state.maxRedeem))) {
+    return deny('Exceeds redeemable shares.')
   }
-  return plan
+  const remaining = state.shares + (deposit ? shares : -shares)
+  const redeem = (n: bigint) => n ? read('previewRedeem', n) : 0n
+  const value = operation === 'redeem' ? state.userAssets : redeem(shares)
+  const [redeemable, nextAssets] = await Promise.all([value, remaining === shares ? value : redeem(remaining)])
+  const rounding = deposit ? roundingRisk(assets, redeemable) : roundingRisk(state.userAssets - nextAssets, assets)
+  const conversion = { operation, shares, assets, redeemable, nextAssets, rounding } satisfies Conversion
+  if (!shares || !redeemable || rounding === 'block') {
+    return { ...deny('Amount too small. Rounding would lose at least 1% or return zero.'), conversion }
+  }
+  if (!state.evc && vaultBundler(chainId)) {
+    // A refresh must test the original signed price, never move the limit with the quote.
+    const limits = confirmed?.limits ?? shareLimits(conversion, state.shares)
+    if (!limits.price) return deny('Share price too small for on-chain protection.')
+    if (operation === 'withdraw' && limits.transfer > state.shares) return deny('Share balance changed. Review the new preview.')
+    plan.steps = protectedSteps(chainId, vault, state.asset, state.user, conversion, limits)
+    return { ...plan, limits, conversion, ...outcomes(conversion) }
+  }
+  return { ...plan, conversion, ...outcomes(conversion) }
+}
+
+function outcomes({ operation, shares, assets, redeemable }: Conversion) {
+  return operation === 'deposit'
+    ? { sharesReceived: shares, assetsReceived: redeemable }
+    : { sharesSpent: shares, assetsReceived: assets }
 }

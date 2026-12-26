@@ -4,6 +4,7 @@ import { useAccount, usePublicClient } from 'wagmi'
 import { WalletButton } from '@/components/layout/WalletButton'
 import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
 import { Preview } from '@/components/tx/Preview'
+import { RevokeAllowance } from '@/components/tx/RevokeAllowance'
 import { TxSteps } from '@/components/tx/TxSteps'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -55,7 +56,7 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
   const reset = () => { setValue(''); setFull(false); setAccepted(undefined) }
   const submit = async () => {
     if (!ready || !plan) return
-    const steps = guardedSteps(plan, async () => planPool(await readPool(client!, target), input))
+    const steps = guardedSteps(plan, async () => planPool(await readPool(client!, target), input, plan.approvalLimit))
     if (await flow.run(steps, { successMessage: `${labels[action]} complete` })) reset()
   }
   const units = (n?: bigint) => fmt.exact(n, decimals, 6)
@@ -76,7 +77,7 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
           onChange={(v, fromMax) => {
             setValue(v)
             const entered = fromMax ? max : parseAmount(v, decimals)
-            setFull(!!r && !!entered && ((action === 'withdraw' && entered === r.supplied) || (action === 'repay' && entered === r.debt)))
+            setFull(fromMax && !!r && !!entered && ((action === 'withdraw' && entered === r.supplied) || (action === 'repay' && entered === r.debt)))
             setAccepted(undefined)
           }}
           balance={action === 'withdraw' ? r?.supplied : action === 'borrow' ? max : state?.wallet}
@@ -87,9 +88,12 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
           { label: 'Supplied', before: units(r?.supplied), after: units(next?.supplied), changed: !!next && next.supplied !== r?.supplied },
           { label: 'Variable debt', before: units(r?.debt), after: units(next?.debt), changed: !!next && next.debt !== r?.debt },
           { label: 'Used as collateral', before: !r ? '—' : r.collateral ? 'Yes' : 'No', after: next?.collateral ? 'Yes' : 'No', changed: !!next && next.collateral !== r?.collateral },
-          { label: 'E-mode / Isolation', before: state ? `${state.mode || 'Off'} / ${isolated ? 'On' : 'Off'}` : '—' },
+          { label: 'E-mode / Isolation', before: state ? `${state.mode || 'Off'} / ${isolated ? state.isolation === 'unknown' ? 'Check Pool' : 'On' : 'Off'}` : '—' },
           { label: 'Pool health factor', before: fmt.hf(state?.health, 6), after: fmt.hf(plan?.health, 6), changed: !!next && state?.health !== plan?.health, tone: plan?.warning || plan?.error ? 'text-destructive' : undefined },
         ]} />
+        {plan?.notice && <p className="text-xs text-muted-foreground">{plan.notice}</p>}
+        {full && <p className="text-xs">Max {action === 'repay' ? 'repays all variable debt' : 'withdraws the entire supply'}. The amount changes with interest.</p>}
+        <p className="text-xs text-muted-foreground">Debt and health are estimates checked before signing. Interest and prices can change before execution.</p>
         {query.blocked && <p className="break-words text-xs text-muted-foreground">{query.blocked} <button className="underline" onClick={() => query.retry()}>Refresh</button></p>}
         {plan?.warning && <label className="flex items-start gap-2 rounded border border-destructive p-2 text-xs font-semibold text-destructive">
           <input type="checkbox" disabled={flow.running} checked={accepted != null && plan.health! >= accepted}
@@ -100,10 +104,8 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
         <Button className="h-9 w-full" disabled={!ready} onClick={submit}>
           {flow.running ? 'Confirm in wallet…' : labels[action]}
         </Button>
-        {!!state?.allowance && !flow.running &&
-          <Button className="w-full" variant="outline" size="sm" disabled={!!query.blocked} onClick={() => flow.run([{
-            kind: 'approve', exact: true, amount: 0n, spender: state.pool, token: state.asset, label: 'Revoke Pool allowance',
-          }])}>Revoke allowance ({units(state.allowance)} {row.loan?.symbol})</Button>}
+        <RevokeAllowance chainId={chainId} flow={flow} token={target.asset} spender={target.pool}
+          decimals={decimals} label={`${row.loan?.symbol} → Pool`} />
         <p className="text-[11px] text-muted-foreground">
           {action === 'repay' ? 'Max repays all variable debt when funded. Approval includes up to 0.1% interest. Confirm the final revoke to clear any remainder.'
             : 'Direct Pool calls. Variable-rate borrowing only. Wrap native assets before supplying.'}

@@ -1,6 +1,7 @@
 import { onlineManager, useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 import { encodeFunctionData, type PublicClient } from 'viem'
+import { checkOutcomes, type Outcomes } from './outcomes'
 import type { TxStep } from './useTxFlow'
 
 export const quoteLifetime = 30_000
@@ -25,23 +26,30 @@ export async function latestBlock(client: PublicClient) {
   return block.number
 }
 
-export type ActionPlan = { steps: TxStep[]; error?: string; health?: bigint; confirmedAmount?: bigint }
+export type ActionPlan = Outcomes & { steps: TxStep[]; error?: string; confirmedAmount?: bigint }
 
 function fingerprint(step: TxStep) {
   if (step.kind === 'approve') return [step.token, step.spender, step.amount].join('/')
-  if (step.kind === 'call') return [step.call.address, encodeFunctionData(step.call), step.call.value].join('/')
+  if (step.kind === 'call') return [step.call.address, encodeFunctionData(step.call), step.call.value, step.expectedResult].join('/')
   throw new Error('Unsupported plan step')
 }
 
 export function checkPlan(preview: ActionPlan, fresh: ActionPlan) {
   if (fresh.error) throw new Error(fresh.error)
   if (!fresh.steps.length || preview.confirmedAmount !== fresh.confirmedAmount ||
-    preview.steps.length !== fresh.steps.length || preview.steps.some((s, i) => fingerprint(s) !== fingerprint(fresh.steps[i]!))) {
+    preview.steps.length !== fresh.steps.length || preview.steps.some((step, i) => {
+      const updated = fresh.steps[i]!
+      // A lower wallet balance or debt may shrink a Max repayment budget. Never
+      // change its token, recipient or increase the amount the user confirmed.
+      if (preview.repayAll != null && fresh.repayAll != null && step.kind === 'approve' &&
+          updated.kind === 'approve' && updated.amount >= fresh.repayAll && updated.amount <= step.amount) {
+        return fingerprint({ ...step, amount: updated.amount }) !== fingerprint(updated)
+      }
+      return fingerprint(step) !== fingerprint(updated)
+    })) {
     throw new Error('Amount or transaction changed. Review the new preview.')
   }
-  if (preview.health != null && (fresh.health == null || fresh.health < preview.health)) {
-    throw new Error('Health factor fell below the confirmed preview. Review and retry.')
-  }
+  checkOutcomes(preview, fresh)
 }
 
 // The first check precedes even a chain switch. Recheck after simulations, including after
@@ -51,21 +59,24 @@ export function guardedSteps(preview: ActionPlan, rebuild: () => Promise<ActionP
   const check = async () => {
     if (!online()) throw new Error('Offline. Reconnect and retry.')
     const start = Date.now()
-    checkPlan(preview, await rebuild())
+    const fresh = await rebuild()
+    checkPlan(preview, fresh)
     if (Date.now() - start > quoteLifetime) throw new Error('State refresh took too long. Review the preview and retry.')
     if (!online()) throw new Error('Offline. Reconnect and retry.')
+    return fresh
   }
   return [{
     kind: 'task', label: 'Refresh contract state and limits',
     run: async () => {
-      await check()
-      return preview.steps.flatMap((step): TxStep[] => {
-        if (step.kind === 'call') return [{ ...step, beforeSign: check }]
+      const initial = await check()
+      const beforeSign = async () => { await check() }
+      return initial.steps.flatMap((step): TxStep[] => {
+        if (step.kind === 'call') return [{ ...step, beforeSign }]
         if (step.kind !== 'approve') throw new Error('Unexpected step')
         if (!step.amount) return [{ ...step, exact: true }]
         return [
-          { ...step, exact: true, amount: 0n, unlessAllowance: step.amount, label: 'Reset existing allowance', beforeSign: check },
-          { ...step, exact: true, beforeSign: check },
+          { ...step, exact: true, amount: 0n, unlessAllowance: step.amount, label: 'Reset existing allowance', beforeSign },
+          { ...step, exact: true, beforeSign },
         ]
       })
     },

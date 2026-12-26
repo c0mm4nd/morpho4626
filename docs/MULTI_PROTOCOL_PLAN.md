@@ -12,7 +12,48 @@ request, and Codex acceptance per stage. Midnight stays out of scope.
 2. **Basic transactions** — supply / withdraw / borrow / repay (and collateral toggles where the protocol has
    them), one protocol at a time, fork-verified.
 3. **Leverage / deleverage** — protocol-specific flash sources and swap routes behind the existing leverage UI,
-   fork-verified with the same release gates as Morpho (preview = execution, accrual, allowance, residue = 0).
+   fork-verified with the same release gates as Morpho (bounded execution outcomes, accrual, allowance and residue checks).
+
+## Execution consistency for stage 2A
+
+The confirmation binds the wallet, chain, contracts, recipients, operation and explicit amount. An amount typed
+by the user stays exact, even when it happens to match the entire position. A full Max exit redeems all shares,
+withdraws the full Pool supply or repays all variable debt. Show that the proceeds or repayment can change with
+interest. When cash, risk limits or the wallet only permit part of a position, Max fills that exact amount.
+
+Before each signature, rebuild from a fresh block, check feasibility and compare each outcome independently
+with the confirmed preview. Do not reset the reference after an approval. Improved or unchanged outcomes pass.
+Changes in unrelated balances, liquidity or prices do not require confirmation if funds and liquidity still
+suffice. Stop and request a new confirmation when any limit fails. Compute allowed losses in base units,
+rounding down.
+
+| Derived outcome | Maximum deterioration |
+|---|---|
+| Shares minted or burned | 1 bp fewer received or 1 bp more spent |
+| Assets received or redeemable for newly minted shares | 1 bp less |
+| Variable debt after the action or cost to repay all | Interest only, at most 10 bps. Additional principal cannot use this budget. |
+| Health factor after the action | 1 bp relative decline. Crossing below 1.05 requires explicit risk acceptance. Below 1.0 is blocked. |
+
+For ERC-4626, display the minted or burned shares, their immediate redemption quote and the remaining deposit
+value at the same block. Use `previewDeposit`, `previewWithdraw` and `previewRedeem`. Warn at a rounding loss
+of 0.1% and block at 1% with an amount-too-small explanation. Zero output is blocked.
+
+Where available, non-EVC vaults use [Bundler3 GeneralAdapter1](https://github.com/morpho-org/bundler3/blob/main/src/adapters/GeneralAdapter1.sol).
+Derive `maxSharePriceE27` for `erc4626Deposit` and `minSharePriceE27` for `erc4626Redeem` and `erc4626Withdraw`
+from the confirmed integer bounds. Keep the limit fixed through signing and inclusion. Approve GA1 for the
+exact transfer only. Transfer underlying for deposits or shares for exits, send proceeds to the wallet and
+return all unburned shares in the same bundle. EVC batches and chains without GA1 disclose the absence of
+on-chain slippage protection and retain the pre-signature checks.
+
+Pool borrows and fixed withdrawals use exact asset amounts. Pool calls have no user-supplied HF bound.
+Prices and indexes can still change between signing and inclusion. A frozen, active, unpaused reserve allows
+repayment, withdrawal and contract-permitted collateral changes. Freeze blocks supply and borrowing. Follow
+the deployed Pool revision for isolation and siloed borrowing. If unknown, show an advisory and rely on
+simulation while retaining the independent health and debt limits.
+
+Read residual ERC-20 allowances separately from the action preview for every protocol. Offer a zero approval
+even when the position cannot be read, trading is paused or the EVC is locked. Retain the wallet, token,
+spender and chain checks. Clean up any remaining Max repayment approval after settlement.
 
 ## Unified model
 
