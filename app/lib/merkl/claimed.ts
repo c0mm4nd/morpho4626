@@ -3,57 +3,78 @@ import { useSyncExternalStore } from 'react'
 // Cumulative amounts this browser has seen claimed (from confirmed receipts), per chain + account + token.
 // Claimed totals only ever grow, so a remembered value can be stale-low but never wrong-high; it survives
 // remounts, reloads and other tabs, so a lagging API or a slow on-chain re-read cannot resurrect claimed rewards.
-const STORAGE_KEY = 'morpho-console:merkl-claimed'
+//
+// Concurrency: every (chain, account, token) has its own storage item, so tabs writing different tokens never
+// touch each other's data; a same-key update is a read-max-write under a Web Lock (when available), and any
+// tab that sees a lower stored value than it knows writes the higher one back.
+const PREFIX = 'morpho-console:merkl-claimed:'
+const LOCK = 'morpho-console:merkl-claimed'
 const listeners = new Set<() => void>()
 
 export const claimKey = (chainId: number, user: string, token: string) => `${chainId}:${user.toLowerCase()}:${token.toLowerCase()}`
 
 type Claims = Record<string, string>
 
-function load(): Claims {
+const toBig = (value: string | null | undefined) => {
   try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as unknown
-    return parsed && typeof parsed === 'object' ? (parsed as Claims) : {}
+    return value ? BigInt(value) : 0n
   } catch {
-    return {}
+    return 0n
   }
+}
+
+function loadAll(): Claims {
+  const out: Claims = {}
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const name = localStorage.key(i)
+      if (name?.startsWith(PREFIX)) out[name.slice(PREFIX.length)] = localStorage.getItem(name) ?? '0'
+    }
+  } catch { /* storage unavailable */ }
+  return out
 }
 
 /** Per-key maximum: merging never lowers a remembered amount, whichever copy is older. */
 export function mergeClaims(a: Claims, b: Claims): Claims {
   const out: Claims = { ...a }
-  for (const [key, value] of Object.entries(b)) {
-    try {
-      if (!out[key] || BigInt(value) > BigInt(out[key]!)) out[key] = value
-    } catch { /* ignore malformed entries */ }
-  }
+  for (const [key, value] of Object.entries(b)) if (toBig(value) > toBig(out[key])) out[key] = value
   return out
 }
 
 let cache: Claims | undefined
 /** Snapshot for useSyncExternalStore: stable until something changes. */
 export function rememberedClaims(): Claims {
-  if (!cache) cache = load()
+  if (!cache) cache = loadAll()
   return cache
 }
 
-export function rememberClaimed(entries: { key: string; amount: bigint }[]) {
-  // Re-read storage first: another tab may have written since this tab last looked.
-  const additions: Claims = Object.fromEntries(entries.map(({ key, amount }) => [key, amount.toString()]))
-  const next = mergeClaims(mergeClaims(load(), rememberedClaims()), additions)
-  cache = next
+function writeMax(key: string, amount: bigint) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+    const stored = toBig(localStorage.getItem(PREFIX + key))
+    if (amount > stored) localStorage.setItem(PREFIX + key, amount.toString())
   } catch { /* storage full or disabled: the in-memory copy still holds for this tab */ }
-  listeners.forEach((notify) => notify())
 }
 
-// Other tabs' writes arrive as `storage` events: fold them in (max per key) and re-render.
+export function rememberClaimed(entries: { key: string; amount: bigint }[]) {
+  // Memory first (synchronous, so this tab never shows the old amounts), then storage.
+  cache = mergeClaims(rememberedClaims(), Object.fromEntries(entries.map(({ key, amount }) => [key, amount.toString()])))
+  listeners.forEach((notify) => notify())
+  const persist = () => entries.forEach(({ key, amount }) => writeMax(key, amount))
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
+  if (locks) void locks.request(LOCK, async () => persist()).catch(persist)
+  else persist()
+}
+
+// Other tabs' writes arrive as `storage` events: fold them in (max per key); if storage holds less than this
+// tab knows (an overwritten value), write the higher one back.
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
-    if (event.key !== STORAGE_KEY && event.key !== null) return
-    cache = mergeClaims(rememberedClaims(), load())
-    listeners.forEach((notify) => notify())
+    if (event.key !== null && !event.key.startsWith(PREFIX)) return
+    const stored = loadAll()
+    cache = mergeClaims(rememberedClaims(), stored)
+    const behind = Object.entries(cache).filter(([key, value]) => toBig(value) > toBig(stored[key]))
+    if (behind.length) rememberClaimed(behind.map(([key, value]) => ({ key, amount: toBig(value) })))
+    else listeners.forEach((notify) => notify())
   })
 }
 
