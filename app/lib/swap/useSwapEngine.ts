@@ -122,6 +122,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
     const sign: TxStep = {
       kind: 'task',
       label: 'Requote swap and sign Morpho authorization',
+      wallet: true,
       run: async () => {
         // Fresh position, nonce and quote right before signing so calldata and authorization match current state.
         const [rawPosition, [freshNonce, freshAuthorized]] = await Promise.all([
@@ -171,7 +172,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
     quote: quote.data,
     quoteError: quote.error?.message ?? '',
     // Paused (offline) counts as quoting: the shown quote cannot be refreshed and must not be acted on.
-    quoting: quote.isFetching || quote.fetchStatus === 'paused' || !online,
+    quoting: quote.isFetching || quote.fetchStatus === 'paused' || quote.isRefetchError || !online,
     quoteFetching: quote.isFetching,
     plan,
     paraswapAdapter,

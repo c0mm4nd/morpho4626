@@ -13,6 +13,8 @@ const chainlinkOracleV2Abi = parseAbi([
   'function BASE_VAULT_CONVERSION_SAMPLE() view returns (uint256)',
   'function QUOTE_VAULT_CONVERSION_SAMPLE() view returns (uint256)',
   'function SCALE_FACTOR() view returns (uint256)',
+  // IOracle: every Morpho oracle implements it, so its failure means the read failed, not "custom oracle".
+  'function price() view returns (uint256)',
 ])
 const aggregatorAbi = parseAbi([
   'function description() view returns (string)',
@@ -20,7 +22,11 @@ const aggregatorAbi = parseAbi([
   'function latestRoundData() view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)',
 ])
 
-const slots = ['BASE_FEED_1', 'BASE_FEED_2', 'QUOTE_FEED_1', 'QUOTE_FEED_2', 'BASE_VAULT', 'QUOTE_VAULT', 'BASE_VAULT_CONVERSION_SAMPLE', 'QUOTE_VAULT_CONVERSION_SAMPLE', 'SCALE_FACTOR'] as const
+const slots = ['BASE_FEED_1', 'BASE_FEED_2', 'QUOTE_FEED_1', 'QUOTE_FEED_2', 'BASE_VAULT', 'QUOTE_VAULT', 'BASE_VAULT_CONVERSION_SAMPLE', 'QUOTE_VAULT_CONVERSION_SAMPLE', 'SCALE_FACTOR', 'price'] as const
+const PRICE = 9
+
+/** The probe could not tell (RPC failure): `price()` itself did not answer. */
+const unreadable = (data: readonly { status: string }[] | undefined) => !!data && data[PRICE]?.status !== 'success'
 
 export type OracleFeed = { role: 'Base feed 1' | 'Base feed 2' | 'Quote feed 1' | 'Quote feed 2'; address: Address; description?: string; decimals?: number; answer?: bigint; updatedAt?: number }
 export type OracleVault = { role: 'Base vault' | 'Quote vault'; address: Address; symbol?: string; sample?: bigint; converted?: bigint; decimals?: number; asset?: Address }
@@ -30,11 +36,16 @@ export type OracleDetail = { kind: 'chainlink-v2'; feeds: OracleFeed[]; vaults: 
 export function useOracleDetail(chainId: number, oracle: Address | undefined) {
   const config = useReadContracts({
     contracts: oracle && oracle !== zeroAddress ? slots.map((functionName) => ({ chainId, address: oracle, abi: chainlinkOracleV2Abi, functionName })) : [],
-    query: { enabled: !!oracle && oracle !== zeroAddress, staleTime: Infinity },
+    // The composition never changes, but an unreadable answer must not be cached forever.
+    query: {
+      enabled: !!oracle && oracle !== zeroAddress,
+      staleTime: (q: { state: { data?: readonly { status: string }[] } }) => (unreadable(q.state.data) ? 0 : Infinity),
+      refetchInterval: (q: { state: { data?: readonly { status: string }[] } }) => (unreadable(q.state.data) ? 20_000 : false),
+    },
   })
   const parsed = useMemo(() => {
     const data = config.data
-    if (!data) return undefined
+    if (!data || unreadable(data)) return undefined
     if (data[0]?.status !== 'success' || data[8]?.status !== 'success') return { kind: 'custom' as const }
     const at = (i: number) => data[i]?.result
     const feeds = ([['Base feed 1', 0], ['Base feed 2', 1], ['Quote feed 1', 2], ['Quote feed 2', 3]] as const)
@@ -83,5 +94,5 @@ export function useOracleDetail(chainId: number, oracle: Address | undefined) {
     return { kind: 'chainlink-v2', feeds, vaults, scaleFactor: parsed.scaleFactor }
   }, [parsed, feedReads.data])
 
-  return { detail, isLoading: isFirstLoad(config), error: config.isError }
+  return { detail, isLoading: isFirstLoad(config), error: config.isError || unreadable(config.data) }
 }

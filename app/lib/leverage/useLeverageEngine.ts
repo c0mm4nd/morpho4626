@@ -321,14 +321,16 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
   const online = useOnline()
   // A quote or snapshot paused while offline is neither fetching nor fresh: with placeholder data it would
   // price the new inputs with the old quote. Treat paused, placeholder and offline as stale.
+  // A failed refetch keeps the cached data: that is just as stale as a paused one.
   const stale = !online || base.fetchStatus === 'paused' || vaultQuote.fetchStatus === 'paused' || vaultQuote.isPlaceholderData
+    || base.isRefetchError || vaultQuote.isRefetchError
   const pending = form !== debounced || base.isFetching || vaultQuote.isFetching || redeemCheck === 'pending' || stale
 
   /**
    * Rebuild the plan from fresh on-chain state and quotes, and re-check redeemability and the user's risk
    * limits. Runs before the first wallet request (the ERC-20 approval) and again right before signing.
    */
-  async function freshPlan({ checkAllowance = true }: { checkAllowance?: boolean } = {}) {
+  async function freshPlan({ checkAllowance = true, confirmed }: { checkAllowance?: boolean; confirmed?: { walletAssets: bigint; finalBorrowAssets: bigint } } = {}) {
     if (!address || !params) throw new Error('Not ready')
     if (!onlineManager.isOnline()) throw new Error('You are offline; reconnect and retry.')
     if (form.mode === 'redeem' && morphoAddress) {
@@ -341,7 +343,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
       })
       if (maxRedeem === 0n && held > 0n) throw new Error('This vault does not allow synchronous redemption right now.')
     }
-    const { plan, walletAssets } = await prepareBundle({
+    const { plan, walletAssets, finalBorrowAssets } = await prepareBundle({
       checkAllowance,
       publicClient: client!, account: address, chainId, marketIdInput: form.marketId,
       loanToken: params.loanToken, collateralToken: params.collateralToken, oracle: params.oracle, irm: params.irm,
@@ -363,6 +365,16 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
         throw new Error('Fresh state violates your risk limits; review the preview and retry.')
       }
     }
+    // The rebuilt plan must spend and borrow what the user confirmed in the preview. Debt may differ only by
+    // interest accrued since (10 bps); any other change (e.g. wallet input turned into new debt) stops here.
+    if (form.mode === 'deposit' && confirmed) {
+      if (walletAssets !== confirmed.walletAssets) {
+        throw new Error('The wallet amount changed since the preview; review the preview and retry.')
+      }
+      if (finalBorrowAssets != null && finalBorrowAssets > confirmed.finalBorrowAssets + confirmed.finalBorrowAssets / 1000n) {
+        throw new Error('The resulting debt is higher than in the preview; review the preview and retry.')
+      }
+    }
     return { plan, walletAssets }
   }
 
@@ -373,11 +385,16 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
    */
   function buildSteps(): TxStep[] {
     if (!address || !snapshot || !params) return []
+    // What the user is looking at when they click: every rebuild is held to these amounts.
+    const confirmed = debounced.mode === 'deposit' && activeSizing
+      ? { walletAssets: activeSizing.walletAssets, finalBorrowAssets: activeSizing.finalBorrowAssets }
+      : undefined
     const sign: TxStep = {
       kind: 'task',
       label: 'Refresh state and sign Morpho authorization',
+      wallet: true,
       run: async () => {
-        const { plan } = await freshPlan()
+        const { plan } = await freshPlan({ confirmed })
         for (const action of plan.actions as BundlerExecutionAction[]) {
           if (!isMorphoAuthorizationAction(action) || action.type !== 'morphoSetAuthorizationWithSig' || action.args[1] != null) continue
           action.args[1] = await signTypedData(config, { account: address, ...getAuthorizationTypedData(action.args[0], chainId) })
@@ -390,7 +407,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
       kind: 'task',
       label: 'Check fresh state and risk limits',
       run: async () => {
-        const { walletAssets } = await freshPlan({ checkAllowance: false })
+        const { walletAssets } = await freshPlan({ checkAllowance: false, confirmed })
         return [
           ...(walletAssets > 0n ? [{ kind: 'approve' as const, label: `Approve ${snapshot.loanTokenSymbol} to GeneralAdapter1`, token: params.loanToken, spender: snapshot.generalAdapter1, amount: walletAssets }] : []),
           sign,

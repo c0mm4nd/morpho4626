@@ -1,4 +1,4 @@
-import { formatUnits, type Address, type PublicClient } from 'viem'
+import { formatUnits, type Address, type PublicClient, maxUint256 } from 'viem'
 import type { DepositFlashAssetKind, RedeemFlashAssetKind } from '../../../sdk/morphoBundlerOfficial.js'
 import type { BuilderMode } from './types'
 import type { SupportedLitePsmRouteConfig } from './depositFunding'
@@ -175,7 +175,7 @@ export async function prepareBundle({
     if (!rawPlan.loop.completed) {
       throw new Error(rawPlan.loop.message || 'The redeem plan could not complete the requested exit.')
     }
-    return { plan: buildRedeemExecutionPlan({ plan: rawPlan }), freshBaseSnapshot, freshVaultSnapshot, walletAssets: 0n }
+    return { plan: buildRedeemExecutionPlan({ plan: rawPlan }), freshBaseSnapshot, freshVaultSnapshot, walletAssets: 0n, finalBorrowAssets: undefined }
   }
 
   const freshDepositRoute = freshVaultMetadataSnapshot.depositAssetRoute
@@ -185,6 +185,10 @@ export async function prepareBundle({
     )
   }
 
+  // Amounts are sized exactly as the preview sizes them: as if the allowance were unlimited. The allowance
+  // only decides whether an approval is needed (checked below); it must never shrink the wallet input and
+  // silently replace it with flash loan + new debt.
+  const sizingSnapshot = { ...freshBaseSnapshot, walletLoanTokenAllowanceToAdapter: maxUint256 }
   const freshDepositSizing = resolveDepositSizing({
     flashAssetKind: depositFlashAssetKind,
     walletAssets: depositWalletAssets,
@@ -192,7 +196,7 @@ export async function prepareBundle({
     totalDepositAssets: depositFinalAmount,
     finalBorrowAssets: depositFinalBorrowAmount,
     depositAssetRoute: freshDepositRoute,
-    snapshot: freshBaseSnapshot,
+    snapshot: sizingSnapshot,
     vaultSnapshot: freshVaultMetadataSnapshot,
     loanTokenDecimals: freshBaseSnapshot.loanTokenDecimals,
     vaultAssetSymbol: freshVaultMetadataSnapshot.assetSymbol ?? 'Vault asset',
@@ -215,7 +219,7 @@ export async function prepareBundle({
   const depositStrategy = resolveDepositStrategy({
     chainId,
     account,
-    snapshot: freshBaseSnapshot,
+    snapshot: sizingSnapshot,
     vault: assertAddress(vaultAddress),
     depositAssetRoute: freshVaultSnapshot.depositAssetRoute ?? undefined,
     flashAssetKind: depositFlashAssetKind,
@@ -245,5 +249,5 @@ export async function prepareBundle({
     chainId, account, marketParams, vault: assertAddress(vaultAddress), depositStrategy, depositAssetRoute, autoRevoke,
     previewDepositShares: freshVaultSnapshot.previewDepositShares, slippageBps: parseBps(depositSlippageBps),
   })
-  return { plan, freshBaseSnapshot, freshVaultSnapshot, walletAssets: walletAssetsValue }
+  return { plan, freshBaseSnapshot, freshVaultSnapshot, walletAssets: walletAssetsValue, finalBorrowAssets: solvedDepositSizing.finalBorrowAssets }
 }

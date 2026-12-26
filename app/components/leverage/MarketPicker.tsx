@@ -43,7 +43,7 @@ function useCollateralRoutes(chainId: number, rows: MarketRow[]) {
 export function MarketPicker({ chainId, value, onChange }: { chainId: number; value: string; onChange: (marketId: string) => void }) {
   const [open, setOpen] = useState(false)
   const [compatibleOnly, setCompatibleOnly] = useState(true)
-  const { rows, isLoading: listing, settling } = useMarketRows(chainId)
+  const { rows, isLoading: listing, settling, error: listError, incomplete } = useMarketRows(chainId)
   const sized = useMemo(() => rows.filter((r) => (r.supplyUsd ?? 0) >= 10_000).sort((a, b) => (b.supplyUsd ?? 0) - (a.supplyUsd ?? 0)), [rows])
   const { kinds, isLoading } = useCollateralRoutes(chainId, sized)
   const visible = compatibleOnly ? sized.filter((r) => kinds.get(r.id) && kinds.get(r.id) !== 'none') : sized
@@ -61,11 +61,11 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
         <Command>
           <CommandInput placeholder="Search collateral / loan…" className="h-9 text-xs" />
           <div className="flex items-center justify-between border-b px-3 py-1.5 text-[11px] text-muted-foreground">
-            <span>{listing || settling ? 'Loading markets…' : isLoading ? 'Detecting ERC-4626 collateral…' : `${visible.length} markets`}</span>
+            <span>{listError ? 'Could not load markets' : listing || settling ? 'Loading markets…' : incomplete.length ? `${visible.length} markets (some data missing)` : isLoading ? 'Detecting ERC-4626 collateral…' : `${visible.length} markets`}</span>
             <label className="flex items-center gap-1.5">Leverage-compatible only <Switch checked={compatibleOnly} onCheckedChange={setCompatibleOnly} className="scale-75" /></label>
           </div>
           <CommandList className="max-h-80">
-            <CommandEmpty>{listing || settling || isLoading ? 'Loading markets…' : 'No market found.'}</CommandEmpty>
+            <CommandEmpty>{listError ? 'Could not load markets; retry later or paste a market id.' : listing || settling || isLoading ? 'Loading markets…' : 'No market found.'}</CommandEmpty>
             <CommandGroup>
               {visible.map((row) => {
                 const kind = kinds.get(row.id)

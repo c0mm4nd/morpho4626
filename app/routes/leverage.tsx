@@ -187,6 +187,7 @@ function Workbench({ chainId }: { chainId: number }) {
         error: swap.quoteError || plan.error,
         pending: swap.quoting,
         stale: swap.quoting && !swap.quoteFetching,
+        // (a failed requote with an older quote cached also counts as stale via `quoting`)
         ready: !!plan.result,
         routeLabel: detail.loan && detail.collateral ? `${src.symbol} → Velora → ${dst.symbol}` : null,
         walletBalance: detail.loanBalance,

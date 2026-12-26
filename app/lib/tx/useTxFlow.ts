@@ -21,7 +21,7 @@ export type TxStep =
   | { kind: 'call'; label: string; call: ContractCall }
   | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint }
   /** Runs arbitrary async work (e.g. typed-data signatures) and may return extra steps to append. */
-  | { kind: 'task'; label: string; run: () => Promise<TxStep[] | void> }
+  | { kind: 'task'; label: string; run: () => Promise<TxStep[] | void>; /** The task asks the wallet for something (e.g. a signature). */ wallet?: boolean }
 
 export type StepStatus = 'idle' | 'pending' | 'skipped' | 'done' | 'error'
 export type StepState = { label: string; status: StepStatus; hash?: Hex }
@@ -61,10 +61,16 @@ export function useTxFlow(chainId: number) {
     setRunning(true)
     let index = 0
     try {
-      if (walletChainId !== chainId) await switchChain(config, { chainId })
+      // Switch the wallet's chain only right before the first step that talks to the wallet, so checks in
+      // leading `task` steps (fresh state, risk limits) run before the wallet sees any request at all.
+      let onChain = walletChainId === chainId
       for (; index < queue.length; index++) {
         const step = queue[index]!
         update(index, { status: 'pending' })
+        if ((step.kind !== 'task' || step.wallet) && !onChain) {
+          await switchChain(config, { chainId })
+          onChain = true
+        }
         let hash: Hex | undefined
         if (step.kind === 'approve') {
           const allowance = await readContract(config, {
