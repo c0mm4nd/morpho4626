@@ -49,11 +49,11 @@ export function useListedMarketsMulti(chainIds: number[]) {
   const wanted = chainIds.join()
   const data = useMemo(() => {
     const set = new Set(chainIds)
-    return query.data?.filter((m) => set.has(m.chain_id))
+    return query.data?.rows.filter((m) => set.has(m.chain_id))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query.data, wanted])
   // isPending, not isLoading: a request paused while offline has no data yet and must not read as "no markets".
-  return { data, isLoading: query.isPending, error: query.error }
+  return { data, isLoading: query.isPending, error: query.error, partial: query.data?.partial, refetch: query.refetch }
 }
 
 export const useListedMarkets = (chainId: number) => useListedMarketsMulti([chainId])
@@ -178,10 +178,10 @@ export function useListedVaultsMulti(chainIds: number[]) {
   const data = useMemo(() => {
     if (!v1.data && !v2.data) return undefined
     const set = new Set(chainIds)
-    return [...(v1.data ?? []), ...(v2.data ?? [])].filter((v) => set.has(v.chainId))
+    return [...(v1.data?.rows ?? []), ...(v2.data?.rows ?? [])].filter((v) => set.has(v.chainId))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v1.data, v2.data, wanted])
-  const failed = [v1.isError && 'V1', v2.isError && 'V2'].filter(Boolean) as string[]
+  const failed = [(v1.isError || v1.data?.partial) && 'V1', (v2.isError || v2.data?.partial) && 'V2'].filter(Boolean) as string[]
   /** One version is in while the other is still pending (slow or paused offline): the list is not complete yet. */
   const waiting = data ? ([v1.isPending && 'V1', v2.isPending && 'V2'].filter(Boolean) as string[]) : []
   return {
@@ -193,7 +193,11 @@ export function useListedVaultsMulti(chainIds: number[]) {
     isPending: v1.isPending || v2.isPending,
     isError: v1.isError && v2.isError,
     error: v1.isError && v2.isError ? v1.error : null,
-    partialError: failed.length === 1 ? `${failed[0]} vault listing is unavailable; the list may be incomplete.` : null,
+    partialError: failed.length ? `Morpho ${failed.join(' and ')} vault listing is incomplete.` : null,
+    refetch: () => {
+      if (failed.includes('V1')) void v1.refetch()
+      if (failed.includes('V2')) void v2.refetch()
+    },
     failed,
   }
 }
@@ -245,10 +249,10 @@ export function useCurators() {
   })
   return useMemo(() => {
     const byAddress = new Map<string, ApiCurator>()
-    query.data?.forEach((curator) => curator.addresses.forEach(({ chain_id, curator_address }) =>
+    query.data?.rows.forEach((curator) => curator.addresses.forEach(({ chain_id, curator_address }) =>
       byAddress.set(`${chain_id}:${key(curator_address)}`, curator)))
-    return byAddress
-  }, [query.data])
+    return Object.assign(byAddress, { partial: query.isError || !!query.data?.partial, refetch: query.refetch })
+  }, [query.data, query.isError, query.refetch])
 }
 
 export function useUserPositions(user: Address | undefined) {
@@ -273,10 +277,10 @@ export function useUserPositions(user: Address | undefined) {
   })
   const settled = !v1.isPending && !v2.isPending
   const data = useMemo(
-    () => (settled && (v1.data || v2.data) ? [...(v1.data ?? []), ...(v2.data ?? [])] : undefined),
+    () => (settled && (v1.data || v2.data) ? [...(v1.data?.rows ?? []), ...(v2.data?.rows ?? [])] : undefined),
     [settled, v1.data, v2.data],
   )
-  const failedVersions = [v1.isError && 'v1', v2.isError && 'v2'].filter(Boolean) as VaultVersion[]
+  const failedVersions = [(v1.isError || v1.data?.partial) && 'v1', (v2.isError || v2.data?.partial) && 'v2'].filter(Boolean) as VaultVersion[]
   const { refetch: refetchV1 } = v1
   const { refetch: refetchV2 } = v2
   const refetch = useCallback(() => Promise.all([refetchV1(), refetchV2()]), [refetchV1, refetchV2])
@@ -294,5 +298,5 @@ export function useUserPositions(user: Address | undefined) {
     paused: v1.fetchStatus === 'paused' || v2.fetchStatus === 'paused',
     refetch,
   }
-  return { blue, vaults }
+  return { blue: { ...blue, data: blue.data?.rows, isError: blue.isError || !!blue.data?.partial }, vaults }
 }

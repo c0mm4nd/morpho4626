@@ -43,6 +43,8 @@ export function useLendingRows(chainIds: number[], only?: ProtocolId) {
     incomplete: morpho.incomplete,
     retry: (protocol: ProtocolId, ids: number[]) => all.find((p) => p.protocol === protocol)?.retry(ids),
     retryMorpho: morpho.retry,
+    listingIncomplete: morpho.listingIncomplete,
     rewardsError: morpho.rewardsError,
+    rewardsPartial: morpho.rewardsPartial,
   }
 }

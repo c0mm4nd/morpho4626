@@ -30,7 +30,7 @@ const shortLabels: Partial<Record<MarketAction, string>> = { supplyCollateral: '
 
 /** Shared risk cells: LTV rounds up, health floors, an extra decimal near the line (see fmt.ltv / fmt.hf). */
 export const ltvText = (p: AccrualPosition, digits?: number) =>
-  `${p.borrowShares === 0n ? '0.00%' : fmt.ltv(p.ltv, p.market.params.lltv, digits)} / ${fmt.wadPct(p.market.params.lltv, 1)}`
+  `${p.borrowShares === 0n ? '0.00%' : fmt.ltv(p.ltv, p.market.params.lltv, digits)} / ${fmt.limit(p.market.params.lltv)}`
 export const hfText = (p: AccrualPosition, digits?: number) => (p.borrowShares === 0n ? '∞' : fmt.hf(p.healthFactor, digits))
 
 /** Adds decimals (up to WAD precision) until two renderings of a changed risk value differ. */

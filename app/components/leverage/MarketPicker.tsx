@@ -53,7 +53,7 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" role="combobox" aria-expanded={open} className="h-10 w-full justify-between px-2.5">
-          {selected ? <TokenPair collateral={selected.collateral} loan={selected.loan} sub={`LLTV ${fmt.wadPct(selected.lltv, 1)} · ${fmt.usd(selected.liquidityUsd)} liquidity`} /> : <span className="text-muted-foreground">{value ? <span className="font-mono text-xs">{value.slice(0, 10)}…{value.slice(-6)}</span> : 'Select a market…'}</span>}
+          {selected ? <TokenPair collateral={selected.collateral} loan={selected.loan} sub={`LLTV ${fmt.limit(selected.lltv)} · ${fmt.usd(selected.liquidityUsd)} liquidity`} /> : <span className="text-muted-foreground">{value ? <span className="font-mono text-xs">{value.slice(0, 10)}…{value.slice(-6)}</span> : 'Select a market…'}</span>}
           <ChevronsUpDown className="size-3.5 opacity-50" />
         </Button>
       </PopoverTrigger>
@@ -80,7 +80,7 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
                     className="gap-2"
                   >
                     <Check className={cn('size-3.5', row.id === selected?.id ? 'opacity-100' : 'opacity-0')} />
-                    <TokenPair collateral={row.collateral} loan={row.loan} sub={`LLTV ${fmt.wadPct(row.lltv, 1)} · ${fmt.usd(row.liquidityUsd)} liq · ${fmt.pct(row.borrowApy)} borrow`} />
+                    <TokenPair collateral={row.collateral} loan={row.loan} sub={`LLTV ${fmt.limit(row.lltv)} · ${fmt.usd(row.liquidityUsd)} liq · ${fmt.pct(row.borrowApy)} borrow`} />
                     {kind && kind !== 'none' && <Badge variant="outline" className="ml-auto h-4 px-1 text-[10px]">{kind === 'psm' ? 'PSM + 4626' : '4626'}</Badge>}
                   </CommandItem>
                 )

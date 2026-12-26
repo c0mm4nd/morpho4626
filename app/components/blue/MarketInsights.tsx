@@ -109,10 +109,10 @@ export function MarketRisk({ chainId, marketId, market, tokens }: { chainId: num
           <div className="rounded-md border bg-card px-3 py-1"><Param label="Liquidation" value="Not applicable (idle market: no collateral, no borrowing)" /></div>
         ) : (
         <div className="rounded-md border bg-card px-3 py-1">
-          <Param label="LLTV" value={fmt.wadPct(market.params.lltv, 1)} hint="Positions become liquidatable above this loan-to-value" />
+          <Param label="LLTV" value={fmt.limit(market.params.lltv)} hint="Positions become liquidatable above this loan-to-value" />
           <Param label="Liquidation incentive (LIF)" value={`${fmt.wad(lif, 4)}×`} hint="min(1.15, 1 / (0.3 × LLTV + 0.7))" />
           <Param label="Liquidation penalty" value={fmt.wadPct(lif - MathLib.WAD, 2)} hint="Bonus paid to liquidators on seized collateral" />
-          <Param label="Max LTV (recommended)" value={fmt.wadPct(MathLib.wMulDown(market.params.lltv, 950000000000000000n), 1)} hint="95% of LLTV keeps a buffer against oracle moves" />
+          <Param label="Max LTV (recommended)" value={fmt.limit(MathLib.wMulDown(market.params.lltv, 950000000000000000n))} hint="95% of LLTV keeps a buffer against oracle moves" />
           <Param label="Oracle price" value={market.price == null ? '—' : `${formatPrice(oraclePrice(market.price, tokens.loan?.decimals, tokens.collateral?.decimals))} ${tokens.loan?.symbol ?? ''}/${tokens.collateral?.symbol ?? ''}`} />
           <Param label="Total collateral" value={totalCollateral == null ? '—' : `${fmt.amount(totalCollateral, tokens.collateral?.decimals)} ${tokens.collateral?.symbol ?? ''} · ${fmt.usd(toUsd(totalCollateral, tokens.collateral?.decimals, tokens.collateralPrice))}`} />
           <Param label="Collateral / debt" value={coverage == null ? '—' : `${fmt.wad(coverage)}×`} hint="Aggregate collateral value at the oracle price over total borrow" />

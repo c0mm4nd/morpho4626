@@ -1,12 +1,13 @@
 import { getAddress, type Address, type Hex } from 'viem'
 import { z } from 'zod'
+import { address as validAddress, parseEach, uint } from '@/lib/protocols/parse'
 
 // Morpho Read API (REST). The GraphQL API is retired on 2027-01-31, so every read goes through here.
 export const MORPHO_API_URL = 'https://api.morpho.org'
 
-const address = z.string().transform((value) => getAddress(value))
-const hex = z.string().regex(/^0x[0-9a-fA-F]*$/).transform((value) => value as Hex)
-const bigint = z.union([z.string(), z.number()]).transform((value) => BigInt(value))
+const address = validAddress.transform((value) => getAddress(value))
+const hex = z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform((value) => value as Hex)
+const bigint = z.union([uint, z.number().int().nonnegative()]).transform((value) => BigInt(value))
 const optionalBigint = bigint.nullable().optional()
 
 export class MorphoApiError extends Error {
@@ -25,16 +26,23 @@ const page = <T extends z.ZodType>(item: T) => z.object({ data: z.array(item), c
 const single = <T extends z.ZodType>(item: T) => z.object({ data: item })
 
 // Follows the opaque cursor until exhaustion. List routes cap `limit` at 1000, user-position routes at 100.
-async function getAll<T extends z.ZodType>(path: string, params: Record<string, string>, item: T, signal?: AbortSignal, limit = 1000) {
+async function getPages<T extends z.ZodType>(path: string, params: Record<string, string>, item: T, signal?: AbortSignal, limit = 1000) {
   const items: z.infer<T>[] = []
+  let partial = false
   let cursor: string | null | undefined
   do {
     const query = new URLSearchParams({ ...params, limit: String(limit), ...(cursor ? { cursor } : {}) })
-    const result = await get(`${path}?${query}`, page(item), signal)
-    items.push(...result.data)
+    const result = await get(`${path}?${query}`, page(z.unknown()), signal)
+    const rows = parseEach(item, result.data)
+    partial ||= rows.length !== result.data.length
+    items.push(...rows)
     cursor = result.cursor
   } while (cursor)
-  return items
+  return { rows: items, partial }
+}
+
+async function getAll<T extends z.ZodType>(path: string, params: Record<string, string>, item: T, signal?: AbortSignal) {
+  return (await getPages(path, params, item, signal)).rows
 }
 
 export const selector = (chainId: number, id: string) => `${chainId}:${id}`
@@ -46,13 +54,13 @@ const marketSchema = z.object({
   collateral_token: address,
   oracle_address: address,
   irm_address: address,
-  lltv_wad: bigint,
+  lltv_wad: bigint.refine((value) => value <= 10n ** 18n),
   creation_timestamp: z.number(),
 })
 export type ApiMarket = z.infer<typeof marketSchema>
 
 /** Every listed Blue market on every chain (one request today; follows the cursor if that changes). */
-export const fetchAllListedMarkets = (signal?: AbortSignal) => getAll('/v0/blue/markets', { listed: 'true' }, marketSchema, signal)
+export const fetchAllListedMarkets = (signal?: AbortSignal) => getPages('/v0/blue/markets', { listed: 'true' }, marketSchema, signal)
 
 export const fetchListedMarkets = (chainId: number, signal?: AbortSignal) =>
   getAll('/v0/blue/markets', { chain_id: String(chainId), listed: 'true' }, marketSchema, signal)
@@ -127,10 +135,13 @@ export type ApiVault = {
 }
 
 /** Every listed vault of one version across all chains. */
-export async function fetchAllListedVaultsByVersion(version: VaultVersion, signal?: AbortSignal): Promise<ApiVault[]> {
-  return version === 'v1'
-    ? (await getAll('/v0/vaults-v1', { listed: 'true' }, vaultV1Schema, signal)).map((vault) => toVault('v1', vault))
-    : (await getAll('/v0/vaults-v2', { listed: 'true' }, vaultV2Schema, signal)).map((vault) => toVault('v2', { ...vault, guardian: null }))
+export async function fetchAllListedVaultsByVersion(version: VaultVersion, signal?: AbortSignal) {
+  if (version === 'v1') {
+    const { rows, partial } = await getPages('/v0/vaults-v1', { listed: 'true' }, vaultV1Schema, signal)
+    return { rows: rows.map((v) => toVault(version, v)), partial }
+  }
+  const { rows, partial } = await getPages('/v0/vaults-v2', { listed: 'true' }, vaultV2Schema, signal)
+  return { rows: rows.map((v) => toVault(version, { ...v, guardian: null })), partial }
 }
 
 /** Listed vaults of one version. The list routes ignore `chain_id` when `listed=true`, so filter client-side. */
@@ -260,7 +271,7 @@ const blueUserPositionSchema = z.object({
 })
 export type ApiBluePosition = z.infer<typeof blueUserPositionSchema>
 export const fetchUserBluePositions = (user: Address, signal?: AbortSignal) =>
-  getAll(`/v0/blue/users/${user}/positions`, {}, blueUserPositionSchema, signal, 100)
+  getPages(`/v0/blue/users/${user}/positions`, {}, blueUserPositionSchema, signal, 100)
 
 const vaultUserPositionSchema = z.object({
   chain_id: z.number(),
@@ -270,8 +281,10 @@ const vaultUserPositionSchema = z.object({
 })
 export type ApiVaultPosition = z.infer<typeof vaultUserPositionSchema> & { version: VaultVersion }
 
-export const fetchUserVaultPositionsByVersion = async (version: VaultVersion, user: Address, signal?: AbortSignal): Promise<ApiVaultPosition[]> =>
-  (await getAll(`/v0/vaults-${version}/users/${user}/positions`, {}, vaultUserPositionSchema, signal, 100)).map((p) => ({ ...p, version }))
+export async function fetchUserVaultPositionsByVersion(version: VaultVersion, user: Address, signal?: AbortSignal) {
+  const { rows, partial } = await getPages(`/v0/vaults-${version}/users/${user}/positions`, {}, vaultUserPositionSchema, signal, 100)
+  return { rows: rows.map((p) => ({ ...p, version })), partial }
+}
 
 const curatorSchema = z.object({
   curator_id: z.string(),
@@ -281,7 +294,7 @@ const curatorSchema = z.object({
   addresses: z.array(z.object({ chain_id: z.number(), curator_address: address })),
 })
 export type ApiCurator = z.infer<typeof curatorSchema>
-export const fetchCurators = (signal?: AbortSignal) => getAll('/v0/curators', {}, curatorSchema, signal)
+export const fetchCurators = (signal?: AbortSignal) => getPages('/v0/curators', {}, curatorSchema, signal)
 
 // ---- History & detail endpoints ---------------------------------------------------------------
 

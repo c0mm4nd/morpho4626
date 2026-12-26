@@ -110,10 +110,11 @@ export function useMarketRows(chains: number | number[]) {
   // Rows whose state or loan-token decimals are missing once reads settled have no size: call them out.
   const incomplete = useMemo(() => incompleteByChain(rows), [rows])
   const retry = useCallback((chainIds: number[]) => {
+    if (listed.error || listed.partial) void listed.refetch()
     states.retry(chainIds)
     tokens.refetch(chainIds)
     prices.retry()
-  }, [states, tokens, prices])
+  }, [listed, states, tokens, prices])
   return {
     rows,
     // Rows render as soon as the listing is in; chains still reading fill in on their own.
@@ -121,10 +122,12 @@ export function useMarketRows(chains: number | number[]) {
     /** Some rows are still waiting for on-chain data or prices: an empty filter result is not final yet. */
     settling: rows.some((row) => row.data === 'loading'),
     error: listed.error ?? states.error,
+    listingIncomplete: !!listed.partial || (!!listed.error && !!listed.data),
     incomplete,
     retry,
     /** Merkl incentives could not be loaded: reward badges are missing, not absent. */
     rewardsError: !!merkl.error,
+    rewardsPartial: merkl.partial,
   }
 }
 
@@ -201,15 +204,17 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
   }), [listed.data, totals, apys, tokens, prices, curators, vaultLoading, merkl])
   const incomplete = useMemo(() => incompleteByChain(rows), [rows])
   const retry = useCallback((chainIds: number[]) => {
+    listed.refetch()
+    if (curators.partial) void curators.refetch()
     totals.retry(chainIds)
     tokens.refetch(chainIds)
     prices.retry()
-  }, [totals, tokens, prices])
+  }, [listed, totals, tokens, prices, curators])
   return {
     rows,
     isLoading: listed.isLoading,
     error: listed.error,
-    partialError: listed.partialError,
+    partialError: listed.partialError ?? (curators.partial ? 'Morpho curator data is incomplete.' : null),
     /** Listing versions still arriving: rows and counts are incomplete, an empty result is not final. */
     listingWaiting: listed.waiting,
     apyLoaded: apys.loaded,
@@ -220,5 +225,6 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
     incomplete,
     retry,
     rewardsError: !!merkl.error,
+    rewardsPartial: merkl.partial,
   }
 }

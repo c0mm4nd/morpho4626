@@ -19,7 +19,7 @@ import { ChainBadge, NetworkSelect, resolveNetwork } from '@/components/filters/
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { fmt, shortAddress } from '@/lib/format'
-import { useEarnRows, type EarnRow } from '@/lib/protocols/earn'
+import { matchesFee, useEarnRows, type EarnRow } from '@/lib/protocols/earn'
 import { protocols } from '@/lib/protocols/types'
 import { asMeta, ProtocolBadge } from '@/components/protocols/ProtocolBadge'
 import { Badge } from '@/components/ui/badge'
@@ -92,7 +92,7 @@ const SMALL_VAULT_USD = 100_000
 
 const rangeFields: RangeField[] = [
   { key: 'minTvl', label: 'Total deposits', unit: 'usd', bound: 'min' },
-  { key: 'minApy', label: 'APY (24h)', unit: 'pct', bound: 'min' },
+  { key: 'minApy', label: 'APY', unit: 'pct', bound: 'min' },
   { key: 'maxFee', label: 'Performance fee', unit: 'pct', bound: 'max' },
 ]
 const filterKeys = {
@@ -120,7 +120,7 @@ export function Vaults() {
       && (flags.small || flags.mine || rawNumbers.minApy != null || vault.tvlUsd == null || vault.tvlUsd >= SMALL_VAULT_USD),
     [flags.small, flags.mine, rawNumbers.minApy, rawLists.protocol],
   )
-  const { rows, isLoading, loadingProtocols, failed, partial, retryProtocol, error, partialError, listingWaiting, apyLoaded, apyTotal, apyFailed, retryApy, incomplete, retry, settling, rewardsError } = useEarnRows(chainIds, apyFor)
+  const { rows, isLoading, loadingProtocols, failed, partial, retryProtocol, error, partialError, listingWaiting, apyLoaded, apyTotal, apyFailed, retryApy, incomplete, retry, settling, rewardsError, rewardsPartial } = useEarnRows(chainIds, apyFor)
   const { vaults: positions } = useUserPositions(address)
   const other = useOtherPositions(address, chainIds, 'deposits')
   const mine = new Set((positions.data ?? [])
@@ -140,7 +140,6 @@ export function Vaults() {
     const query = text.q.trim().toLowerCase()
     const inList = (list: string[], value: string) => list.length === 0 || list.some((v) => v.toLowerCase() === value.toLowerCase())
     const atLeast = (value: number | null | undefined, min: number | undefined) => min == null || (value != null && value >= min)
-    const atMost = (value: number | null | undefined, max: number | undefined) => max == null || (value != null && value <= max)
     return (row: EarnRow, skip?: string) =>
       (skip === 'chain' || !allChains || inList(lists.chain, String(row.chainId))) &&
       (skip === 'protocol' || inList(lists.protocol, row.protocol)) &&
@@ -152,7 +151,7 @@ export function Vaults() {
       (skip === 'small' || flags.small || byMine || row.tvlUsd == null || row.tvlUsd >= SMALL_VAULT_USD) &&
       atLeast(row.tvlUsd, numbers.minTvl) &&
       atLeast(row.apy, numbers.minApy) &&
-      atMost(row.fee ?? 0, numbers.maxFee) &&
+      matchesFee(row.fee, numbers.maxFee) &&
       (!query || [row.name, row.symbol, row.address, row.asset?.symbol, row.curator?.name, row.kind, protocols[row.protocol].name].some((v) => v?.toLowerCase().includes(query)))
   }, [lists, numbers, flags, text, mine, byMine, allChains])
   const filtered = useMemo(() => rows.filter((row) => matches(row)), [rows, matches])
@@ -170,11 +169,14 @@ export function Vaults() {
   return (
     <div className="space-y-4">
       <PageHeader title="Vaults" description={`Earn products on Morpho, Aave, Lista, Fluid, Euler and Spark on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Morpho vaults can be used directly; the others are read-only for now.`} />
-      {error && <Alert variant="destructive"><AlertDescription>Could not load vaults: {String(error.message)}</AlertDescription></Alert>}
-      {!error && partialError && <Alert><AlertDescription>{partialError}</AlertDescription></Alert>}
+      {(error || partialError) && <Alert variant={error ? 'destructive' : 'default'}><AlertDescription>
+        {error ? 'Morpho vault listing is unavailable.' : partialError}
+        <Button size="sm" variant="outline" onClick={() => retry(chainIds)}>Retry Morpho</Button>
+      </AlertDescription></Alert>}
       {listingWaiting.length > 0 && <Alert><AlertDescription>The {listingWaiting.join(' and ')} vault list is still loading, so this list and its counts are incomplete.</AlertDescription></Alert>}
       {byMine && <PositionNotices positions={other} />}
       <MineNotice state={mineMode} noun="deposits" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
+      {rewardsPartial && !rewardsError && <p className="text-xs text-warning">Merkl campaign data is incomplete.</p>}
       {rewardsError && <p className="text-[11px] text-muted-foreground">Merkl rewards are unavailable right now, so reward APRs are not shown.</p>}
       <ChainReadNotice incomplete={incomplete} noun="Morpho vault" onRetry={retry} />
       {partial.map((p) => (

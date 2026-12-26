@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { Address } from 'viem'
 import { chains } from '@/lib/wagmi'
-import { fetchMorphoOpportunities, fetchUserRewards, type MerklOpportunity, type MerklToken } from './api'
+import { fetchMorphoOpportunities, fetchRewardRows, type MerklOpportunity, type MerklToken } from './api'
 
 const minute = 60_000
 
@@ -87,24 +87,25 @@ export function useMerklRewards() {
   })
   // A failed refresh hides cached campaigns too: the page then says rewards are unavailable, and never shows
   // an outdated APR next to that notice.
-  const index = useMemo(() => indexOpportunities(query.isError ? [] : query.data ?? []), [query.data, query.isError])
+  const index = useMemo(() => indexOpportunities(query.isError ? [] : query.data?.rows ?? []), [query.data, query.isError])
   const isLoading = query.isPending && query.fetchStatus !== 'idle'
   const { error } = query
+  const partial = !!query.data?.partial
   // Stable identity per data version so row memos downstream do not recompute every render.
   return useMemo(() => ({
     isLoading,
-    error,
+    error, partial,
     /** Rewards for a market side (supply / borrow / collateral). */
     market: (chainId: number, marketId: string, side: Exclude<RewardSide, 'vault'>) => marketRewards(index, chainId, marketId, side),
     vault: (chainId: number, vault: string) => summarize(index.vaults.get(`${chainId}:${vault.toLowerCase()}`) ?? []),
-  }), [index, isLoading, error])
+  }), [index, isLoading, error, partial])
 }
 
 /** The account's Merkl rewards on every supported chain. */
 export function useUserRewards(user: Address | undefined) {
   return useQuery({
     queryKey: ['merkl', 'user-rewards', user],
-    queryFn: ({ signal }) => fetchUserRewards(user!, chains.map((c) => c.id), signal),
+    queryFn: ({ signal }) => fetchRewardRows(user!, chains.map((c) => c.id), signal),
     enabled: !!user,
     staleTime: minute,
     retry: 1,

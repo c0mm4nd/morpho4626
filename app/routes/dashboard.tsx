@@ -53,7 +53,7 @@ const marketColumns: Columns<MarketPositionRow> = [
     id: 'market', header: 'Market', sortFn: 'text',
     cell: ({ row }) => row.original.position.market.params.collateralToken === zeroAddress
       ? <TokenLabel token={row.original.loan} sub="Idle market" />
-      : <TokenPair collateral={row.original.collateral} loan={row.original.loan} sub={`LLTV ${fmt.wadPct(row.original.position.market.params.lltv, 1)}`} />,
+      : <TokenPair collateral={row.original.collateral} loan={row.original.loan} sub={`LLTV ${fmt.limit(row.original.position.market.params.lltv)}`} />,
   }),
   mcol.accessor((row) => row.chainId, { id: 'chain', header: 'Chain', sortFn: 'basic', cell: ({ row }) => <Badge variant="secondary" className="h-5 text-[10px]">{chainName(row.original.chainId)}</Badge> }),
   mcol.accessor((row) => row.supplyUsd ?? -1, {

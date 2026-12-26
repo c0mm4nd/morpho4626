@@ -62,7 +62,7 @@ export function VaultAllocations({ chainId, vault, version, total, decimals, pri
     col.accessor((row) => row.collateral?.symbol ?? 'Idle', {
       id: 'market', header: 'Market', sortFn: 'text',
       cell: ({ row }) => row.original.collateral
-        ? <TokenPair collateral={row.original.collateral} loan={row.original.loan} sub={row.original.api ? `LLTV ${fmt.wadPct(row.original.api.lltv_wad, 1)}` : undefined} />
+        ? <TokenPair collateral={row.original.collateral} loan={row.original.loan} sub={row.original.api ? `LLTV ${fmt.limit(row.original.api.lltv_wad)}` : undefined} />
         : <TokenLabel token={row.original.loan} sub="Idle market" />,
     }),
     col.accessor((row) => Number(row.assets), {

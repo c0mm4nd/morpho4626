@@ -24,7 +24,7 @@ export function MerklRewards({ user }: { user: Address }) {
   const rewards = useUserRewards(user)
   const byChain = useMemo(() => {
     const groups = new Map<number, MerklReward[]>()
-    for (const r of rewards.data ?? []) {
+    for (const r of rewards.data?.rows ?? []) {
       if (claimable(r) === 0n && r.pending === 0n) continue
       groups.set(r.distributionChainId, [...(groups.get(r.distributionChainId) ?? []), r])
     }
@@ -34,9 +34,10 @@ export function MerklRewards({ user }: { user: Address }) {
 
   return (
     <Section title="Rewards (Merkl)" actions={<a href={`https://app.merkl.xyz/users/${user}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground">merkl.xyz <ExternalLink className="size-3" /></a>}>
+      {rewards.data?.partial && <Alert><AlertDescription>Merkl reward data is incomplete. <button className="underline" onClick={() => void rewards.refetch()}>Retry</button></AlertDescription></Alert>}
       {rewards.isPending && rewards.fetchStatus !== 'idle' ? <Skeleton className="h-16 w-full" />
         : rewards.isError ? <Alert><AlertDescription>Could not load Merkl rewards; you may have rewards to claim. Retry later or check merkl.xyz.</AlertDescription></Alert>
-        : byChain.length === 0 ? <p className="rounded-md border bg-card p-3 text-xs text-muted-foreground">No Merkl rewards to claim.</p>
+        : byChain.length === 0 ? <p className="rounded-md border bg-card p-3 text-xs text-muted-foreground">{rewards.data?.partial ? 'No rewards confirmed.' : 'No Merkl rewards to claim.'}</p>
         : (
           <div className="space-y-3">
             {byChain.map(([chainId, list]) => <ChainRewards key={`${user.toLowerCase()}:${chainId}`} chainId={chainId} user={user} rewards={list} canClaim={canClaim} />)}

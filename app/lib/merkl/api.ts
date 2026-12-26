@@ -1,5 +1,6 @@
 import { getAddress, type Address, type Hex } from 'viem'
 import { z } from 'zod'
+import { address as validAddress, decimals, parseEach, uint } from '@/lib/protocols/parse'
 
 // Merkl API v4 (incentive campaigns on Morpho markets and vaults, and per-user claimable rewards).
 export const MERKL_API_URL = 'https://api.merkl.xyz'
@@ -32,8 +33,8 @@ export class MerklApiError extends Error {
   }
 }
 
-const address = z.string().transform((value) => getAddress(value))
-const bigint = z.union([z.string(), z.number()]).transform((value) => BigInt(value))
+const address = validAddress.transform((value) => getAddress(value))
+const bigint = z.union([uint, z.number().int().nonnegative()]).transform((value) => BigInt(value))
 
 async function get<T extends z.ZodType>(path: string, schema: T, signal?: AbortSignal): Promise<z.infer<T>> {
   const response = await fetch(`${baseUrl()}${path}`, { signal, headers: { accept: 'application/json' } })
@@ -45,7 +46,7 @@ const token = z.object({
   address,
   chainId: z.number(),
   symbol: z.string(),
-  decimals: z.number(),
+  decimals,
   icon: z.string().optional().nullable(),
   price: z.number().optional().nullable(),
   /** Set on Merkl wrapper tokens (same symbol as the underlying, different contract). */
@@ -76,12 +77,15 @@ export type MerklOpportunity = z.infer<typeof opportunity>
 /** Every live Morpho opportunity on Merkl (paged, 100 per page). */
 export async function fetchMorphoOpportunities(signal?: AbortSignal) {
   const all: MerklOpportunity[] = []
+  let partial = false
   for (let page = 0; page < 50; page++) {
-    const items = await get(`/v4/opportunities?mainProtocolId=morpho&status=LIVE&items=100&page=${page}`, z.array(opportunity), signal)
-    all.push(...items)
-    if (items.length < 100) break
+    const items = await get(`/v4/opportunities?mainProtocolId=morpho&status=LIVE&items=100&page=${page}`, z.array(z.unknown()), signal)
+    const rows = parseEach(opportunity, items)
+    partial ||= rows.length !== items.length
+    all.push(...rows)
+    if (items.length < 100) return { rows: all, partial }
   }
-  return all
+  return { rows: all, partial: true }
 }
 
 const reward = z.object({
@@ -97,6 +101,16 @@ const reward = z.object({
   proofs: z.array(z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform((v) => v as Hex)),
 })
 export type MerklReward = z.infer<typeof reward>
+
+// Keep claim-time reads strict. A display-only response can retain separately validated rows.
+export async function fetchRewardRows(user: Address, chainIds: number[], signal?: AbortSignal) {
+  const query = new URLSearchParams(chainIds.map((id) => ['chainId', String(id)]))
+  const raw = await get(`/v4/users/${user}/rewards?${query}`, z.array(z.unknown()), signal)
+  const chains = parseEach(z.object({ rewards: z.array(z.unknown()) }), raw)
+  const entries = chains.flatMap((c) => c.rewards)
+  const rows = parseEach(reward, entries)
+  return { rows, partial: chains.length !== raw.length || rows.length !== entries.length }
+}
 
 const userRewards = z.array(z.object({
   chain: z.object({ id: z.number(), name: z.string() }),

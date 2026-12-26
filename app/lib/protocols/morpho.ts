@@ -17,6 +17,7 @@ export function morphoToLendingRow(row: MarketRow): LendingRow {
     idLabel: row.id.slice(0, 10),
     loan: token(row.loan, row.api.loan_token),
     collateral: token(row.collateral, row.api.collateral_token),
+    lltvWad: row.lltv,
     lltv: Number(formatUnits(row.lltv, 18)),
     supplyAssets: row.market?.totalSupplyAssets,
     borrowAssets: row.market?.totalBorrowAssets,
@@ -34,7 +35,7 @@ export function morphoToLendingRow(row: MarketRow): LendingRow {
 }
 
 /** Morpho Blue listed markets as unified rows (the Morpho data layer is unchanged). */
-export function useMorphoLendingRows(chainIds: number[]): ProtocolRows & { rewardsError: boolean } {
+export function useMorphoLendingRows(chainIds: number[]): ProtocolRows & { rewardsError: boolean; rewardsPartial: boolean; listingIncomplete: boolean } {
   const result = useMarketRows(chainIds)
   const rows = useMemo(() => result.rows.map(morphoToLendingRow), [result.rows])
   return {
@@ -43,8 +44,10 @@ export function useMorphoLendingRows(chainIds: number[]): ProtocolRows & { rewar
     isLoading: result.isLoading,
     settling: result.settling,
     error: result.error,
+    listingIncomplete: result.listingIncomplete,
     incomplete: result.incomplete,
     retry: result.retry,
     rewardsError: result.rewardsError,
+    rewardsPartial: result.rewardsPartial,
   }
 }

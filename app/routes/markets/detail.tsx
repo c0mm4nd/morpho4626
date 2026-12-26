@@ -61,7 +61,7 @@ function MarketDetailView({ chainId }: { chainId: number }) {
         meta={
           <>
             <Badge variant="secondary" className="h-5 text-[11px]">{chainName(chainId)}</Badge>
-            {market && <Badge variant="outline" className="h-5 text-[11px]">LLTV {fmt.wadPct(market.params.lltv, 1)}</Badge>}
+            {market && <Badge variant="outline" className="h-5 text-[11px]">LLTV {fmt.limit(market.params.lltv)}</Badge>}
             <AddressLink chainId={chainId} address={marketId} label={`${marketId.slice(0, 10)}…${marketId.slice(-6)}`} className="[&_a]:hidden" />
           </>
         }
@@ -95,6 +95,7 @@ function MarketDetailView({ chainId }: { chainId: number }) {
                 </CardContent>
               </Card>
             </Section>
+            {merkl.partial && !merkl.error && <p className="text-xs text-warning">Merkl campaign data is incomplete.</p>}
             {merkl.error && <p className="text-[11px] text-muted-foreground">Merkl rewards are unavailable right now; this market may have incentives.</p>}
             {allCampaigns.length > 0 && (
               <Section title="Rewards (Merkl)">
@@ -116,7 +117,7 @@ function MarketDetailView({ chainId }: { chainId: number }) {
                       {market.params.irm === adaptiveIrm && <Badge variant="outline" className="h-4 px-1 text-[10px]">AdaptiveCurve</Badge>}
                     </span>
                   )} />
-                  <Param label="LLTV" value={market ? fmt.wadPct(market.params.lltv, 1) : '—'} />
+                  <Param label="LLTV" value={market ? fmt.limit(market.params.lltv) : '—'} />
                   <Param label="Market fee" value={market ? fmt.wadPct(market.fee, 1) : '—'} />
                   <Param label="Market ID" value={<AddressLink chainId={chainId} address={marketId} className="[&_a]:hidden" />} />
                   <Param label="Last update" value={market ? new Date(Number(market.lastUpdate) * 1000).toLocaleString() : '—'} />

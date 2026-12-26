@@ -34,7 +34,7 @@ const chainColumn = col.accessor((row) => chainName(row.chainId), {
 const sizeUsd = (row: LendingRow) => row.supplyUsd ?? (row.borrowUsd != null || row.liquidityUsd != null ? (row.borrowUsd ?? 0) + (row.liquidityUsd ?? 0) : null)
 
 /** LLTV as the WAD string Morpho links have always used (0.86 → "860000000000000000"). */
-const lltvKey = (ratio: number) => (BigInt(Math.round(ratio * 1e4)) * 10n ** 14n).toString()
+const lltvKey = (row: LendingRow) => String(row.lltvWad)
 
 const columns: Columns<LendingRow> = [
   col.accessor((row) => `${row.collateral?.symbol ?? ''}/${row.loan?.symbol ?? ''}`, {
@@ -61,10 +61,10 @@ const columns: Columns<LendingRow> = [
   col.accessor((row) => (row.kind === 'isolated' ? row.lltv ?? -1 : -1), {
     id: 'lltv', header: 'LLTV', sortFn: 'basic', meta: { align: 'right' },
     cell: ({ row }) => (row.original.kind === 'isolated' && row.original.lltv != null
-      ? fmt.pct(row.original.lltv, 1)
+      ? fmt.limit(row.original.lltvWad)
       : <span className="text-muted-foreground" title="Pool: each collateral has its own liquidation threshold (see the market page)">pool</span>),
   }),
-  col.accessor((row) => row.supplyUsd ?? sizeUsd(row) ?? -1, {
+  col.accessor((row) => row.supplyUsd ?? -1, {
     id: 'supply', header: 'Total supply', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
     cell: ({ row }) => (row.original.supplyUsd == null && row.original.protocol === 'fluid'
       ? <span className="text-muted-foreground" title="Fluid vaults borrow from Fluid's shared liquidity layer; lenders use fTokens (Vaults)">shared</span>
@@ -131,7 +131,7 @@ const filterKeys = {
 type FilterKey = (typeof filterKeys)[keyof typeof filterKeys][number]
 
 /** A hand-edited LLTV that is not a wad integer stays visible as-is. */
-const lltvLabel = (value: string) => (/^\d{16,}$/.test(value) ? fmt.wadPct(BigInt(value), 1) : value)
+const lltvLabel = (value: string) => (/^\d{16,}$/.test(value) ? fmt.limit(BigInt(value)) : value)
 
 
 export function Markets() {
@@ -141,7 +141,7 @@ export function Markets() {
   const filters = useUrlFilters<FilterKey>(filterKeys)
   const chainIds = useMemo(() => resolveNetwork(filters.text.network, chainId), [filters.text.network, chainId])
   const allChains = chainIds.length > 1
-  const { rows, isLoading, loadingProtocols, settling, failed, partial, incomplete, retry, retryMorpho, rewardsError } = useLendingRows(chainIds)
+  const { rows, isLoading, loadingProtocols, settling, failed, partial, incomplete, retry, retryMorpho, listingIncomplete, rewardsError, rewardsPartial } = useLendingRows(chainIds)
   const error = failed.length === protocolIds.length ? failed[0]!.error : null
   const { blue: positions } = useUserPositions(address)
   const other = useOtherPositions(address, chainIds, 'markets')
@@ -170,11 +170,11 @@ export function Markets() {
       // Pool rows have no single collateral: a collateral filter only keeps isolated markets that match.
       (skip === 'collateral' || lists.collateral.length === 0 || (!!row.collateral && inTokenList(lists.collateral, row.chainId, row.collateral.address))) &&
       (skip === 'loan' || lists.loan.length === 0 || (!!row.loan && inTokenList(lists.loan, row.chainId, row.loan.address))) &&
-      (skip === 'lltv' || lists.lltv.length === 0 || (row.kind === 'isolated' && row.lltv != null && inList(lists.lltv, lltvKey(row.lltv)))) &&
+      (skip === 'lltv' || lists.lltv.length === 0 || (row.kind === 'isolated' && row.lltv != null && inList(lists.lltv, lltvKey(row)))) &&
       (!byMine || mine.has(row.key)) &&
       // Small markets are hidden unless asked for, matched by the user's own position, or of unknown size.
       (skip === 'small' || flags.small || byMine || sizeUsd(row) == null || sizeUsd(row)! >= SMALL_MARKET_USD) &&
-      atLeast(row.supplyUsd ?? sizeUsd(row), numbers.minSupply) &&
+      atLeast(row.supplyUsd, numbers.minSupply) &&
       atLeast(row.liquidityUsd, numbers.minLiquidity) &&
       atLeast(row.supplyApy, numbers.minSupplyApy) &&
       atMost(row.borrowApy, numbers.maxBorrowApy) &&
@@ -188,7 +188,7 @@ export function Markets() {
     protocol: facetOptions(rows, rows.filter((r) => matches(r, 'protocol')), (r) => r.protocol, (r) => protocols[r.protocol].name, undefined, lists.protocol),
     collateral: facetOptions(rows.filter((r) => r.collateral), rows.filter((r) => r.collateral && matches(r, 'collateral')), (r) => chainKey(r.chainId, r.collateral!.address), (r) => `${r.collateral!.symbol ?? r.collateral!.address.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={asMeta(r.collateral)} className="size-4" />, lists.collateral),
     loan: facetOptions(rows.filter((r) => r.loan), rows.filter((r) => r.loan && matches(r, 'loan')), (r) => chainKey(r.chainId, r.loan!.address), (r) => `${r.loan!.symbol ?? r.loan!.address.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={asMeta(r.loan)} className="size-4" />, lists.loan),
-    lltv: facetOptions(rows.filter((r) => r.kind === 'isolated' && r.lltv != null), rows.filter((r) => r.kind === 'isolated' && r.lltv != null && matches(r, 'lltv')), (r) => lltvKey(r.lltv!), (r) => fmt.pct(r.lltv!, 1), undefined, lists.lltv, lltvLabel)
+    lltv: facetOptions(rows.filter((r) => r.kind === 'isolated' && r.lltv != null), rows.filter((r) => r.kind === 'isolated' && r.lltv != null && matches(r, 'lltv')), lltvKey, (r) => fmt.limit(r.lltvWad), undefined, lists.lltv, lltvLabel)
       .sort((a, b) => Number(!!a.stale) - Number(!!b.stale) || (a.stale || b.stale ? 0 : Number(BigInt(b.value) - BigInt(a.value)))),
   }), [rows, matches, lists, allChains])
   // Rows that turning on "Show small" would actually add, given every other active filter.
@@ -201,7 +201,11 @@ export function Markets() {
       {error && <Alert variant="destructive"><AlertDescription>Could not load markets: {String(error.message)}</AlertDescription></Alert>}
       {byMine && <PositionNotices positions={other} />}
       <MineNotice state={mineMode} noun="positions" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
+      {rewardsPartial && !rewardsError && <p className="text-xs text-warning">Merkl campaign data is incomplete.</p>}
       {rewardsError && <p className="text-[11px] text-muted-foreground">Merkl rewards are unavailable right now, so reward APRs are not shown.</p>}
+      {listingIncomplete && <p className="text-xs text-warning">Morpho market listing is incomplete.{' '}
+        <button type="button" className="underline" onClick={() => retryMorpho(chainIds)}>Retry Morpho</button>
+      </p>}
       <ChainReadNotice incomplete={incomplete} noun="Morpho market" onRetry={retryMorpho} />
       {partial.map((p) => (
         <p key={p.protocol} className="text-[11px] text-muted-foreground">

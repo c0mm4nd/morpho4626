@@ -85,6 +85,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
             <TabsTrigger value="governance" className="px-3 text-xs">Governance</TabsTrigger>
           </TabsList>
           <TabsContent value="overview" className="space-y-4">
+            {merkl.partial && !merkl.error && <p className="text-xs text-warning">Merkl campaign data is incomplete.</p>}
             {merkl.error && <p className="text-[11px] text-muted-foreground">Merkl rewards are unavailable right now; this vault may have incentives.</p>}
             {rewards.campaigns.length > 0 && (
               <Section title="Rewards (Merkl)">
