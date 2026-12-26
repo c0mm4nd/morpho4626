@@ -2,6 +2,7 @@ import { format } from '@morpho-org/morpho-ts'
 import { formatUnits } from 'viem'
 
 const dash = '—'
+const limitFormat = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 20 })
 const compactFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 
 export const fmt = {
@@ -17,6 +18,13 @@ export const fmt = {
   /** Full-precision-ish token amount for inputs and previews. */
   exact: (value: bigint | null | undefined, decimals: number | undefined, digits = 6) =>
     value == null || decimals == null ? dash : format.commas.digits(digits).of(value, decimals),
+  /** Lending limits retain every significant decimal. WADs must never round up to a safer threshold. */
+  limit: (value: bigint | number | null | undefined) => {
+    if (value == null) return dash
+    if (typeof value === 'number') return Number.isFinite(value) ? limitFormat.format(value) : dash
+    const percent = formatUnits(value, 16)
+    return `${percent}${percent.includes('.') ? '' : '.0'}%`
+  },
   /** Ratio given as a JS number (0.05 → 5.00%). */
   // Percentages round half-up (0.19999% → 0.20%) rather than truncate.
   pct: (value: number | null | undefined, digits = 2) => {

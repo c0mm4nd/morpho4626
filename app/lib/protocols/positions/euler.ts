@@ -2,7 +2,7 @@ import { getAddress, parseAbi, type Address } from 'viem'
 import { z } from 'zod'
 import type { Discovery, Holding } from '@/lib/dashboard/other'
 import { EULER_API } from '../euler'
-import { address, parseEach, uint } from '../parse'
+import { address, collectPages, uint } from '../parse'
 import { batch, metadata, type Context } from './shared'
 
 // https://docs.euler.finance/build/contract-addresses/ → euler-xyz/euler-interfaces
@@ -26,37 +26,27 @@ type Info = {
   liquidity: { queryFailure: boolean; liabilityLiquidation: bigint; collateralLiquidation: bigint }
 }
 const position = z.object({
-  chainId: z.number(), account: address, vault: address, asset: address, vaultType: z.string(),
+  chainId: z.number(), account: address, vault: address, asset: address, vaultType: z.enum(['evk', 'earn']),
+  subAccount: z.object({ enabledControllers: z.array(address) }).nullish(),
   shares: uint.nullable(), assets: uint.nullable(), borrowed: uint.nullable(), isCollateral: z.boolean().nullable(),
 })
-const page = z.object({ data: z.array(z.unknown()), meta: z.object({ hasMore: z.boolean(), limit: z.number().int().positive() }) })
+const page = z.object({ data: z.array(z.unknown()), meta: z.object({
+  hasMore: z.boolean(), limit: z.number().int().positive(),
+  total: z.number().int().nonnegative().optional(), offset: z.number().int().nonnegative().optional(),
+}) })
 
-async function discover(user: Address, signal: AbortSignal, chainId?: number) {
-  const incomplete = new Set<number>()
-  let partial = false
-  const positions = new Map<string, z.infer<typeof position>>()
+export async function discover(user: Address, signal: AbortSignal, chainId?: number) {
   // V3 discovers the entire 19-byte EVC prefix. Preserve the actual account in every lens call.
-  for (let offset = 0; ; ) {
+  const key = (p: { chainId: number; account: string; vault: string }) => `${p.chainId}:${p.account}:${p.vault}`.toLowerCase()
+  const result = await collectPages(async (offset) => {
     const response = await fetch(`${EULER_API}/accounts/${user}/positions?${chainId ? `chainId=${chainId}&` : ''}limit=50&offset=${offset}`, { signal })
     if (!response.ok) throw new Error(`Euler API ${response.status}`)
-    const { data, meta } = page.parse(await response.json())
-    const entries = parseEach(z.object({ chainId: z.number() }).passthrough(), data)
-    if (entries.length !== data.length) partial = true
-    const rows = parseEach(position, entries).filter((p) => (!chainId || p.chainId === chainId) && p.account.slice(0, 40).toLowerCase() === user.slice(0, 40).toLowerCase())
-    if (rows.length !== entries.length) {
-      for (const id of new Set(entries.map((p) => p.chainId))) {
-        if (rows.filter((p) => p.chainId === id).length !== entries.filter((p) => p.chainId === id).length) incomplete.add(id)
-      }
-    }
-    for (const p of rows) positions.set(`${p.chainId}:${p.account}:${p.vault}`.toLowerCase(), p)
-    if (!meta.hasMore) break
-    offset += meta.limit
-    if (offset > 1000) {
-      partial = true
-      break
-    }
-  }
-  return { rows: [...positions.values()], partial, incomplete: [...incomplete] }
+    return page.parse(await response.json())
+  }, position.refine((p) => (!chainId || p.chainId === chainId) && p.account.slice(0, 40).toLowerCase() === user.slice(0, 40).toLowerCase()), key, 50, 21)
+  // Account pages normally omit total. Even a plausible last page may be missing a controller.
+  const found = new Set(result.rows.filter((p) => p.vaultType === 'evk').map(key))
+  const incomplete = result.rows.filter((p) => p.subAccount?.enabledControllers.some((vault) => !found.has(key({ ...p, vault }))))
+  return { ...result, incomplete: incomplete.map((p) => p.chainId) }
 }
 
 export async function eulerPositions(ctx: Context): Promise<Discovery> {
@@ -67,7 +57,8 @@ export async function eulerPositions(ctx: Context): Promise<Discovery> {
     queryFn: ({ signal }) => discover(user, signal),
     staleTime: 30_000, retry: false,
   }).catch(() => discover(user, signal, chainId))
-  const result: Discovery = { holdings: [], partial: response.partial || response.incomplete.includes(chainId) }
+  const incomplete = response.partial || response.incomplete.includes(chainId)
+  const result: Discovery = { holdings: [], partial: incomplete }
   const rows = response.rows.filter((p) => p.chainId === chainId)
   const [infos, tokens] = await Promise.all([
     batch<Info>(ctx, rows.map((p) => ({ address: lens[chainId]!, abi, functionName: 'getVaultAccountInfo', args: [p.account, p.vault] }))),
@@ -106,5 +97,11 @@ export async function eulerPositions(ctx: Context): Promise<Discovery> {
     if (holding.balances.length) accounts.set(account, holding)
   })
   result.holdings = [...accounts.values()]
+  if (incomplete) {
+    for (const h of result.holdings) {
+      h.health = undefined
+      h.reason = 'Incomplete account discovery'
+    }
+  }
   return result
 }

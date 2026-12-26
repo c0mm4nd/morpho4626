@@ -2,7 +2,7 @@ import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import { getAddress } from 'viem'
 import { z } from 'zod'
-import { address as addr, decimals, numeric as num, parseEach, uint } from './parse'
+import { address as addr, decimals, numeric as num, collectPages, uint } from './parse'
 import type { LendingRow, ProtocolRows } from './types'
 
 export const EULER_API = 'https://v3.euler.finance/v3'
@@ -28,22 +28,25 @@ const vaultSchema = z.object({
 })
 export type EulerVault = z.infer<typeof vaultSchema>
 
-export async function fetchEulerVaults(chainId: number, signal?: AbortSignal) {
-  const all: EulerVault[] = []
-  let received = 0
-  let complete = false
-  for (let offset = 0; offset < 5000; offset = received) {
-    const response = await fetch(`${EULER_API}/evk/vaults?chainId=${chainId}&limit=100&offset=${offset}`, { signal, headers: { accept: 'application/json' } })
+const vaultPage = z.object({
+  data: z.array(z.unknown()),
+  meta: z.object({
+    total: z.number().int().nonnegative(), limit: z.number().int().positive().optional(),
+    offset: z.number().int().nonnegative().optional(), hasMore: z.boolean().optional(),
+  }),
+})
+export function eulerVaultPages<T extends z.ZodType<{ address: string; chainId: number }>>(
+  chainId: number, path: 'evk/vaults' | 'earn/vaults', schema: T, signal?: AbortSignal,
+) {
+  return collectPages(async (offset) => {
+    const response = await fetch(`${EULER_API}/${path}?chainId=${chainId}&limit=100&offset=${offset}`, { signal, headers: { accept: 'application/json' } })
     if (!response.ok) throw new Error(`Euler API ${response.status} on chain ${chainId}`)
-    const body = z.object({ data: z.array(z.unknown()), meta: z.object({ total: z.number() }) }).parse(await response.json())
-    all.push(...parseEach(vaultSchema, body.data))
-    // Stop on the raw count received (the API may cap `limit` below what was asked).
-    received += body.data.length
-    complete = received >= body.meta.total
-    if (complete || !body.data.length) break
-  }
-  const rows = all.filter((v) => v.chainId === chainId)
-  return { rows, partial: !complete || rows.length !== received }
+    return vaultPage.parse(await response.json())
+  }, schema.refine((v) => v.chainId === chainId), (v) => v.address, 100, 50)
+}
+
+export function fetchEulerVaults(chainId: number, signal?: AbortSignal) {
+  return eulerVaultPages(chainId, 'evk/vaults', vaultSchema, signal)
 }
 
 /**

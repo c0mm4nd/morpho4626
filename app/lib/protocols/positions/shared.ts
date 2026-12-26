@@ -11,8 +11,9 @@ type Call = { address: Address; abi: readonly unknown[]; functionName: string; a
 /** Preserve call order and failures, including partially failed multicalls. */
 export async function batch<T>({ config, chainId }: Context, calls: Call[]) {
   if (!calls.length) return []
+  // A 4 KiB calldata budget groups up to 60 Lista position reads per Dashboard RPC.
   const results = await readContracts(config, {
-    contracts: calls.map((call) => ({ ...call, chainId })) as never, allowFailure: true,
+    contracts: calls.map((call) => ({ ...call, chainId })) as never, allowFailure: true, batchSize: 4096,
   }) as { status: string; result?: T }[]
   return results.map((r) => r.status === 'success' ? r.result : undefined)
 }

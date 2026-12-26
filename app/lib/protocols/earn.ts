@@ -7,10 +7,10 @@ import { useChainReads, useOnchainTokensMulti } from '@/lib/morpho-api/onchain'
 import { useVaultRows, type RowData, type VaultRow } from '@/lib/morpho-api/rows'
 import { chainKey } from '@/lib/morpho-api/onchain'
 import { useAaveLendingRows } from './aave'
-import { EULER_API, EULER_CHAINS } from './euler'
+import { eulerVaultPages, EULER_CHAINS } from './euler'
 import { FLUID_API, FLUID_CHAINS } from './fluid'
 import { LISTA_API, MOOLAH } from './lista'
-import { address as addr, decimals, numeric as num, parseEach, uint } from './parse'
+import { address as addr, decimals, numeric as num, collectPages, parseEach, uniqueRows, uint } from './parse'
 import { bridgedAssets, savingsAbi, SPARK_SAVINGS } from './savings'
 import type { ProtocolId, TokenRef } from './types'
 
@@ -33,9 +33,13 @@ export type EarnRow = {
   /** Performance fee as a ratio, when the protocol has one. */
   fee?: number
   rewards?: Rewards
+  incentives?: { symbol: string; apy: number }[]
   data: RowData
   morpho?: VaultRow
 }
+
+export const matchesFee = (fee: number | undefined, maxFee: number | undefined) =>
+  maxFee == null || (fee != null && fee <= maxFee)
 
 export function morphoToEarnRow(v: VaultRow): EarnRow {
   return {
@@ -101,6 +105,8 @@ function usePerChain(name: string, chainIds: number[], load: (chainId: number, s
 const listaVault = z.object({
   // Lista deposits are decimal asset amounts. Vault APY and performance fee are ratios.
   address: addr, name: z.string(), apy: num, depositsUsd: num, deposits: z.string().regex(/^\d+(\.\d+)?$/), asset: addr, assetSymbol: z.string(),
+  chain: z.string().optional(), zone: z.number().optional(),
+  emissionDetail: z.record(z.string(), z.object({ apy: num })).optional(),
   assetIcon: z.string().nullable().optional(), curator: z.string().nullable().optional(), curatorIcon: z.string().nullable().optional(), fee: num.optional(),
 })
 export async function loadLista(chainId: number, signal: AbortSignal): Promise<EarnList> {
@@ -109,31 +115,28 @@ export async function loadLista(chainId: number, signal: AbortSignal): Promise<E
   const lists = await Promise.allSettled(zones.map((zone) => listaZone(chainId, zone, signal)))
   const rows = lists.flatMap((r) => r.status === 'fulfilled' ? r.value.rows : [])
   if (lists.every((r) => r.status === 'rejected')) throw new Error('Lista vault lists unavailable')
-  return { rows: [...new Map(rows.map((r) => [r.key, r])).values()], partial: lists.some((r) => r.status === 'rejected' || r.value.partial) }
+  const result = uniqueRows(rows, (r) => r.key)
+  return { rows: result.rows, partial: result.partial || lists.some((r) => r.status === 'rejected' || r.value.partial) }
 }
 
 async function listaZone(chainId: number, zone: number, signal: AbortSignal): Promise<EarnList> {
-  const out: EarnRow[] = []
-  let received = 0
-  for (let page = 1; page <= 20; page++) {
-    const body = z.object({ data: z.object({ total: z.number(), list: z.array(z.unknown()) }) }).parse(await get(`${LISTA_API}/api/moolah/vault/list?chain=${MOOLAH[chainId]!.key}&zone=${zone}&page=${page}&pageSize=50`, signal))
-    received += body.data.list.length
-    for (const v of parseEach(listaVault, body.data.list)) {
-      const address = getAddress(v.address)
-      out.push({
-        protocol: 'lista', chainId, key: `lista:${chainKey(chainId, address)}`, href: `/earn/lista/${chainId}/${address}`, address,
-        name: v.name, kind: 'Lista vault',
-        // Decimals are filled in from the token contract (the API does not give them).
-        asset: { address: getAddress(v.asset), symbol: v.assetSymbol, decimals: -1, logo: v.assetIcon ?? undefined },
-        curator: v.curator ? { id: `lista:${v.curator.toLowerCase()}`, name: v.curator, image: v.curatorIcon ?? undefined } : undefined,
-        tvlUsd: v.depositsUsd, apy: v.apy, fee: v.fee, data: 'ready',
-        listaDeposits: v.deposits,
-      } as EarnRow & { listaDeposits: string })
+  const { rows, partial } = await collectPages(async (_, page) => {
+    const body = z.object({ data: z.object({ total: z.number().int().nonnegative(), list: z.array(z.unknown()) }) }).parse(await get(`${LISTA_API}/api/moolah/vault/list?chain=${MOOLAH[chainId]!.key}&zone=${zone}&page=${page}&pageSize=50`, signal))
+    return { data: body.data.list, meta: { total: body.data.total } }
+  }, listaVault.refine((v) => (v.chain == null || v.chain === MOOLAH[chainId]!.key) && (v.zone == null || v.zone === zone)), (v) => v.address, 50, 20)
+  return { partial, rows: rows.map((v) => {
+    const address = getAddress(v.address)
+    return {
+      protocol: 'lista', chainId, key: `lista:${chainKey(chainId, address)}`, href: `/earn/lista/${chainId}/${address}`, address,
+      name: v.name, kind: 'Lista vault',
+      // Decimals are filled in from the token contract (the API does not give them).
+      asset: { address: getAddress(v.asset), symbol: v.assetSymbol, decimals: -1, logo: v.assetIcon ?? undefined },
+      curator: v.curator ? { id: `lista:${v.curator.toLowerCase()}`, name: v.curator, image: v.curatorIcon ?? undefined } : undefined,
+      tvlUsd: v.depositsUsd, apy: v.apy, fee: v.fee, data: 'ready',
+      incentives: Object.entries(v.emissionDetail ?? {}).map(([symbol, { apy }]) => ({ symbol, apy })),
+      listaDeposits: v.deposits,
     }
-    if (received >= body.data.total) return { rows: out, partial: received !== out.length }
-    if (!body.data.list.length) break
-  }
-  return { rows: out, partial: true }
+  }) }
 }
 
 // ---- Fluid fTokens ----
@@ -141,7 +144,7 @@ const fToken = z.object({
   address: addr, name: z.string(), symbol: z.string(), totalAssets: uint,
   asset: z.object({ address: addr, symbol: z.string(), decimals, price: num.optional().nullable(), logoUrl: z.string().nullable().optional() }),
   /** Hundredths of a percent (501 = 5.01%), supply + rewards. */
-  totalRate: num,
+  totalRate: num, rewardsRate: num.optional(),
 })
 async function loadFluid(chainId: number, signal: AbortSignal): Promise<EarnList> {
   const body = await get(`${FLUID_API}/v2/lending/${chainId}/tokens`, signal)
@@ -155,6 +158,7 @@ async function loadFluid(chainId: number, signal: AbortSignal): Promise<EarnList
       asset: { address: getAddress(t.asset.address), symbol: t.asset.symbol, decimals: t.asset.decimals, logo: t.asset.logoUrl ?? undefined },
       totalAssets,
       tvlUsd: totalAssets != null && t.asset.price != null ? (Number(totalAssets) / 10 ** t.asset.decimals) * t.asset.price : null,
+      incentives: t.rewardsRate ? [{ symbol: 'Included in total', apy: t.rewardsRate / 10000 }] : undefined,
       apy: t.totalRate / 10_000, data: 'ready' as const,
     }
   })
@@ -168,34 +172,21 @@ const eulerEarn = z.object({
   totalAssets: uint, totalSupplyUsd: num.nullable(), supplyApy: num,
   visibility: z.object({ explorableLend: z.boolean().optional() }).optional(),
 })
-async function loadEuler(chainId: number, signal: AbortSignal): Promise<EarnList> {
-  const out: EarnRow[] = []
-  let partial = false
-  for (const path of ['evk/vaults', 'earn/vaults']) {
-    let received = 0
-    for (let offset = 0; offset < 5000; offset = received) {
-      const body = z.object({ data: z.array(z.unknown()), meta: z.object({ total: z.number() }) }).parse(await get(`${EULER_API}/${path}?chainId=${chainId}&limit=100&offset=${offset}`, signal))
-      received += body.data.length
-      const parsed = parseEach(eulerEarn, body.data).filter((v) => v.chainId === chainId)
-      if (parsed.length !== body.data.length) partial = true
-      for (const v of parsed) {
-        if (!v.visibility?.explorableLend) continue
-        const address = getAddress(v.address)
-        out.push({
-          protocol: 'euler', chainId, key: `euler:${chainKey(chainId, address)}`, href: `/earn/euler/${chainId}/${address}`, address,
-          name: v.name.replace(/^EVK Vault /, ''), symbol: v.symbol, kind: v.vaultType === 'earn' ? 'Euler Earn' : 'Euler EVK',
-          asset: { address: getAddress(v.asset.address), symbol: v.asset.symbol ?? null, decimals: v.asset.decimals },
-          totalAssets: amount(v.totalAssets), tvlUsd: v.totalSupplyUsd, apy: v.supplyApy / 100, data: 'ready',
-        })
-      }
-      if (received >= body.meta.total) break
-      if (!body.data.length || received >= 5000) {
-        partial = true
-        break
-      }
+export async function loadEuler(chainId: number, signal: AbortSignal): Promise<EarnList> {
+  const lists = await Promise.allSettled((['evk/vaults', 'earn/vaults'] as const).map((path) =>
+    eulerVaultPages(chainId, path, eulerEarn, signal)))
+  const vaults = lists.flatMap((r) => r.status === 'fulfilled' ? r.value.rows : [])
+  const result = uniqueRows(vaults, (v) => v.address)
+  const partial = result.partial || lists.some((r) => r.status === 'rejected' || r.value.partial)
+  return { partial, rows: result.rows.filter((v) => v.visibility?.explorableLend).map((v) => {
+    const address = getAddress(v.address)
+    return {
+      protocol: 'euler', chainId, key: `euler:${chainKey(chainId, address)}`, href: `/earn/euler/${chainId}/${address}`, address,
+      name: v.name.replace(/^EVK Vault /, ''), symbol: v.symbol, kind: v.vaultType === 'earn' ? 'Euler Earn' : 'Euler EVK',
+      asset: { address: getAddress(v.asset.address), symbol: v.asset.symbol ?? null, decimals: v.asset.decimals },
+      totalAssets: amount(v.totalAssets), tvlUsd: v.totalSupplyUsd, apy: v.supplyApy / 100, data: 'ready',
     }
-  }
-  return { rows: out, partial }
+  }) }
 }
 
 // ---- Spark Savings ----
@@ -304,4 +295,3 @@ export function useEarnRows(chainIds: number[], apyFor: (vault: { tvlUsd: number
     retryProtocol: (protocol: ProtocolId, ids: number[]) => (protocol === 'morpho' ? morpho.retry(ids) : others[protocol as keyof typeof others]?.retry(ids)),
   }
 }
-

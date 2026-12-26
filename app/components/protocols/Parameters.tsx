@@ -46,9 +46,11 @@ function AaveParams({ row }: { row: LendingRow }) {
       <Param label="Optimal utilization" value={fmt.pct(Number(b.optimalUsageRate.value))} />
       <Param label="Variable slopes 1 / 2" value={`${fmt.pct(Number(b.variableRateSlope1.value))} / ${fmt.pct(Number(b.variableRateSlope2.value))}`} />
     </>}
+    {r.incentives.map((reward, i) => <Param key={`incentive-${i}`} label={reward.__typename.startsWith('Borrow') ? 'Borrow incentive' : 'Supply incentive'}
+      value={'name' in reward && reward.name ? `${reward.name}${'multiplier' in reward && reward.multiplier != null ? ` · ${reward.multiplier}×` : ''}` : reward.__typename} />)}
     {!r.eModeInfo.length && <Param label="E-mode" value="None" />}
     {r.eModeInfo.map((e) => <Param key={e.categoryId} label={`E-mode #${e.categoryId} · ${e.label}`}
-      value={[e.canBeCollateral && `Collateral · LTV ${fmt.pct(Number(e.maxLTV.value))} · LT ${fmt.pct(Number(e.liquidationThreshold.value))}`, e.canBeBorrowed && 'Borrow'].filter(Boolean).join(' / ') || 'Disabled'} />)}
+      value={[e.canBeCollateral && `Collateral · LTV ${fmt.limit(Number(e.maxLTV.value))} · LT ${fmt.limit(Number(e.liquidationThreshold.value))}`, e.canBeBorrowed && 'Borrow'].filter(Boolean).join(' / ') || 'Disabled'} />)}
   </>
 }
 
@@ -98,8 +100,8 @@ function SparkParams({ row }: { row: LendingRow }) {
   return <>
     <Param label="Supply cap" value={cap(limits[1], 0, row.loan?.symbol)} />
     <Param label="Borrow cap" value={cap(limits[0], 0, row.loan?.symbol)} />
-    <Param label="E-mode" value={mode ? `#${category} · ${mode.label} · LTV ${fmt.pct(mode.ltv / 10000)} · LT ${fmt.pct(mode.threshold / 10000)}` : 'None'} />
-    <Param label="Isolation mode" value={ceiling ? 'Isolated collateral' : 'No'} />
+    <Param label="E-mode" value={mode ? `#${category} · ${mode.label} · LTV ${fmt.limit(mode.ltv / 10000)} · LT ${fmt.limit(mode.threshold / 10000)}` : 'None'} />
+    <Param label="Isolation mode" value={ceiling ? 'Isolated collateral' : row.flags?.includes('Borrowable in isolation') ? 'Borrowable in isolation' : 'No'} />
     <Param label="Debt ceiling" value={ceiling ? fmt.usdExact(Number(ceiling) / 100) : 'N/A'} />
     <Param label="Reserve factor" value={fmt.pct(Number(settings[4]) / 10000)} />
     <Param label="Liquidation bonus" value={settings[3] ? fmt.pct(Number(settings[3] - 10000n) / 10000) : 'N/A'} />
@@ -132,6 +134,13 @@ function ListaParams({ row }: { row: LendingRow }) {
     <Param label="Oracle" value={<AddressLink chainId={chainId} address={p.oracle} />} />
     <Param label="IRM" value={<AddressLink chainId={chainId} address={p.irm} />} />
     <Param label="Fee" value={p.fee == null ? 'Unknown' : fmt.wadPct(BigInt(p.fee))} />
+    {p.terms && <>
+      <Param label="Borrowing" value="Fixed term · supply yield unconfirmed" />
+      {!p.terms.length && <Param label="Term quotes" value="Unavailable" />}
+      {p.terms.map((t) => <Param key={t.id} label={`${t.days} days · borrow APR`} value={fmt.pct(t.apr)} />)}
+    </>}
+    {p.rewards?.map((r, i) => <Param key={i} label="Points" value={`${r.name} · ${r.points}`} />)}
+    {p.borrowEmissionDetail?.map((r, i) => <Param key={i} label="Borrow reward APY" value={`${r.symbol} · ${fmt.pct(r.apy)}`} />)}
     <Param label="Zone" value={p.zone == null ? 'Unknown' : `${p.zone} · ${zones[p.zone] ?? 'Unclassified'}`} />
     <Param label="Loan floor" value={floor.isPending ? 'Loading…' : floor.isError || !row.loan ? 'Unknown' : `${formatUnits(floor.data, row.loan.decimals)} ${row.loan.symbol}`} />
     {floor.isError && <ReadFailure {...row} retry={floor.refetch} />}
@@ -167,6 +176,18 @@ export function EulerParams({ chainId, vault, decimals, symbol }: { chainId: num
   </>
 }
 
+function SmartRates({ row, side }: { row: LendingRow; side: 'supply' | 'borrow' }) {
+  const v = row.fluid!
+  const { liquidity, vault, dex } = v[`${side}Rate`]
+  const { token0, token1 } = v[`${side}Token`]
+  const rate = (bp?: number) => fmt.pct(bp == null ? undefined : bp / 10000)
+  return <>
+    <Param label={`Smart ${side} · liquidity`} value={`${token0.symbol} ${rate(liquidity?.token0)} / ${token1?.symbol} ${rate(liquidity?.token1)}`} />
+    <Param label={`Smart ${side} · DEX trading APR`} value={rate(dex?.trading)} />
+    <Param label={`Smart ${side} · vault adjustment`} value={vault.rate === 0 ? 'None' : rate(vault.rate)} />
+  </>
+}
+
 export function ProtocolParams({ row }: { row: LendingRow }) {
   if (row.data === 'loading') return <Skeleton className="h-24" />
   if (row.aave) return <AaveParams row={row} />
@@ -179,15 +200,19 @@ export function ProtocolParams({ row }: { row: LendingRow }) {
   const debt = (raw: string) => `${formatUnits(BigInt(raw), loan.decimals)} ${loan.symbol}`
   return <>
     <Param label="Vault type" value={`T${v.type} · ${({ 1: 'Standard', 2: 'Smart collateral', 3: 'Smart debt', 4: 'Smart collateral and debt' })[v.type]}`} />
-    <Param label="Collateral factor" value={fmt.pct(v.collateralFactor / 10000)} />
-    <Param label="Liquidation threshold" value={fmt.pct(v.liquidationThreshold / 10000)} />
-    <Param label="Liquidation max limit" value={fmt.pct(v.liquidationMaxLimit / 10000)} />
+    <Param label="Collateral factor" value={fmt.limit(v.collateralFactor / 10000)} />
+    <Param label="Liquidation threshold" value={fmt.limit(v.liquidationThreshold / 10000)} />
+    <Param label="Liquidation max limit" value={fmt.limit(v.liquidationMaxLimit / 10000)} />
     <Param label="Liquidation penalty" value={fmt.pct(v.liquidationPenalty / 10000)} />
     <Param label="Withdrawal gap" value={fmt.pct(v.withdrawalGap / 10000)} />
     <Param label="Borrow limit" value={debt(v.borrowLimit)} />
     <Param label="Minimum borrowing" value={debt(v.minimumBorrowing)} />
-    <Param label="Collateral supply rate" value={fmt.pct(v.supplyRate.vault.rate / 10000)} />
-    <Param label="Borrow rate" value={fmt.pct(v.borrowRate.vault.rate / 10000)} />
+    <Param label="Collateral supply rate" value={fmt.pct(row.supplyApy)} />
+    <Param label="Borrow rate" value={fmt.pct(row.borrowApy)} />
+    {row.supplyApy == null && <SmartRates row={row} side="supply" />}
+    {row.borrowApy == null && <SmartRates row={row} side="borrow" />}
+    {v.type !== '1' && <p className="py-2 text-xs text-muted-foreground">Smart-side totals are unavailable. Fluid reports token rates, trading APR and vault adjustments separately, without a verified combined rate.</p>}
+    {v.rewards?.map((r, i) => <Param key={i} label={`Reward · ${r.type}`} value={`${r.token.symbol} · ${fmt.pct(r.rate / 10000)}`} />)}
     {v.oracle && <Param label="Oracle" value={<AddressLink chainId={row.chainId} address={v.oracle} />} />}
   </>
 }

@@ -26,6 +26,14 @@ export type PositionSource = {
 export type Discovery = { holdings: Holding[]; partial?: boolean }
 export type PositionResult = PositionSource & { data?: Discovery; pending: boolean; failed: boolean }
 
+export function healthNotice(group: PositionSource & { incomplete: boolean }, holding: Holding) {
+  if (!group.incomplete) return
+  if (group.protocol === 'spark' || group.protocol === 'aave') {
+    return holding.health == null ? 'Pool data incomplete' : 'Pool HF · balances may be incomplete'
+  }
+  if (group.protocol === 'euler') return 'Account data incomplete'
+}
+
 export function summarizeOther(results: PositionResult[]) {
   const marketKeys = new Set<string>()
   const depositKeys = new Set<string>()

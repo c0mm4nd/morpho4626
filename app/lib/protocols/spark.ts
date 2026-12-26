@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { formatUnits, parseAbi, type Address } from 'viem'
+import { erc20Abi, formatUnits, parseAbi, type Address } from 'viem'
 import { useChainReads, useOnchainTokensMulti } from '@/lib/morpho-api/onchain'
 import type { LendingRow, ProtocolRows } from './types'
 
@@ -16,7 +16,11 @@ export const SPARKLEND: Record<number, { provider: Address; pool: Address; dataP
   },
 }
 
-export const sparkPoolAbi = parseAbi(['function getReservesList() view returns (address[])'])
+export const sparkPoolAbi = parseAbi([
+  'function getReservesList() view returns (address[])',
+  // Static ReserveData prefix through aTokenAddress (Pool, not PoolDataProvider).
+  'function getReserveData(address) view returns (uint256,uint128,uint128,uint128,uint128,uint128,uint40,uint16,address)',
+])
 export const aaveDataProviderAbi = parseAbi([
   'function getReserveData(address asset) view returns (uint256 unbacked, uint256 accruedToTreasuryScaled, uint256 totalAToken, uint256 totalStableDebt, uint256 totalVariableDebt, uint256 liquidityRate, uint256 variableBorrowRate, uint256 stableBorrowRate, uint256 averageStableBorrowRate, uint256 liquidityIndex, uint256 variableBorrowIndex, uint40 lastUpdateTimestamp)',
   'function getReserveConfigurationData(address asset) view returns (uint256 decimals, uint256 ltv, uint256 liquidationThreshold, uint256 liquidationBonus, uint256 reserveFactor, bool usageAsCollateralEnabled, bool borrowingEnabled, bool stableBorrowRateEnabled, bool isActive, bool isFrozen)',
@@ -33,6 +37,24 @@ const SECONDS_PER_YEAR = 31_536_000
 /** Aave convention: APY = (1 + rate / secondsPerYear)^secondsPerYear − 1, with `rate` the per-year ray rate. */
 export const rayRateToApy = (rate: bigint) => (1 + Number(formatUnits(rate, 27)) / SECONDS_PER_YEAR) ** SECONDS_PER_YEAR - 1
 
+// DefaultReserveInterestRateStrategy uses underlying.balanceOf(aToken) and both debt types.
+// https://github.com/aave/aave-v3-core/blob/master/contracts/protocol/pool/DefaultReserveInterestRateStrategy.sol
+export function sparkLiquidity(cash: bigint | undefined, debt: bigint) {
+  return {
+    liquidityAssets: cash,
+    utilization: cash == null ? undefined : debt === 0n ? 0 : Number(debt) / Number(cash + debt),
+  }
+}
+
+export function sparkFlags(paused: boolean | undefined, configuration: bigint) {
+  // Aave V3 ReserveConfiguration: isolation borrowing bit 61, 40-bit debt ceiling at bit 212.
+  return [
+    paused == null ? 'Pause status unknown' : paused && 'Paused',
+    ((configuration >> 212n) & ((1n << 40n) - 1n)) !== 0n && 'Isolated collateral',
+    (configuration & (1n << 61n)) !== 0n && 'Borrowable in isolation',
+  ].filter(Boolean) as string[]
+}
+
 const minute = 60_000
 
 /** SparkLend reserves as unified pool rows (Ethereum). */
@@ -47,22 +69,32 @@ export function useSparkLendingRows(chainIds: number[]): ProtocolRows {
     return result?.status === 'success' ? (result.result as Address[]).map((asset) => ({ ...d, asset })) : []
   }), [deployments, lists.data])
 
-  const calls = useMemo(() => reserves.flatMap((r) => [
+  const poolData = useChainReads('spark-atokens', useMemo(() => reserves.map((r) =>
+    ({ chainId: r.chainId, address: r.pool, abi: sparkPoolAbi, functionName: 'getReserveData', args: [r.asset] })), [reserves]), minute)
+  const resolved = useMemo(() => reserves.flatMap((r, i) => {
+    const read = poolData.data[i]
+    if (read?.status !== 'success') return []
+    const [configuration, , , , , , , , aToken] = read.result as [bigint, bigint, bigint, bigint, bigint, bigint, number, number, Address]
+    return aToken ? [{ ...r, configuration, aToken }] : []
+  }), [reserves, poolData.data])
+  const calls = useMemo(() => resolved.flatMap((r) => [
     { chainId: r.chainId, address: r.dataProvider, abi: aaveDataProviderAbi, functionName: 'getReserveData', args: [r.asset] },
     { chainId: r.chainId, address: r.dataProvider, abi: aaveDataProviderAbi, functionName: 'getReserveConfigurationData', args: [r.asset] },
     { chainId: r.chainId, address: r.dataProvider, abi: aaveDataProviderAbi, functionName: 'getReserveCaps', args: [r.asset] },
-    { chainId: r.chainId, address: r.dataProvider, abi: aaveDataProviderAbi, functionName: 'getPaused', args: [r.asset], optional: true },
+    { chainId: r.chainId, address: r.dataProvider, abi: aaveDataProviderAbi, functionName: 'getPaused', args: [r.asset] },
     { chainId: r.chainId, address: r.oracle, abi: aaveOracleAbi, functionName: 'getAssetPrice', args: [r.asset] },
-  ]), [reserves])
-  const reads = useChainReads('spark-reserve-data', calls, minute)
+    { chainId: r.chainId, address: r.asset, abi: erc20Abi, functionName: 'balanceOf', args: [r.aToken] },
+  ]), [resolved])
+  const reads = useChainReads('spark-reserve-data', calls, minute, true)
   const tokens = useOnchainTokensMulti(reserves.map((r) => ({ chainId: r.chainId, address: r.asset })))
 
-  const rows = useMemo<LendingRow[]>(() => reserves.map((r, i) => {
-    const data = reads.data[i * 5]
-    const config = reads.data[i * 5 + 1]
-    const caps = reads.data[i * 5 + 2]
-    const paused = reads.data[i * 5 + 3]
-    const price = reads.data[i * 5 + 4]
+  const rows = useMemo<LendingRow[]>(() => resolved.map((r, i) => {
+    const data = reads.data[i * 6]
+    const config = reads.data[i * 6 + 1]
+    const caps = reads.data[i * 6 + 2]
+    const paused = reads.data[i * 6 + 3]
+    const price = reads.data[i * 6 + 4]
+    const cash = reads.data[i * 6 + 5]
     const token = tokens.get(`${r.chainId}:${r.asset.toLowerCase()}`)
     const base: LendingRow = {
       protocol: 'spark',
@@ -80,50 +112,51 @@ export function useSparkLendingRows(chainIds: number[]): ProtocolRows {
     }
     if (data?.status !== 'success' || config?.status !== 'success' || !token) return base
     const [, , totalAToken, totalStableDebt, totalVariableDebt, liquidityRate, variableBorrowRate] = data.result as readonly bigint[]
-    const [, ltv, liquidationThreshold, , , usageAsCollateral, borrowingEnabled, , isActive, isFrozen] = config.result as readonly [bigint, bigint, bigint, bigint, bigint, boolean, boolean, boolean, boolean, boolean]
+    const [, ltv, liquidationThreshold, , , , borrowingEnabled, , isActive, isFrozen] = config.result as readonly [bigint, bigint, bigint, bigint, bigint, boolean, boolean, boolean, boolean, boolean]
     const supplied = totalAToken!
     const borrowed = totalStableDebt! + totalVariableDebt!
-    const liquidity = supplied > borrowed ? supplied - borrowed : 0n
+    const liquidity = sparkLiquidity(cash?.status === 'success' ? cash.result as bigint : undefined, borrowed)
     // Aave oracle prices are in USD with 8 decimals (BASE_CURRENCY_UNIT = 1e8) on SparkLend Ethereum.
-    const usd = (amount: bigint) => (price?.status === 'success' ? Number(formatUnits(amount, token.decimals)) * Number(formatUnits(price.result as bigint, 8)) : null)
+    const usd = (amount: bigint) => (price?.status === 'success' ? Number(amount) / 10 ** token.decimals * (Number(price.result) / 1e8) : null)
     const [borrowCap, supplyCap] = caps?.status === 'success' ? (caps.result as readonly bigint[]) : []
     const capReached = (cap: bigint | undefined, amount: bigint) => !!cap && cap > 0n && amount >= cap * 10n ** BigInt(token.decimals)
     return {
       ...base,
-      maxLtv: usageAsCollateral ? Number(ltv) / 10_000 : undefined,
-      lltv: usageAsCollateral ? Number(liquidationThreshold) / 10_000 : undefined,
+      maxLtv: Number(ltv) / 10_000,
+      lltv: Number(liquidationThreshold) / 10_000,
       supplyAssets: supplied,
       borrowAssets: borrowed,
-      liquidityAssets: liquidity,
+      ...liquidity,
       supplyUsd: usd(supplied),
       borrowUsd: usd(borrowed),
-      liquidityUsd: usd(liquidity),
-      utilization: supplied > 0n ? Number((borrowed * 1_000_000n) / supplied) / 1_000_000 : 0,
+      liquidityUsd: liquidity.liquidityAssets == null ? null : usd(liquidity.liquidityAssets),
       supplyApy: rayRateToApy(liquidityRate!),
       borrowApy: borrowingEnabled ? rayRateToApy(variableBorrowRate!) : undefined,
       flags: [
         !isActive && 'Inactive',
-        paused?.status === 'success' && paused.result === true && 'Paused',
+        ...sparkFlags(paused?.status === 'success' ? paused.result as boolean : undefined, r.configuration),
         isFrozen && 'Frozen',
         !borrowingEnabled && 'Borrowing disabled',
         capReached(supplyCap, supplied) && 'Supply cap reached',
         capReached(borrowCap, borrowed) && 'Borrow cap reached',
       ].filter(Boolean) as string[],
-      data: caps?.status === 'success' && price?.status === 'success' ? 'ready' : 'missing',
+      data: cash?.status === 'success' && paused?.status === 'success' && caps?.status === 'success' && price?.status === 'success' ? 'ready' : 'missing',
     }
-  }), [reserves, reads.data, reads.pendingChains, tokens])
+  }), [resolved, reads.data, reads.pendingChains, tokens])
 
   return {
     protocol: 'spark',
     rows,
-    isLoading: lists.isLoading,
+    isLoading: lists.isLoading || poolData.isLoading,
     settling: rows.some((r) => r.data === 'loading'),
     error: lists.failedChains.length && lists.failedChains.length === deployments.length ? new Error('SparkLend reads failed') : null,
     incomplete: deployments.filter((d, i) => lists.failedChains.includes(d.chainId) || lists.data[i]?.status === 'failure'
+      || (!poolData.isLoading && resolved.length !== reserves.length)
       || rows.some((r) => r.chainId === d.chainId && (r.data === 'missing' || r.data === 'ready' && r.supplyUsd == null)))
       .map(({ chainId }) => ({ chainId, rows: 0 })),
     retry: (ids) => {
       lists.retry(ids)
+      poolData.retry(ids)
       reads.retry(ids)
       tokens.refetch(ids)
     },

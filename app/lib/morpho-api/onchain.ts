@@ -4,7 +4,7 @@ import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import { BaseError, ContractFunctionRevertedError, ContractFunctionZeroDataError, erc20Abi, erc4626Abi, type Address } from 'viem'
 import { useConfig } from 'wagmi'
-import { readContracts } from 'wagmi/actions'
+import { multicall, readContracts } from 'wagmi/actions'
 import { hashFn } from 'wagmi/query'
 import { toMarketParams } from './hooks'
 import type { ApiMarket, ApiToken } from './rest'
@@ -46,7 +46,7 @@ const needsRead = (query: { queryKey: readonly unknown[]; state: { status: strin
  * - A batch with some required calls failed is kept but treated as stale and re-read every 20 s until whole;
  *   a batch that failed outright is re-tried with backoff from 30 s, so a recovered RPC heals without a click.
  */
-export function useChainReads(scope: string, calls: ChainCall[], staleTime: number) {
+export function useChainReads(scope: string, calls: ChainCall[], staleTime: number, atomic = false) {
   const config = useConfig()
   const groups = useMemo(() => {
     const byChain = new Map<number, number[]>()
@@ -77,7 +77,10 @@ export function useChainReads(scope: string, calls: ChainCall[], staleTime: numb
           const { optional: _optional, ...call } = calls[i]!
           return call
         })
-        const results = await readContracts(config, { contracts: contracts as never, allowFailure: true }) as CallResult[]
+        // For dependent figures (Spark cash and debt), never split or fall back to independent latest calls.
+        const results = (atomic
+          ? await multicall(config, { chainId, contracts: contracts as never, allowFailure: true, batchSize: 0 })
+          : await readContracts(config, { contracts: contracts as never, allowFailure: true })) as CallResult[]
         // Every call failing is an outage, unless every failure is a contract revert (e.g. probing asset() on
         // collateral that simply is not ERC-4626): those are answers, not transport errors.
         if (results.length > 0 && results.every((r) => r.status === 'failure') && !results.every((r) => r.status === 'failure' && isRevert(r.error))) {

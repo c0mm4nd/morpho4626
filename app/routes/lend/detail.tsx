@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ExternalLink } from 'lucide-react'
 import { useMemo } from 'react'
 import { useParams } from 'react-router'
+import { formatUnits } from 'viem'
 import { z } from 'zod'
 import { AddressLink, Apy, chainName, PageHeader, Section, Stat, StatGrid, TokenIcon, Utilization } from '@/components/data/display'
 import { Param } from '@/components/blue/MarketInsights'
@@ -48,8 +49,8 @@ export function LendDetail() {
 const sources = {
   morpho: 'Morpho API and on-chain reads',
   aave: 'AaveKit V3 API',
-  spark: 'On-chain · SparkLend Pool, PoolDataProvider, Oracle and rate strategy',
-  lista: 'Lista API (listing and rates) · Moolah on-chain (balances, fee and loan floor)',
+  spark: 'On-chain · SparkLend Pool, PoolDataProvider, underlying balance at aToken, Oracle and rate strategy',
+  lista: 'Lista API (listing and rates) · Moolah and market oracle on-chain (balances, fee, loan floor and fallback USD price)',
   fluid: 'Fluid V2 borrowing API',
   euler: 'Euler Data API V3 · EVK vault and collateral snapshots',
 }
@@ -72,8 +73,9 @@ function LendDetailView({ row }: { row: LendingRow }) {
       <StatGrid>
         <Stat label="Total supply" value={row.supplyUsd == null ? '—' : fmt.usd(row.supplyUsd)} sub={row.supplyAssets != null ? `${fmt.amount(row.supplyAssets, row.loan?.decimals)} ${row.loan?.symbol ?? ''}` : undefined} />
         <Stat label="Total borrow" value={fmt.usd(row.borrowUsd)} sub={row.borrowAssets != null ? `${fmt.amount(row.borrowAssets, row.loan?.decimals)} ${row.loan?.symbol ?? ''}` : undefined} />
-        <Stat label="Liquidity" value={fmt.usd(row.liquidityUsd)} />
-        <Stat label="Utilization" value={<Utilization value={row.utilization} />} />
+        <Stat label="Liquidity" value={fmt.usd(row.liquidityUsd)}
+          sub={row.protocol === 'spark' && row.liquidityAssets != null && row.loan ? `${formatUnits(row.liquidityAssets, row.loan.decimals)} ${row.loan.symbol}` : undefined} />
+        <Stat label="Utilization" value={row.protocol === 'spark' ? fmt.pct(row.utilization, 4) : <Utilization value={row.utilization} />} />
         <Stat label={row.fluid ? 'Collateral supply rate' : 'Supply APY'} value={<Apy value={row.supplyApy} className="text-success" />} />
         <Stat label={row.fluid ? 'Borrow rate' : 'Borrow APY'} value={<Apy value={row.borrowApy} />} />
       </StatGrid>
@@ -87,9 +89,9 @@ function LendDetailView({ row }: { row: LendingRow }) {
           {row.venue && <Param label="Venue" value={row.venue} />}
           {row.loan && <Param label="Loan asset" value={<AddressLink chainId={row.chainId} address={row.loan.address} label={row.loan.symbol ?? undefined} />} />}
           {row.collateral && <Param label="Collateral" value={<AddressLink chainId={row.chainId} address={row.collateral.address} label={row.collateral.symbol ?? undefined} />} />}
-          {!row.fluid && row.kind === 'isolated' && row.lltv != null && <Param label="Liquidation LTV" value={fmt.pct(row.lltv, 1)} />}
-          {!row.fluid && row.maxLtv != null && <Param label={row.kind === 'pool' ? 'Max LTV as collateral' : 'Max LTV'} value={fmt.pct(row.maxLtv, 1)} />}
-          {row.kind === 'pool' && row.lltv != null && <Param label="Liquidation threshold as collateral" value={fmt.pct(row.lltv, 1)} />}
+          {!row.fluid && row.kind === 'isolated' && row.lltv != null && <Param label="Liquidation LTV" value={fmt.limit(row.lltvWad ?? row.lltv)} />}
+          {!row.fluid && row.maxLtv != null && <Param label={row.kind === 'pool' ? 'Max LTV as collateral' : 'Max LTV'} value={fmt.limit(row.maxLtv)} />}
+          {row.kind === 'pool' && row.lltv != null && <Param label="Liquidation threshold as collateral" value={fmt.limit(row.lltvWad ?? row.lltv)} />}
           <ProtocolParams row={row} />
         </CardContent></Card>
       </Section>
@@ -98,10 +100,11 @@ function LendDetailView({ row }: { row: LendingRow }) {
   )
 }
 
+const basisPoints = numeric.pipe(z.number().int().min(0).max(10000))
 const collateralSchema = z.object({
   collateral: address, collateralSymbol: z.string(), assetSymbol: z.string(),
   // The collateral feed uses basis points, unlike V3 APYs (percent).
-  borrowLTV: numeric, liquidationLTV: numeric,
+  borrowLTV: basisPoints, liquidationLTV: basisPoints,
 })
 
 /** Euler: each accepted collateral vault with its own borrow and liquidation LTV. */
@@ -132,8 +135,8 @@ function EulerCollaterals({ chainId, vault }: { chainId: number; vault: string }
                   <TableRow key={c.collateral}>
                     <TableCell className="px-3"><AddressLink chainId={chainId} address={c.collateral} label={c.collateralSymbol} /></TableCell>
                     <TableCell className="px-3">{c.assetSymbol}</TableCell>
-                    <TableCell className="px-3 text-right">{fmt.pct(c.borrowLTV / 10_000, 1)}</TableCell>
-                    <TableCell className="px-3 text-right">{fmt.pct(c.liquidationLTV / 10_000, 1)}</TableCell>
+                    <TableCell className="px-3 text-right">{fmt.limit(c.borrowLTV / 10_000)}</TableCell>
+                    <TableCell className="px-3 text-right">{fmt.limit(c.liquidationLTV / 10_000)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

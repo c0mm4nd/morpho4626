@@ -63,6 +63,7 @@ export function EarnDetail() {
         <Card className="py-0"><CardContent className="px-3 py-1">
           <Param label="Protocol" value={protocols[row.protocol].name} />
           <Param label="Type" value={protocol === 'aave' || bridged ? row.kind : `${row.kind} (ERC-4626)`} />
+          {row.incentives?.map((r) => <Param key={r.symbol} label="Reward rate" value={`${r.symbol} · ${fmt.pct(r.apy)}`} />)}
           {row.asset && <Param label="Asset" value={<AddressLink chainId={row.chainId} address={row.asset.address} label={row.asset.symbol ?? undefined} />} />}
           {oracle && <Param label="SSR Oracle" value={<AddressLink chainId={chainId} address={oracle} />} />}
           <Param label={bridged ? 'Token' : 'Vault'} value={<AddressLink chainId={row.chainId} address={row.address} label={row.symbol} />} />

@@ -3,6 +3,7 @@ import { formatUnits, isAddress, type Address } from 'viem'
 import { AddressLink, chainName, HealthFactor, Section } from '@/components/data/display'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { healthNotice } from '@/lib/dashboard/other'
 import { fmt } from '@/lib/format'
 import { useOtherPositions } from '@/lib/protocols/positions'
 import { protocols } from '@/lib/protocols/types'
@@ -33,7 +34,7 @@ export function OtherPositions({ user }: { user: Address }) {
           <span>Lowest health factor</span>
           {healthPending ? 'Loading…' : healthUnknown ? <span className="text-warning">Unknown</span> : <HealthFactor value={lowest} />}
           {pending && <span>Loading positions…</span>}
-          <span>Excluded from Morpho totals · Fluid health uses the API liquidation price.</span>
+          <span>Excluded from Morpho totals · Fluid health uses the on-chain liquidation price.</span>
         </div>
         <PositionNotices positions={positions} />
         {rows.length ? (
@@ -57,8 +58,10 @@ export function OtherPositions({ user }: { user: Address }) {
                       const text = `${b.side} · ${amount} ${b.symbol}`
                       return <div key={j}>{b.href ? <Link to={b.href} className="hover:underline">{text}</Link> : text}</div>
                     })}</TableCell>
-                    <TableCell className="num text-right">{g.failed || (h.balances.some((b) => b.side === 'Borrowed') && (h.health == null || h.reason))
-                      ? <span className="text-warning">Unknown</span> : <HealthFactor value={h.health} />}</TableCell>
+                    <TableCell className="num text-right">{g.failed || h.reason || (h.health == null && (g.incomplete || h.balances.some((b) => b.side === 'Borrowed')))
+                      ? <span className="text-warning">Unknown</span> : <HealthFactor value={h.health} />}
+                      <div className="text-warning">{healthNotice(g, h)}</div>
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>

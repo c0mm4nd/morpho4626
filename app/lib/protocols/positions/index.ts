@@ -58,7 +58,10 @@ export function useOtherPositions(user?: Address, chains?: number[], kind?: 'mar
       : protocol === 'lista' ? kind === 'deposits' ? ['earn', 'lista', chainId] : ['lista', 'listed', chainId]
       : protocol === 'fluid' ? ['fluid', 'vaults', chainId] : ['aave', 'markets', chainId]
     if (protocol !== 'spark') void client.invalidateQueries({ queryKey: key, refetchType: 'none' })
-    void results[i]?.refetch()
+    if (protocol === 'euler') {
+      // A malformed shared page affects every chain. A single Retry must refresh them together.
+      void client.refetchQueries({ queryKey: ['protocol-positions', user, 'euler'], type: 'active' })
+    } else void results[i]?.refetch()
   }
   return { ...summary, retry }
 }

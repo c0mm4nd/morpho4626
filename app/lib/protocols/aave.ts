@@ -3,7 +3,7 @@ import { markets as fetchMarkets } from '@aave/client/actions'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import { z } from 'zod'
-import { address, decimals, parseEach, uint } from './parse'
+import { address, decimals, numeric, parseEach, uint } from './parse'
 import { isFirstLoad } from '@/lib/query'
 import type { LendingRow, ProtocolRows } from './types'
 
@@ -40,19 +40,44 @@ async function requestMarkets(chainId: number) {
 export type AaveMarket = Awaited<ReturnType<typeof requestMarkets>>[number]
 export type AaveReserve = AaveMarket['supplyReserves'][number]
 
-// Retain AaveKit's typed objects while validating list boundaries and token units.
+// Validate every field used by both list projections and the reserve detail before retaining AaveKit types.
 const marketShape = z.object({ address, chain: z.object({ chainId: z.number() }), name: z.string(), supplyReserves: z.array(z.unknown()) })
+const ratio = z.object({ value: numeric })
+const limit = z.object({ value: z.string().regex(/^(?:0(?:\.\d{1,4})?|1(?:\.0+)?)$/) })
+const amount = z.object({ raw: uint, decimals })
+const cap = z.object({ amount })
+const balance = z.object({ amount, usd: numeric })
 const reserveShape = z.object({
-  underlyingToken: z.object({ address, decimals, symbol: z.string() }),
-  aToken: z.object({ address }),
-  supplyInfo: z.object({ total: z.object({ raw: uint }), apy: z.object({ value: z.string() }) }),
-  size: z.object({ usd: z.string() }),
+  underlyingToken: z.object({ address, decimals, symbol: z.string(), imageUrl: z.string().nullish() }),
+  aToken: z.object({ address, name: z.string(), symbol: z.string() }),
+  isPaused: z.boolean(), isFrozen: z.boolean(), usdOracleAddress: address, interestRateStrategyAddress: address,
+  supplyInfo: z.object({
+    total: amount, apy: ratio, maxLTV: limit, liquidationThreshold: limit, liquidationBonus: ratio,
+    canBeCollateral: z.boolean(), supplyCapReached: z.boolean(), supplyCap: cap,
+  }),
+  borrowInfo: z.object({
+    total: balance, availableLiquidity: balance, borrowCap: cap, borrowCapReached: z.boolean(),
+    borrowingState: z.string(), apy: ratio, utilizationRate: ratio, reserveFactor: ratio, baseVariableBorrowRate: ratio,
+    optimalUsageRate: ratio, variableRateSlope1: ratio, variableRateSlope2: ratio,
+  }).nullable(),
+  eModeInfo: z.array(z.object({
+    categoryId: z.number(), label: z.string(), canBeCollateral: z.boolean(), canBeBorrowed: z.boolean(),
+    maxLTV: limit, liquidationThreshold: limit,
+  })),
+  isolationModeConfig: z.object({
+    canBeCollateral: z.boolean(), canBeBorrowed: z.boolean(), debtCeiling: z.object({ usd: numeric }),
+  }).nullable(),
+  incentives: z.array(z.object({ __typename: z.string(), name: z.string().nullish(), multiplier: numeric.nullish() })),
+  size: z.object({ usd: numeric }),
 })
 const marketSchema = z.custom<AaveMarket>((m) => marketShape.safeParse(m).success)
 const reserveSchema = z.custom<AaveReserve>((r) => reserveShape.safeParse(r).success)
 
 async function loadMarkets(chainId: number) {
-  const raw = await requestMarkets(chainId)
+  return parseAaveMarkets(chainId, await requestMarkets(chainId))
+}
+
+export function parseAaveMarkets(chainId: number, raw: readonly unknown[]) {
   let partial = false
   const markets = parseEach(marketSchema, raw).filter((m) => m.chain.chainId === chainId).map((market) => {
     const supplyReserves = parseEach(reserveSchema, market.supplyReserves)
@@ -73,7 +98,8 @@ export function aaveReserveRow(market: AaveMarket, reserve: AaveReserve): Lendin
     supply.supplyCapReached && 'Supply cap reached',
     borrow?.borrowCapReached && 'Borrow cap reached',
     borrow && borrow.borrowingState !== 'ENABLED' && 'Borrowing disabled',
-    reserve.isolationModeConfig && 'Isolation mode',
+    reserve.isolationModeConfig?.canBeCollateral && 'Isolated collateral',
+    reserve.isolationModeConfig?.canBeBorrowed && 'Borrowable in isolation',
   ].filter(Boolean) as string[]
   return {
     protocol: 'aave',
@@ -86,8 +112,8 @@ export function aaveReserveRow(market: AaveMarket, reserve: AaveReserve): Lendin
     venue: aaveVenue(market.name),
     idLabel: `${aaveVenue(market.name)} pool`,
     loan: { address: token.address, symbol: token.symbol, decimals: token.decimals, logo: token.imageUrl ?? undefined },
-    maxLtv: supply.canBeCollateral ? num(supply.maxLTV.value) : undefined,
-    lltv: supply.canBeCollateral ? num(supply.liquidationThreshold.value) : undefined,
+    maxLtv: num(supply.maxLTV.value),
+    lltv: num(supply.liquidationThreshold.value),
     supplyAssets: big(supply.total.raw),
     borrowAssets: big(borrow?.total.amount.raw),
     liquidityAssets: big(borrow?.availableLiquidity.amount.raw),

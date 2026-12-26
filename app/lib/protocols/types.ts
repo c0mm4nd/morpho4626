@@ -36,6 +36,7 @@ export type LendingRow = {
   collateral?: TokenRef
   /** Liquidation LTV (ratio) for isolated rows; for pool rows the reserve's own liquidation threshold as collateral. */
   lltv?: number
+  lltvWad?: bigint
   /** Max LTV when this reserve is used as collateral (pool rows). */
   maxLtv?: number
   supplyAssets?: bigint

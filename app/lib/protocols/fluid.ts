@@ -13,6 +13,13 @@ const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
 const token = z.object({ address: addr, symbol: z.string(), decimals, price: num.optional().nullable(), logoUrl: z.string().nullable().optional() })
 const pair = z.object({ token0: token, token1: token.optional().catch(undefined) })
 const dex = z.object({ address: addr, token0PerShare: uint, token1PerShare: uint })
+// Smart sides expose separate components in hundredths of a percentage point.
+// https://github.com/Instadapp/fluid-contracts-public/blob/main/contracts/periphery/resolvers/vault/structs.sol#L44-L58
+const rate = z.object({
+  vault: z.object({ rate: num }),
+  liquidity: z.object({ token0: num, token1: num }).optional(),
+  dex: z.object({ trading: num }).optional(),
+})
 const vaultSchema = z.object({
   id: z.string(),
   type: z.enum(['1', '2', '3', '4']),
@@ -22,14 +29,15 @@ const vaultSchema = z.object({
   borrowToken: pair,
   supplyDexData: dex.optional(),
   borrowDexData: dex.optional(),
+  rewards: z.array(z.object({ type: z.string(), token: z.object({ symbol: z.string() }), rate: num })).optional(),
   totalSupply: uint,
   totalBorrow: uint,
   /** Basis points of 1e4 (8500 = 85%). */
-  collateralFactor: num,
+  collateralFactor: num.pipe(z.number().int().min(0).max(10000)),
   liquidationThreshold: num.pipe(z.number().int().min(0).max(10000)),
   /** Rates in hundredths of a percent per year (195 = 1.95%). */
-  supplyRate: z.object({ vault: z.object({ rate: num }) }),
-  borrowRate: z.object({ vault: z.object({ rate: num }) }),
+  supplyRate: rate,
+  borrowRate: rate,
   borrowable: uint.optional(),
   liquidationMaxLimit: num,
   liquidationPenalty: num,
@@ -94,6 +102,7 @@ export function fluidVaultRow(chainId: number, v: FluidVault): LendingRow {
     loan, collateral,
     flags: v.type === '1' ? undefined : [`T${v.type} · DEX`],
     maxLtv: v.collateralFactor / 10_000,
+    lltvWad: BigInt(v.liquidationThreshold) * 10n ** 14n,
     lltv: v.liquidationThreshold / 10_000,
     borrowAssets: borrowed,
     liquidityAssets: borrowable,
@@ -101,8 +110,8 @@ export function fluidVaultRow(chainId: number, v: FluidVault): LendingRow {
     supplyUsd: null,
     borrowUsd: usd(borrowed, loan),
     liquidityUsd: usd(borrowable, loan),
-    supplyApy: v.supplyRate.vault.rate / 10_000,
-    borrowApy: v.borrowRate.vault.rate / 10_000,
+    supplyApy: v.type === '2' || v.type === '4' ? undefined : v.supplyRate.vault.rate / 10_000,
+    borrowApy: v.type === '3' || v.type === '4' ? undefined : v.borrowRate.vault.rate / 10_000,
     data: 'ready',
   }
 }

@@ -1,11 +1,11 @@
 import { blueAbi } from '@morpho-org/blue-sdk-viem'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import { getAddress, type Address, type Hex } from 'viem'
+import { getAddress, parseAbi, type Address, type Hex } from 'viem'
 import { z } from 'zod'
 import { useChainReads, useOnchainTokensMulti } from '@/lib/morpho-api/onchain'
 import { isFirstLoad } from '@/lib/query'
-import { address as addr, numeric as num, parseEach, uint } from './parse'
+import { address as addr, numeric as num, collectPages, parseEach, uint } from './parse'
 import type { LendingRow, ProtocolRows } from './types'
 
 /** Lista Lending (Moolah, a Morpho Blue fork). https://docs.bsc.lista.org/for-developer/lista-lending/smart-contract (BSC Core, Ethereum, Robinhood Chain). */
@@ -28,7 +28,7 @@ const marketParamsSchema = z.object({
     collateralToken: addr,
     oracle: addr,
     irm: addr,
-    lltv: uint,
+    lltv: uint.pipe(z.string().refine((v) => BigInt(v) <= 10n ** 18n)),
     fee: uint.optional(),
     chain: z.string(),
     zone: z.number().optional(),
@@ -36,7 +36,7 @@ const marketParamsSchema = z.object({
 /** Listed markets with Lista's display figures (APY, USD liquidity). */
 const listSchema = z.object({
   data: z.object({
-    total: z.number(),
+    total: z.number().int().nonnegative(),
     list: z.array(z.unknown()),
   }),
 })
@@ -49,7 +49,10 @@ const listItemSchema = z.object({
   supplyApy: num.optional(),
   chain: z.string(),
   zone: z.number().optional(),
-  termType: z.union([z.string(), z.number()]).nullable().optional(),
+  termType: num.pipe(z.union([z.literal(0), z.literal(1)])),
+  terms: z.array(z.object({ termId: uint, duration: uint, apr: uint })).optional(),
+  rewards: z.array(z.object({ name: z.string(), points: z.string() })).optional(),
+  borrowEmissionDetail: z.array(z.object({ symbol: z.string(), apy: num })).optional(),
 })
 
 async function getJson<T extends z.ZodType>(path: string, schema: T, signal?: AbortSignal): Promise<z.infer<T>> {
@@ -58,22 +61,33 @@ async function getJson<T extends z.ZodType>(path: string, schema: T, signal?: Ab
   return schema.parse(await response.json())
 }
 
-export type ListaParams = z.infer<typeof marketParamsSchema>
+type Listed = z.infer<typeof listItemSchema>
+export type ListaParams = z.infer<typeof marketParamsSchema> & Pick<Listed, 'rewards' | 'borrowEmissionDetail'> & {
+  terms?: { id: string; days: number; apr: number }[]
+}
 
-export async function fetchListed(chainKey: string, signal?: AbortSignal) {
-  const all: z.infer<typeof listItemSchema>[] = []
-  let received = 0
-  let complete = false
-  // The API caps pageSize (50 today) whatever is requested: stop on the raw count, not on page arithmetic.
-  for (let page = 1; page <= 50; page++) {
-    const { data } = await getJson(`/api/moolah/borrow/markets?chain=${chainKey}&zone=0,1,3,4,5,6&page=${page}&pageSize=50`, listSchema, signal)
-    received += data.list.length
-    all.push(...parseEach(listItemSchema, data.list))
-    complete = received >= data.total
-    if (complete || data.list.length === 0) break
+// Lista's broker quotes a gross annual factor in ray. Duration is in seconds.
+export function listaRates(item: Pick<Listed, 'termType' | 'terms' | 'rate'>, utilization: number, fee: bigint) {
+  if (item.termType === 1 || item.terms?.length) {
+    return { terms: (item.terms ?? []).map((t) => ({
+      id: t.termId, days: Number(t.duration) / 86400, apr: Number(BigInt(t.apr) - 10n ** 27n) / 1e27,
+    })) }
   }
-  const rows = [...new Map(all.filter((m) => m.chain === chainKey).map((m) => [m.id.toLowerCase(), m])).values()]
-  return { rows, partial: !complete || rows.length !== received }
+  // Floating rate is a ratio. The broker's term-specific revenue cannot be allocated this way.
+  return { borrowApy: item.rate, supplyApy: item.rate == null ? undefined : item.rate * utilization * (1 - Number(fee) / 1e18) }
+}
+
+const oracleAbi = parseAbi(['function peek(address) view returns (uint256)'])
+export function listaPrice(item: Pick<Listed, 'liquidity' | 'liquidityUsd'>, peek?: bigint) {
+  // Moolah's IOracle.peek(loanToken) returns USD × 1e8, including at 100% utilization.
+  return item.liquidity > 0 && item.liquidityUsd > 0 ? item.liquidityUsd / item.liquidity : peek ? Number(peek) / 1e8 : null
+}
+
+export function fetchListed(chainKey: string, signal?: AbortSignal) {
+  return collectPages(async (_, page) => {
+    const { data } = await getJson(`/api/moolah/borrow/markets?chain=${chainKey}&zone=0,1,3,4,5,6&page=${page}&pageSize=50`, listSchema, signal)
+    return { data: data.list, meta: { total: data.total } }
+  }, listItemSchema.refine((m) => m.chain === chainKey), (m) => m.id, 50, 50)
 }
 
 export function useListaLendingRows(chainIds: number[]): ProtocolRows {
@@ -127,6 +141,18 @@ export function useListaLendingRows(chainIds: number[]): ProtocolRows {
 
   const calls = useMemo(() => markets.map((m) => ({ chainId: m.chainId, address: MOOLAH[m.chainId]!.moolah, abi: blueAbi, functionName: 'market', args: [m.id] })), [markets])
   const reads = useChainReads('lista-markets', calls, 60_000)
+  // Many fully utilized markets use the same oracle and loan asset.
+  const quotes = useMemo(() => {
+    const keys = new Map<string, number>()
+    const calls = markets.flatMap((m) => {
+      const key = `${m.chainId}:${m.params.oracle}:${m.loan}`
+      if (listaPrice(m.api) != null || keys.has(key)) return []
+      keys.set(key, keys.size)
+      return [{ chainId: m.chainId, address: getAddress(m.params.oracle), abi: oracleAbi, functionName: 'peek', args: [m.loan] }]
+    })
+    return { keys, calls }
+  }, [markets])
+  const prices = useChainReads('lista-prices', quotes.calls, 60_000)
   const tokens = useOnchainTokensMulti(markets.flatMap((m) => [{ chainId: m.chainId, address: m.loan }, { chainId: m.chainId, address: m.collateral }]))
 
   const rows = useMemo<LendingRow[]>(() => markets.map((m, i) => {
@@ -134,9 +160,12 @@ export function useListaLendingRows(chainIds: number[]): ProtocolRows {
     const loan = tokens.get(`${m.chainId}:${m.loan.toLowerCase()}`)
     const collateral = tokens.get(`${m.chainId}:${m.collateral.toLowerCase()}`)
     const ref = (t: typeof loan, address: Address) => (t ? { address, symbol: t.symbol ?? null, decimals: t.decimals, logo: t.logo_uri ?? undefined } : undefined)
+    const totals = state?.status === 'success' ? state.result as readonly [bigint, bigint, bigint, bigint, bigint, bigint] : undefined
+    const utilization = totals && totals[0] > 0n ? Number(totals[2]) / Number(totals[0]) : 0
+    const rates = listaRates(m.api, utilization, totals?.[5] ?? 0n)
     const base: LendingRow = {
       protocol: 'lista',
-      lista: { ...m.params, zone: m.api.zone ?? m.params.zone },
+      lista: { ...m.params, zone: m.api.zone ?? m.params.zone, terms: rates.terms, rewards: m.api.rewards, borrowEmissionDetail: m.api.borrowEmissionDetail },
       chainId: m.chainId,
       key: `lista:${m.chainId}:${m.id.toLowerCase()}`,
       href: `/lend/lista/${m.chainId}/${m.id}`,
@@ -144,37 +173,36 @@ export function useListaLendingRows(chainIds: number[]): ProtocolRows {
       idLabel: m.id.slice(0, 10),
       loan: ref(loan, m.loan),
       collateral: ref(collateral, m.collateral),
-      lltv: Number(m.lltv) / 1e18,
+      lltv: Number(m.lltv) / 1e18, lltvWad: m.lltv,
       supplyUsd: null,
       borrowUsd: null,
       liquidityUsd: null,
-      // Lista's `rate` is the borrow APY as a ratio; `supplyApy` is typically 0 even on utilized pairs, so the
-      // market-level supply rate is derived: borrow APY × utilization × (1 − fee).
-      borrowApy: m.api.rate,
-      flags: m.api.zone ? [`Zone ${m.api.zone}`] : undefined,
+      borrowApy: rates.borrowApy,
+      flags: [...(rates.terms ? ['Fixed term'] : []), ...(m.api.zone ? [`Zone ${m.api.zone}`] : [])],
       data: reads.pendingChains.includes(m.chainId) || tokens.pendingChains.includes(m.chainId) ? 'loading' : 'missing',
     }
-    if (state?.status !== 'success' || !loan || !collateral) return base
-    const [totalSupplyAssets, , totalBorrowAssets, , , fee] = state.result as readonly bigint[]
-    const liquidity = totalSupplyAssets! > totalBorrowAssets! ? totalSupplyAssets! - totalBorrowAssets! : 0n
-    const utilization = totalSupplyAssets! > 0n ? Number((totalBorrowAssets! * 1_000_000n) / totalSupplyAssets!) / 1_000_000 : 0
+    if (!totals || !loan || !collateral) return base
+    const [totalSupplyAssets, , totalBorrowAssets, , , fee] = totals
+    const liquidity = totalSupplyAssets > totalBorrowAssets ? totalSupplyAssets - totalBorrowAssets : 0n
     // USD per loan token from Lista's own liquidity figures (display only).
-    const usdPerToken = m.api.liquidity > 0 ? m.api.liquidityUsd / m.api.liquidity : null
-    const usd = (amount: bigint) => (usdPerToken == null ? null : (Number(amount) / 10 ** loan.decimals) * usdPerToken)
+    const quote = prices.data[quotes.keys.get(`${m.chainId}:${m.params.oracle}:${m.loan}`) ?? -1]
+    const usdPerToken = listaPrice(m.api, quote?.status === 'success' ? quote.result as bigint : undefined)
+    const usd = (amount: bigint) => amount === 0n ? 0 : (usdPerToken == null ? null : (Number(amount) / 10 ** loan.decimals) * usdPerToken)
     return {
       ...base,
       lista: { ...base.lista!, fee: String(fee) },
       supplyAssets: totalSupplyAssets,
       borrowAssets: totalBorrowAssets,
       liquidityAssets: liquidity,
-      supplyUsd: usd(totalSupplyAssets!),
-      borrowUsd: usd(totalBorrowAssets!),
+      supplyUsd: usd(totalSupplyAssets),
+      borrowUsd: usd(totalBorrowAssets),
       liquidityUsd: usd(liquidity),
       utilization,
-      supplyApy: m.api.rate == null ? undefined : m.api.rate * utilization * (1 - Number(fee) / 1e18),
-      data: 'ready',
+      supplyApy: rates.supplyApy,
+      data: usdPerToken != null || (!totalSupplyAssets && !totalBorrowAssets) ? 'ready'
+        : prices.pendingChains.includes(m.chainId) ? 'loading' : 'missing',
     }
-  }), [markets, reads.data, reads.pendingChains, tokens])
+  }), [markets, reads.data, reads.pendingChains, tokens, prices.data, prices.pendingChains, quotes])
 
   return {
     protocol: 'lista',
@@ -190,6 +218,7 @@ export function useListaLendingRows(chainIds: number[]): ProtocolRows {
       ids.forEach((id) => void client.refetchQueries({ queryKey: ['lista', 'listed', id] }))
       extra.retry(ids)
       reads.retry(ids)
+      prices.retry(ids)
       tokens.refetch(ids)
     },
   }

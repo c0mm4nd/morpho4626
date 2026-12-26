@@ -1,4 +1,4 @@
-import { parseAbi, type Address } from 'viem'
+import { parseAbi, type Address, type ContractFunctionReturnType } from 'viem'
 import { readContract } from 'wagmi/actions'
 import { z } from 'zod'
 import type { Balance, Discovery } from '@/lib/dashboard/other'
@@ -14,39 +14,45 @@ const resolver: Record<number, Address> = {
   8453: '0xA5C3E16523eeeDDcC34706b0E6bE88b4c6EA95cC',
   42161: '0xA5C3E16523eeeDDcC34706b0E6bE88b4c6EA95cC',
 }
-// Only decode the static UserPosition prefix. The second struct contains version-dependent vault data.
-const abi = parseAbi([
+// Static prefix through Configs in the deployed VaultResolver ABI. Later fields vary by version.
+// https://github.com/Instadapp/fluid-contracts-public/tree/main/contracts/periphery/resolvers/vault
+const fluidResolverAbi = parseAbi([
+  'struct UserPosition { uint256 nftId; address owner; bool isLiquidated; bool isSupplyPosition; int256 tick; uint256 tickId; uint256 beforeSupply; uint256 beforeBorrow; uint256 beforeDustBorrow; uint256 supply; uint256 borrow; uint256 dustBorrow; }',
+  'struct Tokens { address token0; address token1; }',
+  'struct Constants { address liquidity; address factory; address operateImplementation; address adminImplementation; address secondaryImplementation; address deployer; address supply; address borrow; Tokens supplyToken; Tokens borrowToken; uint256 vaultId; uint256 vaultType; bytes32 supplyExchangePriceSlot; bytes32 borrowExchangePriceSlot; bytes32 userSupplySlot; bytes32 userBorrowSlot; }',
+  'struct Configs { uint16 supplyRateMagnifier; uint16 borrowRateMagnifier; uint16 collateralFactor; uint16 liquidationThreshold; uint16 liquidationMaxLimit; uint16 withdrawalGap; uint16 liquidationPenalty; uint16 borrowFee; address oracle; uint256 oraclePriceOperate; uint256 oraclePriceLiquidate; address rebalancer; uint256 lastUpdateTimestamp; }',
+  'struct Vault { address vault; bool isSmartCol; bool isSmartDebt; Constants constantVariables; Configs configs; }',
   'function positionsNftIdOfUser(address) view returns (uint256[])',
-  'function vaultByNftId(uint256) view returns (address)',
-  'function positionByNftId(uint256) view returns ((uint256 nftId,address owner,bool isLiquidated,bool isSupplyPosition,int256 tick,uint256 tickId,uint256 beforeSupply,uint256 beforeBorrow,uint256 beforeDustBorrow,uint256 supply,uint256 borrow,uint256 dustBorrow))',
+  'function positionByNftId(uint256) view returns (UserPosition,Vault)',
 ])
-type Position = { nftId: bigint; owner: Address; isLiquidated: boolean; supply: bigint; borrow: bigint }
+type Position = ContractFunctionReturnType<typeof fluidResolverAbi, 'view', 'positionByNftId'>
 
 export async function fluidPositions(ctx: Context) {
   const { chainId, config, user, client } = ctx
+  const abi = fluidResolverAbi
   const address = resolver[chainId]!
   const ids = await readContract(config, { chainId, address, abi, functionName: 'positionsNftIdOfUser', args: [user] })
   const result: Discovery = { holdings: [] }
   if (!ids.length) return result
   const [positions, vaults] = await Promise.all([
-    batch<Position | Address>(ctx, ids.flatMap((id) => ['positionByNftId', 'vaultByNftId'].map((functionName) =>
-      ({ address, abi, functionName, args: [id] })))),
+    batch<Position>(ctx, ids.map((id) => ({ address, abi, functionName: 'positionByNftId', args: [id] }))),
     client.fetchQuery({
       queryKey: ['fluid', 'vaults', chainId], queryFn: ({ signal }) => fetchFluidVaults(chainId, signal), staleTime: 60_000,
     }).catch(() => undefined),
   ])
   ids.forEach((id, i) => {
-    const p = positions[i * 2] as Position | undefined
-    const vault = positions[i * 2 + 1] as Address | undefined
-    if (!p || p.nftId !== id || p.owner.toLowerCase() !== user.toLowerCase()) {
+    const entry = positions[i]
+    if (!entry || entry[0].nftId !== id || entry[0].owner.toLowerCase() !== user.toLowerCase()) {
       result.partial = true
       return
     }
-    if (p.isLiquidated || (!p.supply && !p.borrow)) return
-    const v = vaults?.rows.find((v) => v.address.toLowerCase() === vault?.toLowerCase())
+    // fetchLatestPosition has already applied liquidation. The flag does not imply empty balances.
+    const [p, { vault, configs }] = entry
+    if (!p.supply && !p.borrow) return
+    const v = vaults?.rows.find((v) => v.address.toLowerCase() === vault.toLowerCase())
     const balances: Balance[] = []
     const base = {
-      marketKey: vault && `fluid:${chainId}:${vault.toLowerCase()}`,
+      marketKey: `fluid:${chainId}:${vault.toLowerCase()}`,
       href: v ? `/lend/fluid/${chainId}/${vault}` : undefined,
     }
     function add(side: 'Collateral' | 'Borrowed', raw: bigint) {
@@ -57,10 +63,10 @@ export async function fluidPositions(ctx: Context) {
     }
     add('Collateral', p.supply)
     add('Borrowed', p.borrow)
-    const price = v?.oraclePriceLiquidate && BigInt(v.oraclePriceLiquidate)
-    const health = v && price ? fluidHealth(p.supply, p.borrow, price, v.liquidationThreshold) : undefined
+    const price = configs.oraclePriceLiquidate
+    const health = fluidHealth(p.supply, p.borrow, price, configs.liquidationThreshold)
     result.holdings.push({
-      label: `Vault #${v?.id ?? '?'} · NFT #${id}`, balances, health,
+      label: `Vault #${v?.id ?? '?'} · NFT #${id}${p.isLiquidated ? ' · Partially liquidated（已被部分清算）' : ''}`, balances, health,
       reason: !v ? 'Vault metadata unavailable' : p.borrow && !price ? 'Liquidation price unavailable' : undefined,
     })
   })
