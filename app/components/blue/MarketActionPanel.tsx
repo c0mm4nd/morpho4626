@@ -16,6 +16,7 @@ import { fmt, oraclePrice } from '@/lib/format'
 import { format } from '@morpho-org/morpho-ts'
 import { useTxFlow } from '@/lib/tx/useTxFlow'
 import { WalletButton } from '@/components/layout/WalletButton'
+import { chainCapabilities } from '@/lib/chains'
 
 type Detail = ReturnType<typeof useMarketDetail>
 type Mode = 'lend' | 'borrow'
@@ -153,7 +154,7 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
           </Button>
         ) : <div className="[&>button]:h-9 [&>button]:w-full"><WalletButton /></div>}
 
-        {mode === 'borrow' && (
+        {mode === 'borrow' && chainCapabilities(chainId).leverage && (
           <Button asChild variant="ghost" size="sm" className="w-full text-xs text-muted-foreground">
             <Link to={`/leverage?chain=${chainId}&market=${position?.market.id ?? ''}`}>
               <ChartNoAxesCombined /> Open in leverage workbench

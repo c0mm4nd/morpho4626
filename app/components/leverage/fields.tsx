@@ -80,7 +80,7 @@ export function ChoiceField<T extends FieldValues>({ control, name, label, hint,
   name: FieldPath<T>
   label: string
   hint?: string
-  options: { value: string; label: string }[]
+  options: { value: string; label: string; disabled?: boolean }[]
 }) {
   return (
     <Controller
@@ -91,7 +91,7 @@ export function ChoiceField<T extends FieldValues>({ control, name, label, hint,
           <FieldLabel label={label} hint={hint} />
           <ToggleGroup type="single" variant="outline" size="sm" className="w-full" value={field.value} onValueChange={(v) => v && field.onChange(v)}>
             {options.map((option) => (
-              <ToggleGroupItem key={option.value} value={option.value} className="h-7 flex-1 text-[11px]">{option.label}</ToggleGroupItem>
+              <ToggleGroupItem key={option.value} value={option.value} disabled={option.disabled} className="h-7 flex-1 text-[11px]">{option.label}</ToggleGroupItem>
             ))}
           </ToggleGroup>
         </div>

@@ -34,11 +34,20 @@ it('configures fallback transports (custom > public > default) for Blue markets 
   expect(config.connectors.map((connector) => connector.id)).toContain('injected')
   expect(config.connectors.map((connector) => connector.id)).not.toContain('walletConnect')
   for (const chain of chains) {
-    expect(getChainAddresses(chain.id).bundler3.generalAdapter1).toBeTruthy()
+    expect(getChainAddresses(chain.id).morpho).toMatch(/^0x[0-9a-fA-F]{40}$/)
+    expect(chain.contracts?.multicall3?.address).toBeTruthy()
     const client = config.getClient({ chainId: chain.id })
     expect(client.transport.type).toBe('fallback')
     const urls = client.transport.transports.map((t) => t.value?.url)
     expect(urls.at(-1)).toBe(chain.rpcUrls.default.http[0])
     if (chain.id === 1) expect(urls[0]).toBe('https://rpc.example.test')
   }
+})
+
+it('reports Bundler3 / ParaswapAdapter capabilities per chain', async () => {
+  const { chainCapabilities } = await import('./chains')
+  expect(chainCapabilities(1)).toEqual({ leverage: true, swap: true })
+  expect(chainCapabilities(143)).toEqual({ leverage: true, swap: false })
+  for (const id of [5042, 4663, 196]) expect(chainCapabilities(id)).toEqual({ leverage: false, swap: false })
+  expect(chainCapabilities(424242)).toEqual({ leverage: false, swap: false })
 })

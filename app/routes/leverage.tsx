@@ -6,7 +6,7 @@ import { useSearchParams } from 'react-router'
 import { formatUnits, parseUnits } from 'viem'
 import { useChainId } from 'wagmi'
 import { formatPrice } from '@/components/blue/MarketActionPanel'
-import { HealthFactor, healthTone, PageHeader, Section, toneClass } from '@/components/data/display'
+import { chainName, HealthFactor, healthTone, PageHeader, Section, toneClass } from '@/components/data/display'
 import { WalletButton } from '@/components/layout/WalletButton'
 import { ChoiceField, SwitchField, TextField } from '@/components/leverage/fields'
 import { MarketPicker } from '@/components/leverage/MarketPicker'
@@ -29,6 +29,7 @@ import type { TxStep } from '@/lib/tx/useTxFlow'
 import { useTxFlow } from '@/lib/tx/useTxFlow'
 import { UnsupportedChain } from '@/components/layout/UnsupportedChain'
 import { isSupportedChain } from '@/lib/wagmi'
+import { chainCapabilities } from '@/lib/chains'
 
 type Token = { symbol: string; decimals: number }
 
@@ -90,14 +91,33 @@ export function Leverage() {
   const [params] = useSearchParams()
   const walletChain = useChainId()
   const chainId = params.has('chain') ? Number(params.get('chain')) : walletChain
-  return isSupportedChain(chainId) ? <Workbench chainId={chainId} /> : <UnsupportedChain chainId={chainId} />
+  if (!isSupportedChain(chainId)) return <UnsupportedChain chainId={chainId} />
+  if (!chainCapabilities(chainId).leverage) return <NoLeverage chainId={chainId} />
+  return <Workbench chainId={chainId} />
+}
+
+function NoLeverage({ chainId }: { chainId: number }) {
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Leverage workbench" />
+      <Card className="items-center gap-2 border-dashed py-16 text-center shadow-none">
+        <Info className="size-5 text-muted-foreground" />
+        <p className="text-sm font-medium">Leverage is not available on {chainName(chainId)}</p>
+        <p className="max-w-md text-xs text-muted-foreground">
+          Single-transaction leverage runs through Morpho Bundler3 and GeneralAdapter1, which are not deployed on this chain.
+          Markets and vaults still support direct supply, borrow, collateral and repay from their detail pages.
+        </p>
+      </Card>
+    </div>
+  )
 }
 
 function Workbench({ chainId }: { chainId: number }) {
   const [params, setParams] = useSearchParams()
   const form = useForm<LeverageForm>({ defaultValues: { ...defaultLeverageForm, marketId: params.get('market') ?? '' } })
   const values = useWatch({ control: form.control }) as LeverageForm
-  const isSwap = values.route === 'swap'
+  const swapAvailable = chainCapabilities(chainId).swap
+  const isSwap = values.route === 'swap' && swapAvailable
   const engine = useLeverageEngine(chainId, values)
   const swap = useSwapEngine(chainId, values, isSwap)
   const flow = useTxFlow(chainId)
@@ -114,8 +134,8 @@ function Workbench({ chainId }: { chainId: number }) {
   const psmExit = values.mode === 'redeem' && engine.route?.depositAssetRoute?.kind === 'psm'
   const vaultRouteAvailable = !!engine.route?.depositAssetRoute && !psmExit && !asyncRedeem
   useEffect(() => {
-    if (engine.route && !vaultRouteAvailable && values.route === 'vault') form.setValue('route', 'swap')
-  }, [engine.route, vaultRouteAvailable, values.route, form])
+    if (engine.route && !vaultRouteAvailable && values.route === 'vault' && swapAvailable) form.setValue('route', 'swap')
+  }, [engine.route, vaultRouteAvailable, values.route, form, swapAvailable])
 
   const view = useMemo<View>(() => {
     if (isSwap) {
@@ -196,7 +216,9 @@ function Workbench({ chainId }: { chainId: number }) {
       rows,
       notes,
       warnings: draft.warnings,
-      error: engine.error || draft.error || engine.depositSizing.error || engine.strategy.error || (engine.risk.ok ? '' : engine.risk.error),
+      error: (engine.route && !vaultRouteAvailable && !swapAvailable
+        ? `This market needs the swap route, but Bundler3's ParaswapAdapter is not deployed on ${chainName(chainId)}.`
+        : '') || engine.error || draft.error || engine.depositSizing.error || engine.strategy.error || (engine.risk.ok ? '' : engine.risk.error),
       pending: engine.pending,
       ready: !!draft.plan && !draft.error && engine.risk.ok,
       routeLabel: route?.depositAssetRoute && snapshot
@@ -207,7 +229,7 @@ function Workbench({ chainId }: { chainId: number }) {
       buildSteps: engine.buildSteps,
       account: engine.account,
     }
-  }, [isSwap, swap, engine, values.mode, psmExit, asyncRedeem])
+  }, [isSwap, swap, engine, values.mode, psmExit, asyncRedeem, vaultRouteAvailable, swapAvailable, chainId])
 
   const { loan, collateral } = view
 
@@ -267,7 +289,7 @@ function Workbench({ chainId }: { chainId: number }) {
               hint="Vault: deposit into / redeem from the ERC-4626 collateral (direct or via LitePSM). Swap: trade loan ↔ collateral through Velora — works for any collateral."
               options={[
                 { value: 'vault', label: engine.route && !vaultRouteAvailable ? 'ERC-4626 (n/a)' : 'ERC-4626 / PSM' },
-                { value: 'swap', label: 'Swap · Velora' },
+                { value: 'swap', label: swapAvailable ? 'Swap · Velora' : 'Swap (n/a)', disabled: !swapAvailable },
               ]}
             />
           </CardHeader>
