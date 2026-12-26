@@ -7,7 +7,10 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Separator } from '@/components/ui/separator'
 import { cn } from '@/lib/utils'
 
-export type FacetOption = { value: string; label: string; count: number; icon?: ReactNode }
+/** `stale`: selected (e.g. from the URL or another network) but absent from the current rows. */
+export type FacetOption = { value: string; label: string; count: number; icon?: ReactNode; stale?: boolean }
+
+const shortValue = (value: string) => (value.length > 14 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value)
 
 /** shadcn data-table faceted filter: multi-select with per-option counts, searchable. */
 export function FacetedFilter({ title, options, selected, onChange }: {
@@ -16,12 +19,11 @@ export function FacetedFilter({ title, options, selected, onChange }: {
   selected: string[]
   onChange: (values: string[]) => void
 }) {
-  const set = new Set(selected)
+  // Case-insensitive throughout: a lowercase address in the URL selects the checksummed option.
+  const set = new Set(selected.map((v) => v.toLowerCase()))
   const toggle = (value: string) => {
-    const next = new Set(set)
-    if (next.has(value)) next.delete(value)
-    else next.add(value)
-    onChange([...next])
+    const key = value.toLowerCase()
+    onChange(set.has(key) ? selected.filter((v) => v.toLowerCase() !== key) : [...selected, value])
   }
   return (
     <Popover>
@@ -36,7 +38,7 @@ export function FacetedFilter({ title, options, selected, onChange }: {
               <span className="hidden gap-1 lg:flex">
                 {set.size > 2
                   ? <Badge variant="secondary" className="rounded-sm px-1 font-normal">{set.size} selected</Badge>
-                  : options.filter((o) => set.has(o.value)).map((o) => <Badge key={o.value} variant="secondary" className="rounded-sm px-1 font-normal">{o.label}</Badge>)}
+                  : options.filter((o) => set.has(o.value.toLowerCase())).map((o) => <Badge key={o.value} variant="secondary" className="rounded-sm px-1 font-normal">{o.label}</Badge>)}
               </span>
             </>
           )}
@@ -49,14 +51,14 @@ export function FacetedFilter({ title, options, selected, onChange }: {
             <CommandEmpty>No results.</CommandEmpty>
             <CommandGroup>
               {options.map((option) => {
-                const active = set.has(option.value)
+                const active = set.has(option.value.toLowerCase())
                 return (
                   <CommandItem key={option.value} value={`${option.label} ${option.value}`} onSelect={() => toggle(option.value)} className="text-xs">
                     <span className={cn('flex size-4 items-center justify-center rounded-sm border', active ? 'border-primary bg-primary text-primary-foreground' : 'opacity-50')}>
                       {active && <Check className="size-3" />}
                     </span>
                     {option.icon}
-                    <span className="truncate">{option.label}</span>
+                    <span className={cn('truncate', option.stale && 'text-muted-foreground line-through')} title={option.stale ? 'Not available in this view' : undefined}>{option.label}</span>
                     <span className="num ml-auto text-[11px] text-muted-foreground">{option.count}</span>
                   </CommandItem>
                 )
@@ -78,8 +80,9 @@ export function FacetedFilter({ title, options, selected, onChange }: {
 }
 
 /**
- * Facet options: the option set comes from `all` rows (so a selected value never disappears), counts come
- * from `counted` (rows passing every other active filter). Zero-count options are dropped unless selected.
+ * Facet options: the option set comes from `all` rows, counts come from `counted` (rows passing every other
+ * active filter). Zero-count options are dropped unless selected; a selected value no row carries (another
+ * network, a hand-edited URL) is kept as a struck-through option so the filter stays visible and removable.
  */
 export function facetOptions<T>(
   all: T[],
@@ -88,6 +91,7 @@ export function facetOptions<T>(
   label: (row: T) => string,
   icon?: (row: T) => ReactNode,
   selected: string[] = [],
+  staleLabel: (value: string) => string = shortValue,
 ): FacetOption[] {
   const map = new Map<string, FacetOption>()
   for (const row of all) {
@@ -100,9 +104,15 @@ export function facetOptions<T>(
     if (option) option.count++
   }
   const chosen = new Set(selected.map((v) => v.toLowerCase()))
-  return [...map.values()]
-    .filter((o) => o.count > 0 || chosen.has(o.value.toLowerCase()))
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+  const stale = selected
+    .filter((v, i) => !map.has(v.toLowerCase()) && selected.findIndex((w) => w.toLowerCase() === v.toLowerCase()) === i)
+    .map((value) => ({ value, label: staleLabel(value), count: 0, stale: true }))
+  return [
+    ...[...map.values()]
+      .filter((o) => o.count > 0 || chosen.has(o.value.toLowerCase()))
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
+    ...stale,
+  ]
 }
 
 export function ResetFilters({ active, onReset }: { active: boolean; onReset: () => void }) {

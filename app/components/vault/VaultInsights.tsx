@@ -5,7 +5,7 @@ import { vaultV2Abi } from '@morpho-org/blue-sdk-viem'
 import { decodeAbiParameters, formatUnits, isAddress, isHex, parseAbi, toFunctionSelector, zeroAddress, type Address, type Hex } from 'viem'
 import { buildMarketId } from '../../../sdk/morphoBundlerOfficial.js'
 import { useReadContracts } from 'wagmi'
-import { amountAxis, extentOf, percentAxis, RangeToggle, TimeSeriesChart, type Point } from '@/components/charts/TimeSeriesChart'
+import { amountAxis, percentAxis, RangeToggle, TimeSeriesChart, type Point } from '@/components/charts/TimeSeriesChart'
 import { Param } from '@/components/blue/MarketInsights'
 import { AddressLink, Section } from '@/components/data/display'
 import { Badge } from '@/components/ui/badge'
@@ -15,7 +15,9 @@ import { useCuratorDetails, usePendingGovernance, useVaultHistory, useWithdrawal
 import type { ApiVault, GovernanceAction, HistoryLookback, VaultVersion } from '@/lib/morpho-api/rest'
 import type { TokenMeta } from '@/lib/morpho-api/onchain'
 
-export function VaultHistory({ chainId, vault, version, asset }: { chainId: number; vault: Address; version?: VaultVersion; asset?: TokenMeta }) {
+export function VaultHistory({ chainId, vault, version, asset, assetFailed = false, onRetryAsset }: {
+  chainId: number; vault: Address; version?: VaultVersion; asset?: TokenMeta; assetFailed?: boolean; onRetryAsset?: () => void
+}) {
   const [lookback, setLookback] = useState<HistoryLookback>('thirty_days')
   const history = useVaultHistory(version, chainId, vault, lookback)
   const decimals = asset?.decimals ?? 18
@@ -31,10 +33,12 @@ export function VaultHistory({ chainId, vault, version, asset }: { chainId: numb
     <Section title="History" actions={<RangeToggle value={lookback} onChange={setLookback} />}>
       <div className="grid gap-3 xl:grid-cols-2 [&>*]:min-w-0">
         <TimeSeriesChart title="Realized APY (net of fees)" data={points} lookback={lookback} loading={history.isFetching} error={history.apyError} onRetry={history.retry}
-          series={[{ key: 'apy', label: 'APY', slot: 1 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis(...extentOf(points, ['apy']))} />
-        <TimeSeriesChart title={`Deposits & liquidity (${symbol})`} data={asset ? points : undefined} lookback={lookback} loading={history.isFetching || !asset} error={history.stateError} onRetry={history.retry}
+          series={[{ key: 'apy', label: 'APY', slot: 1 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis} />
+        <TimeSeriesChart title={`Deposits & liquidity (${symbol})`} data={asset ? points : undefined} lookback={lookback} loading={history.isFetching || (!asset && !assetFailed)}
+          error={history.stateError || (!asset && assetFailed)} errorText={!asset && assetFailed ? 'Could not read the asset’s decimals.' : undefined}
+          onRetry={!asset && assetFailed ? onRetryAsset : history.retry}
           series={[{ key: 'tvl', label: 'Total deposits', slot: 1 }, { key: 'liquidity', label: 'Withdrawable', slot: 2 }]}
-          format={(v) => fmt.num(v)} axisFormat={amountAxis(...extentOf(points, ['tvl', 'liquidity']))} />
+          format={(v) => fmt.num(v)} axisFormat={amountAxis} />
       </div>
     </Section>
   )

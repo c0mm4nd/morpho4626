@@ -80,7 +80,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
             <TabsTrigger value="governance" className="px-3 text-xs">Governance</TabsTrigger>
           </TabsList>
           <TabsContent value="overview" className="space-y-4">
-            <VaultHistory chainId={chainId} vault={vault} version={detail.version} asset={assetToken} />
+            <VaultHistory chainId={chainId} vault={vault} version={detail.version} asset={assetToken} assetFailed={detail.assetTokenFailed} onRetryAsset={detail.retryTokens} />
             <VaultWithdrawals chainId={chainId} vault={vault} version={detail.version} asset={assetToken} />
             <Section title="Vault">
               <div className="grid gap-x-6 rounded-md border bg-card px-3 py-1 sm:grid-cols-2">

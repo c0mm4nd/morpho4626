@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator'
+import { cn } from '@/lib/utils'
 
 export type RangeField = {
   key: string
@@ -38,12 +39,32 @@ export function RangeFilters({ fields, values, onChange }: {
   }, [open, fields, values])
   const active = fields.filter((f) => values[f.key] != null).length
 
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (open) setErrors({})
+  }, [open])
+
   const apply = () => {
-    onChange(Object.fromEntries(fields.map((f) => {
-      const raw = draft[f.key]?.trim()
-      const n = raw ? Number(raw) : NaN
-      return [f.key, Number.isFinite(n) ? (f.unit === 'pct' ? n / 100 : n) : undefined]
-    })))
+    const next: Record<string, number | undefined> = {}
+    const problems: Record<string, string> = {}
+    for (const f of fields) {
+      // Thousands separators and spaces are fine ("1,000,000"); anything else unparsable is an error, not "any".
+      const raw = draft[f.key]?.replace(/[,_\s]/g, '')
+      if (!raw) continue
+      const n = Number(raw)
+      if (!Number.isFinite(n)) problems[f.key] = 'Enter a number'
+      else next[f.key] = f.unit === 'pct' ? n / 100 : n
+    }
+    // A min above its max can never match anything.
+    for (const min of fields.filter((f) => f.bound === 'min')) {
+      const max = fields.find((f) => f.bound === 'max' && f.label === min.label)
+      const lo = next[min.key]
+      const hi = max && next[max.key]
+      if (max && lo != null && hi != null && lo > hi) problems[max.key] = 'Must be at least the minimum'
+    }
+    setErrors(problems)
+    if (Object.keys(problems).length) return
+    onChange(Object.fromEntries(fields.map((f) => [f.key, next[f.key]])))
     setOpen(false)
   }
 
@@ -58,22 +79,24 @@ export function RangeFilters({ fields, values, onChange }: {
       <PopoverContent className="w-72 space-y-3 p-3" align="start">
         <form onSubmit={(e) => { e.preventDefault(); apply() }} className="space-y-2.5">
           {fields.map((f) => (
-            <div key={f.key} className="grid grid-cols-[1fr_7rem] items-center gap-2">
+            <div key={f.key} className="grid grid-cols-[1fr_7rem] items-center gap-x-2 gap-y-1">
               <Label htmlFor={`range-${f.key}`} className="text-xs text-muted-foreground">{f.label} {f.bound === 'min' ? '≥' : '≤'}</Label>
-              <div className="flex items-center rounded-md border bg-background focus-within:ring-2 focus-within:ring-ring">
+              <div className={cn('flex items-center rounded-md border bg-background focus-within:ring-2 focus-within:ring-ring', errors[f.key] && 'border-destructive')}>
                 {f.unit === 'usd' && <span className="pl-2 text-xs text-muted-foreground">$</span>}
                 <Input
                   id={`range-${f.key}`} inputMode="decimal" placeholder="any" value={draft[f.key] ?? ''}
+                  aria-invalid={!!errors[f.key]} aria-describedby={errors[f.key] ? `range-${f.key}-error` : undefined}
                   onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
                   className="num h-7 border-0 bg-transparent px-2 text-xs shadow-none focus-visible:ring-0 md:text-xs dark:bg-transparent"
                 />
                 {f.unit === 'pct' && <span className="pr-2 text-xs text-muted-foreground">%</span>}
               </div>
+              {errors[f.key] && <p id={`range-${f.key}-error`} className="col-span-2 text-right text-[11px] text-destructive">{errors[f.key]}</p>}
             </div>
           ))}
           <Separator />
           <div className="flex justify-between">
-            <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setDraft({})}>Clear</Button>
+            <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => { setDraft({}); setErrors({}) }}>Clear</Button>
             <Button type="submit" size="sm" className="h-7 text-xs">Apply</Button>
           </div>
         </form>

@@ -77,6 +77,12 @@ export type ChainToken = { chainId: number; address: Address }
 const logoFor = (symbol: string | undefined) =>
   symbol ? `https://cdn.morpho.org/assets/logos/${symbol.toLowerCase()}.svg` : undefined
 
+export type TokenMap = Map<string, TokenMeta> & {
+  /** Keys whose `decimals()` read failed (or whose whole batch failed): settled, will not appear by waiting. */
+  failed: Set<string>
+  refetch: () => void
+}
+
 /** ERC20 symbol/decimals for tokens on any chains, keyed by `chainKey`. Logos from Morpho's CDN. */
 export function useOnchainTokensMulti(tokens: (ChainToken | undefined)[]) {
   const unique = [...new Map(tokens.filter((t): t is ChainToken => !!t?.address).map((t) => [chainKey(t.chainId, t.address), t])).values()]
@@ -85,26 +91,29 @@ export function useOnchainTokensMulti(tokens: (ChainToken | undefined)[]) {
     { address, abi: erc20Abi, functionName: 'decimals', chainId } as const,
   ])
   const query = useReadContracts({ contracts, query: { enabled: unique.length > 0, staleTime: Infinity } })
+  const { refetch } = query
   return useMemo(() => {
-    const byKey = new Map<string, TokenMeta>()
+    const byKey = Object.assign(new Map<string, TokenMeta>(), { failed: new Set<string>(), refetch: () => void refetch() }) as TokenMap
     unique.forEach(({ chainId, address }, index) => {
       const symbol = query.data?.[index * 2]
       const decimals = query.data?.[index * 2 + 1]
+      if (decimals?.status === 'failure' || (!query.data && query.isError)) byKey.failed.add(chainKey(chainId, address))
       if (decimals?.status !== 'success') return
       const sym = symbol?.status === 'success' ? String(symbol.result) : undefined
       byKey.set(chainKey(chainId, address), { address, symbol: sym ?? null, decimals: Number(decimals.result), logo_uri: logoFor(sym) })
     })
     return byKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query.data, unique.map((t) => chainKey(t.chainId, t.address)).join()])
+  }, [query.data, query.isError, refetch, unique.map((t) => chainKey(t.chainId, t.address)).join()])
 }
 
 /** Single-chain view keyed by lowercase address. */
 export function useOnchainTokens(chainId: number, tokens: (Address | undefined)[]) {
   const multi = useOnchainTokensMulti(tokens.map((address) => (address ? { chainId, address } : undefined)))
   return useMemo(() => {
-    const byAddress = new Map<string, TokenMeta>()
-    multi.forEach((token, key) => byAddress.set(key.slice(key.indexOf(':') + 1), token))
+    const strip = (key: string) => key.slice(key.indexOf(':') + 1)
+    const byAddress = Object.assign(new Map<string, TokenMeta>(), { failed: new Set([...multi.failed].map(strip)), refetch: multi.refetch }) as TokenMap
+    multi.forEach((token, key) => byAddress.set(strip(key), token))
     return byAddress
   }, [multi])
 }

@@ -6,6 +6,7 @@ import { Apy, chainName, PageHeader, TokenIcon, TokenPair, Utilization } from '@
 import { columnsFor, DataTable, type Columns } from '@/components/data/DataTable'
 import { facetOptions, FacetedFilter, ResetFilters } from '@/components/filters/FacetedFilter'
 import { ListToolbar, SearchInput } from '@/components/filters/ListToolbar'
+import { mineState, MineNotice, MineToggle } from '@/components/filters/MineFilter'
 import { RangeChips, RangeFilters, type RangeField } from '@/components/filters/RangeFilters'
 import { Switch } from '@/components/ui/switch'
 import { useUrlFilters } from '@/hooks/use-url-filters'
@@ -89,6 +90,9 @@ const filterKeys = {
 }
 type FilterKey = (typeof filterKeys)[keyof typeof filterKeys][number]
 
+/** A hand-edited LLTV that is not a wad integer stays visible as-is. */
+const lltvLabel = (value: string) => (/^\d{16,}$/.test(value) ? fmt.wadPct(BigInt(value), 1) : value)
+
 const pctOf = (wad: bigint | undefined) => (wad == null ? undefined : Number(formatUnits(wad, 18)))
 
 export function Markets() {
@@ -99,14 +103,17 @@ export function Markets() {
   const chainIds = useMemo(() => resolveNetwork(filters.text.network, chainId), [filters.text.network, chainId])
   const allChains = chainIds.length > 1
   const { rows, isLoading, error } = useMarketRows(chainIds)
-  const { blue } = useUserPositions(address)
-  const mine = useMemo(() => new Set((blue.data ?? [])
+  const { blue: positions } = useUserPositions(address)
+  const mine = useMemo(() => new Set((positions.data ?? [])
     .filter((p) => p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n)
-    .map((p) => chainKey(p.chain_id, p.market_id))), [blue.data])
+    .map((p) => chainKey(p.chain_id, p.market_id))), [positions.data])
   const tableColumns = useMemo(() => (allChains ? [columns[0]!, chainColumn, ...columns.slice(1)] : columns), [allChains])
 
 
   const { lists, numbers, flags, text } = filters
+  const mineMode = mineState(flags.mine, address, positions)
+  // Without a wallet the flag is ignored (with a notice) rather than silently emptying the list.
+  const byMine = mineMode !== 'off' && mineMode !== 'disconnected'
   // `skip` leaves one facet out so its option counts reflect every *other* active filter.
   const matches = useMemo(() => {
     const query = text.q.trim().toLowerCase()
@@ -114,13 +121,13 @@ export function Markets() {
     const atLeast = (value: number | null | undefined, min: number | undefined) => min == null || (value != null && value >= min)
     const atMost = (value: number | null | undefined, max: number | undefined) => max == null || (value != null && value <= max)
     return (row: (typeof rows)[number], skip?: string) =>
-      (skip === 'chain' || inList(lists.chain, String(row.chainId))) &&
+      (skip === 'chain' || !allChains || inList(lists.chain, String(row.chainId))) &&
       (skip === 'collateral' || inList(lists.collateral, row.api.collateral_token)) &&
       (skip === 'loan' || inList(lists.loan, row.api.loan_token)) &&
       (skip === 'lltv' || inList(lists.lltv, row.lltv.toString())) &&
-      (!flags.mine || mine.has(chainKey(row.chainId, row.id))) &&
+      (!byMine || mine.has(chainKey(row.chainId, row.id))) &&
       // Small markets are hidden unless asked for, matched by the user's own position, or of unknown size.
-      (flags.small || flags.mine || row.supplyUsd == null || row.supplyUsd >= SMALL_MARKET_USD) &&
+      (skip === 'small' || flags.small || byMine || row.supplyUsd == null || row.supplyUsd >= SMALL_MARKET_USD) &&
       atLeast(row.supplyUsd, numbers.minSupply) &&
       atLeast(row.liquidityUsd, numbers.minLiquidity) &&
       atLeast(row.supplyApy, numbers.minSupplyApy) &&
@@ -128,20 +135,24 @@ export function Markets() {
       atLeast(pctOf(row.utilization), numbers.minUtil) &&
       atMost(pctOf(row.utilization), numbers.maxUtil) &&
       (!query || [row.collateral?.symbol, row.loan?.symbol, row.id, row.api.collateral_token, row.api.loan_token].some((v) => v?.toLowerCase().includes(query)))
-  }, [lists, numbers, flags, text, mine])
+  }, [lists, numbers, flags, text, mine, byMine, allChains])
   const filtered = useMemo(() => rows.filter((row) => matches(row)), [rows, matches])
   const facets = useMemo(() => ({
     chain: facetOptions(rows, rows.filter((r) => matches(r, 'chain')), (r) => String(r.chainId), (r) => chainName(r.chainId), undefined, lists.chain),
     collateral: facetOptions(rows, rows.filter((r) => matches(r, 'collateral')), (r) => r.api.collateral_token, (r) => r.collateral?.symbol ?? r.api.collateral_token.slice(0, 8), (r) => <TokenIcon token={r.collateral} className="size-4" />, lists.collateral),
     loan: facetOptions(rows, rows.filter((r) => matches(r, 'loan')), (r) => r.api.loan_token, (r) => r.loan?.symbol ?? r.api.loan_token.slice(0, 8), (r) => <TokenIcon token={r.loan} className="size-4" />, lists.loan),
-    lltv: facetOptions(rows, rows.filter((r) => matches(r, 'lltv')), (r) => r.lltv.toString(), (r) => fmt.wadPct(r.lltv, 1), undefined, lists.lltv).sort((a, b) => Number(BigInt(b.value) - BigInt(a.value))),
+    lltv: facetOptions(rows, rows.filter((r) => matches(r, 'lltv')), (r) => r.lltv.toString(), (r) => fmt.wadPct(r.lltv, 1), undefined, lists.lltv, lltvLabel)
+      .sort((a, b) => Number(!!a.stale) - Number(!!b.stale) || (a.stale || b.stale ? 0 : Number(BigInt(b.value) - BigInt(a.value)))),
   }), [rows, matches, lists])
-  const hiddenSmall = flags.small || flags.mine ? 0 : rows.filter((r) => r.supplyUsd != null && r.supplyUsd < SMALL_MARKET_USD).length
+  // Rows that turning on "Show small" would actually add, given every other active filter.
+  const hiddenSmall = flags.small || byMine ? 0 : rows.filter((r) => r.supplyUsd != null && r.supplyUsd < SMALL_MARKET_USD && matches(r, 'small')).length
+  const mineCount = useMemo(() => rows.filter((r) => mine.has(chainKey(r.chainId, r.id))).length, [rows, mine])
 
   return (
     <div className="space-y-4">
       <PageHeader title="Markets" description={`Morpho Blue markets listed on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Supply, borrow and manage collateral directly.`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load markets: {String(error.message)}</AlertDescription></Alert>}
+      <MineNotice state={mineMode} noun="positions" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
       <div className="space-y-2">
         <ListToolbar status={isLoading ? 'Loading…' : `${filtered.length} of ${rows.length} markets`}>
           <NetworkSelect value={text.network} fallback={chainId} onChange={(network) => filters.update({ network, chain: undefined })} />
@@ -151,11 +162,7 @@ export function Markets() {
           <FacetedFilter title="Loan asset" options={facets.loan} selected={lists.loan} onChange={(loan) => filters.update({ loan })} />
           <FacetedFilter title="LLTV" options={facets.lltv} selected={lists.lltv} onChange={(lltv) => filters.update({ lltv })} />
           <RangeFilters fields={rangeFields} values={numbers} onChange={(values) => filters.update(values)} />
-          {address && (
-            <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs">
-              <Switch checked={flags.mine} onCheckedChange={(mine) => filters.update({ mine })} className="scale-90" /> My positions{mine.size ? ` (${mine.size})` : ''}
-            </label>
-          )}
+          <MineToggle label="My positions" state={mineMode} connected={!!address} count={mineCount} onChange={(mine) => filters.update({ mine })} />
           <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs" title={`Markets under $${SMALL_MARKET_USD / 1000}k total supply`}>
             <Switch checked={flags.small} onCheckedChange={(small) => filters.update({ small })} className="scale-90" /> Show small{hiddenSmall ? ` (+${hiddenSmall})` : ''}
           </label>
@@ -166,7 +173,7 @@ export function Markets() {
       <DataTable
         columns={tableColumns}
         data={filtered}
-        loading={isLoading}
+        loading={isLoading || mineMode === 'loading'}
         initialSorting={[{ id: 'supply', desc: true }]}
         empty={rows.length > 0 ? (
           <span className="inline-flex flex-col items-center gap-2">

@@ -123,6 +123,9 @@ export function useVaultDetail(chainId: number, vault: Address) {
     symbol: (base.data?.[4]?.result as string | undefined) ?? meta?.symbol,
     asset,
     assetToken,
+    /** The asset's decimals could not be read; amount views should say so instead of loading forever. */
+    assetTokenFailed: !!asset && tokens.failed.has(asset.toLowerCase()),
+    retryTokens: tokens.refetch,
     assetPrice: lookup(prices, asset),
     shareDecimals,
     sharePrice: oneShare.data?.[0]?.result as bigint | undefined,

@@ -6,6 +6,7 @@ import { Apy, chainName, PageHeader, TokenIcon, TokenLabel, VersionBadge } from 
 import { columnsFor, DataTable, type Columns } from '@/components/data/DataTable'
 import { facetOptions, FacetedFilter, ResetFilters } from '@/components/filters/FacetedFilter'
 import { ListToolbar, SearchInput } from '@/components/filters/ListToolbar'
+import { mineState, MineNotice, MineToggle } from '@/components/filters/MineFilter'
 import { RangeChips, RangeFilters, type RangeField } from '@/components/filters/RangeFilters'
 import { Switch } from '@/components/ui/switch'
 import { useUrlFilters } from '@/hooks/use-url-filters'
@@ -105,6 +106,9 @@ export function Vaults() {
 
 
   const { lists, numbers, flags, text } = filters
+  const mineMode = mineState(flags.mine, address, positions)
+  // Without a wallet the flag is ignored (with a notice) rather than silently emptying the list.
+  const byMine = mineMode !== 'off' && mineMode !== 'disconnected'
   // `skip` leaves one facet out so its option counts reflect every *other* active filter.
   const matches = useMemo(() => {
     const query = text.q.trim().toLowerCase()
@@ -112,17 +116,17 @@ export function Vaults() {
     const atLeast = (value: number | null | undefined, min: number | undefined) => min == null || (value != null && value >= min)
     const atMost = (value: number | null | undefined, max: number | undefined) => max == null || (value != null && value <= max)
     return (row: (typeof rows)[number], skip?: string) =>
-      (skip === 'chain' || inList(lists.chain, String(row.chainId))) &&
+      (skip === 'chain' || !allChains || inList(lists.chain, String(row.chainId))) &&
       (skip === 'asset' || inList(lists.asset, row.asset)) &&
       (skip === 'curator' || inList(lists.curator, curatorKey(row))) &&
       (skip === 'version' || inList(lists.version, row.version)) &&
-      (!flags.mine || mine.has(chainKey(row.chainId, row.address))) &&
-      (flags.small || flags.mine || row.tvlUsd == null || row.tvlUsd >= SMALL_VAULT_USD) &&
+      (!byMine || mine.has(chainKey(row.chainId, row.address))) &&
+      (skip === 'small' || flags.small || byMine || row.tvlUsd == null || row.tvlUsd >= SMALL_VAULT_USD) &&
       atLeast(row.tvlUsd, numbers.minTvl) &&
       atLeast(row.apy, numbers.minApy) &&
       atMost(row.performanceFee == null ? 0 : Number(formatUnits(row.performanceFee, 18)), numbers.maxFee) &&
       (!query || [row.name, row.symbol, row.address, row.assetToken?.symbol, row.curatorInfo?.name].some((v) => v?.toLowerCase().includes(query)))
-  }, [lists, numbers, flags, text, mine])
+  }, [lists, numbers, flags, text, mine, byMine, allChains])
   const filtered = useMemo(() => rows.filter((row) => matches(row)), [rows, matches])
   const facets = useMemo(() => ({
     chain: facetOptions(rows, rows.filter((r) => matches(r, 'chain')), (r) => String(r.chainId), (r) => chainName(r.chainId), undefined, lists.chain),
@@ -130,13 +134,16 @@ export function Vaults() {
     curator: facetOptions(rows, rows.filter((r) => matches(r, 'curator')), curatorKey, (r) => r.curatorInfo?.name ?? (r.curator && r.curator !== zeroAddress ? shortAddress(r.curator) : 'No curator'), (r) => (r.curatorInfo?.image_url ? <img src={r.curatorInfo.image_url} alt="" className="size-4 rounded-full" /> : undefined), lists.curator),
     version: facetOptions(rows, rows.filter((r) => matches(r, 'version')), (r) => r.version, (r) => (r.version === 'v1' ? 'MetaMorpho V1' : 'Vault V2'), undefined, lists.version),
   }), [rows, matches, lists])
-  const hiddenSmall = flags.small || flags.mine ? 0 : rows.filter((r) => r.tvlUsd != null && r.tvlUsd < SMALL_VAULT_USD).length
+  // Rows that turning on "Show small" would actually add, given every other active filter.
+  const hiddenSmall = flags.small || byMine ? 0 : rows.filter((r) => r.tvlUsd != null && r.tvlUsd < SMALL_VAULT_USD && matches(r, 'small')).length
+  const mineCount = useMemo(() => rows.filter((r) => mine.has(chainKey(r.chainId, r.address))).length, [rows, mine])
 
   return (
     <div className="space-y-4">
       <PageHeader title="Vaults" description={`Listed MetaMorpho (V1) and Vault V2 on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Deposit to earn curated yield.`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load vaults: {String(error.message)}</AlertDescription></Alert>}
       {!error && partialError && <Alert><AlertDescription>{partialError}</AlertDescription></Alert>}
+      <MineNotice state={mineMode} noun="deposits" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
       <div className="space-y-2">
         <ListToolbar status={isLoading ? 'Loading…' : `${filtered.length} of ${rows.length} vaults${apyLoaded < total ? ` · APY ${apyLoaded}/${total}` : ''}`}>
           <NetworkSelect value={text.network} fallback={chainId} onChange={(network) => filters.update({ network, chain: undefined })} />
@@ -146,11 +153,7 @@ export function Vaults() {
           <FacetedFilter title="Curator" options={facets.curator} selected={lists.curator} onChange={(curator) => filters.update({ curator })} />
           <FacetedFilter title="Version" options={facets.version} selected={lists.version} onChange={(version) => filters.update({ version })} />
           <RangeFilters fields={rangeFields} values={numbers} onChange={(values) => filters.update(values)} />
-          {address && (
-            <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs">
-              <Switch checked={flags.mine} onCheckedChange={(mine) => filters.update({ mine })} className="scale-90" /> My deposits{mine.size ? ` (${mine.size})` : ''}
-            </label>
-          )}
+          <MineToggle label="My deposits" state={mineMode} connected={!!address} count={mineCount} onChange={(mine) => filters.update({ mine })} />
           <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs" title={`Vaults under $${SMALL_VAULT_USD / 1000}k in deposits`}>
             <Switch checked={flags.small} onCheckedChange={(small) => filters.update({ small })} className="scale-90" /> Show small{hiddenSmall ? ` (+${hiddenSmall})` : ''}
           </label>
@@ -161,7 +164,7 @@ export function Vaults() {
       <DataTable
         columns={tableColumns}
         data={filtered}
-        loading={isLoading}
+        loading={isLoading || mineMode === 'loading'}
         initialSorting={[{ id: 'tvl', desc: true }]}
         empty={rows.length > 0 ? (
           <span className="inline-flex flex-col items-center gap-2">

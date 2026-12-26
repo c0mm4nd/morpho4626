@@ -87,7 +87,7 @@ function MarketDetailView({ chainId }: { chainId: number }) {
                 </CardContent>
               </Card>
             </Section>
-            <MarketHistory chainId={chainId} marketId={marketId} tokens={tokens} idle={market?.params.collateralToken === zeroAddress} />
+            <MarketHistory chainId={chainId} marketId={marketId} tokens={tokens} tokenFailed={detail.loanTokenFailed} onRetryToken={detail.retryTokens} idle={market?.params.collateralToken === zeroAddress} />
             <MarketApyAverages chainId={chainId} marketId={marketId} />
             <Section title="Market parameters">
               <Card className="py-0">

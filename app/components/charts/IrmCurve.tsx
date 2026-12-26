@@ -4,7 +4,7 @@ import { CartesianGrid, Line, LineChart, ReferenceLine, XAxis, YAxis } from 'rec
 import { formatUnits } from 'viem'
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { fmt } from '@/lib/format'
-import { DataTableView, percentAxis, seriesColors, tickStyle } from './TimeSeriesChart'
+import { axisTicks, DataTableView, percentAxis, seriesColors, tickStyle } from './TimeSeriesChart'
 
 const config: ChartConfig = {
   supplyApy: { label: 'Supply APY', theme: seriesColors[1] },
@@ -26,7 +26,8 @@ export function IrmCurve({ market, height = 220 }: { market: Market; height?: nu
   const [table, setTable] = useState(false)
   if (points.length === 0) return <p className="p-3 text-xs text-muted-foreground">This market does not use the Adaptive Curve IRM.</p>
   const current = Number(formatUnits(market.utilization, 16))
-  const yAxis = percentAxis(0, Math.max(...points.map((p) => p.borrowApy)))
+  const yTicks = axisTicks(0, Math.max(...points.map((p) => p.borrowApy)))
+  const yAxis = percentAxis(yTicks)
   return (
     <div>
       <div className="flex justify-end px-1 pb-1">
@@ -46,7 +47,7 @@ export function IrmCurve({ market, height = 220 }: { market: Market; height?: nu
       <LineChart data={points} margin={{ top: 12, right: 12, bottom: 0, left: 0 }}>
         <CartesianGrid vertical={false} strokeDasharray="2 4" />
         <XAxis dataKey="u" type="number" domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tickFormatter={(v) => `${v}%`} tick={tickStyle} tickLine={false} axisLine={false} tickMargin={6} />
-        <YAxis tickFormatter={yAxis} tick={tickStyle} tickLine={false} axisLine={false} width="auto" />
+        <YAxis tickFormatter={yAxis} tick={tickStyle} tickLine={false} axisLine={false} width="auto" ticks={yTicks} domain={[yTicks[0]!, yTicks[yTicks.length - 1]!]} interval={0} />
         {/* Labels sit at opposite ends (target at the bottom, current at the top) so they never collide. */}
         <ReferenceLine x={90} stroke="var(--muted-foreground)" strokeOpacity={0.6} strokeDasharray="3 3" label={{ value: 'Target 90%', position: 'insideBottomRight', fontSize: 10, fill: 'var(--muted-foreground)' }} />
         <ReferenceLine x={current} stroke="var(--foreground)" strokeOpacity={0.7} label={{ value: `Now ${current.toFixed(1)}%`, position: current > 50 ? 'insideTopRight' : 'insideTopLeft', fontSize: 10, fill: 'var(--foreground)' }} />

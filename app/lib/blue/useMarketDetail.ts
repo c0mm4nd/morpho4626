@@ -38,6 +38,9 @@ export function useMarketDetail(chainId: number, marketId: Hex) {
     isLoading: market.isLoading,
     error: market.error,
     loan: lookup(tokens, params?.loanToken),
+    /** The loan token's decimals could not be read; amount views should say so instead of loading forever. */
+    loanTokenFailed: !!params && tokens.failed.has(params.loanToken.toLowerCase()),
+    retryTokens: tokens.refetch,
     collateral: lookup(tokens, params?.collateralToken),
     loanPrice: lookup(prices, params?.loanToken),
     collateralPrice: lookup(prices, params?.collateralToken),

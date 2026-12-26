@@ -18,8 +18,9 @@ export function useUrlFilters<K extends string>(keys: {
 
   const lists = useMemo(() => Object.fromEntries((keys.lists ?? []).map((k) => [k, params.get(k)?.split(',').filter(Boolean) ?? []])) as Record<K, string[]>, [params, keys.lists])
   const numbers = useMemo(() => Object.fromEntries((keys.numbers ?? []).map((k) => {
-    const raw = params.get(k)
-    const n = raw == null ? NaN : Number(raw)
+    // An empty or partial value (`?maxFee=`) is "no filter", not zero.
+    const raw = params.get(k)?.trim()
+    const n = raw ? Number(raw) : NaN
     return [k, Number.isFinite(n) ? n : undefined]
   })) as Record<K, number | undefined>, [params, keys.numbers])
   const flags = useMemo(() => Object.fromEntries((keys.flags ?? []).map((k) => [k, params.get(k) === '1'])) as Record<K, boolean>, [params, keys.flags])
