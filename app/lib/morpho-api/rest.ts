@@ -270,13 +270,8 @@ const vaultUserPositionSchema = z.object({
 })
 export type ApiVaultPosition = z.infer<typeof vaultUserPositionSchema> & { version: VaultVersion }
 
-export async function fetchUserVaultPositions(user: Address, signal?: AbortSignal): Promise<ApiVaultPosition[]> {
-  const [v1, v2] = await Promise.all([
-    getAll(`/v0/vaults-v1/users/${user}/positions`, {}, vaultUserPositionSchema, signal, 100),
-    getAll(`/v0/vaults-v2/users/${user}/positions`, {}, vaultUserPositionSchema, signal, 100),
-  ])
-  return [...v1.map((p) => ({ ...p, version: 'v1' as const })), ...v2.map((p) => ({ ...p, version: 'v2' as const }))]
-}
+export const fetchUserVaultPositionsByVersion = async (version: VaultVersion, user: Address, signal?: AbortSignal): Promise<ApiVaultPosition[]> =>
+  (await getAll(`/v0/vaults-${version}/users/${user}/positions`, {}, vaultUserPositionSchema, signal, 100)).map((p) => ({ ...p, version }))
 
 const curatorSchema = z.object({
   curator_id: z.string(),

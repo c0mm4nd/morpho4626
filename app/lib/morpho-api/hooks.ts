@@ -4,7 +4,7 @@ import { useCallback, useMemo } from 'react'
 import type { Address, Hex } from 'viem'
 import {
   fetchAllListedMarkets, fetchAllListedVaultsByVersion, fetchCurators, fetchMarketsById, fetchMarketState, fetchToken, fetchTokenPrice,
-  fetchUserBluePositions, fetchUserVaultPositions, fetchVaultAllocations, fetchVaultApy, fetchVaultState,
+  fetchUserBluePositions, fetchUserVaultPositionsByVersion, fetchVaultAllocations, fetchVaultApy, fetchVaultState,
   type ApiCurator, type ApiMarket, type ApiMarketState, type ApiToken, type ApiVault, type VaultVersion,
 } from './rest'
 import { chainKey, type ChainToken } from './onchain'
@@ -252,11 +252,39 @@ export function useUserPositions(user: Address | undefined) {
     enabled: !!user,
     staleTime: minute,
   })
-  const vaults = useQuery({
-    queryKey: ['morpho-api', 'user-vaults', user],
-    queryFn: ({ signal }) => fetchUserVaultPositions(user!, signal),
+  // V1 and V2 separately: one version's outage must not discard the other's positions.
+  const v1 = useQuery({
+    queryKey: ['morpho-api', 'user-vaults', 'v1', user],
+    queryFn: ({ signal }) => fetchUserVaultPositionsByVersion('v1', user!, signal),
     enabled: !!user,
     staleTime: minute,
   })
+  const v2 = useQuery({
+    queryKey: ['morpho-api', 'user-vaults', 'v2', user],
+    queryFn: ({ signal }) => fetchUserVaultPositionsByVersion('v2', user!, signal),
+    enabled: !!user,
+    staleTime: minute,
+  })
+  const settled = !v1.isPending && !v2.isPending
+  const data = useMemo(
+    () => (settled && (v1.data || v2.data) ? [...(v1.data ?? []), ...(v2.data ?? [])] : undefined),
+    [settled, v1.data, v2.data],
+  )
+  const failedVersions = [v1.isError && 'v1', v2.isError && 'v2'].filter(Boolean) as VaultVersion[]
+  const { refetch: refetchV1 } = v1
+  const { refetch: refetchV2 } = v2
+  const refetch = useCallback(() => Promise.all([refetchV1(), refetchV2()]), [refetchV1, refetchV2])
+  const vaults = {
+    /** Positions from every version that loaded; see `failedVersions` for what is missing. */
+    data,
+    isPending: v1.isPending || v2.isPending,
+    isLoading: v1.isLoading || v2.isLoading,
+    /** At least one version failed: `data` may be incomplete. */
+    isError: failedVersions.length > 0,
+    error: v1.error ?? v2.error,
+    failedVersions,
+    dataUpdatedAt: Math.max(v1.dataUpdatedAt, v2.dataUpdatedAt),
+    refetch,
+  }
   return { blue, vaults }
 }

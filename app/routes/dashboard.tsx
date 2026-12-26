@@ -55,7 +55,9 @@ const marketColumns: Columns<MarketPositionRow> = [
   mcol.accessor((row) => row.chainId, { id: 'chain', header: 'Chain', sortFn: 'basic', cell: ({ row }) => <Badge variant="secondary" className="h-5 text-[10px]">{chainName(row.original.chainId)}</Badge> }),
   mcol.accessor((row) => row.supplyUsd ?? -1, {
     id: 'supplied', header: 'Supplied', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
-    cell: ({ row }) => amountCell(row.original.position.supplyAssets, row.original.loan?.decimals, row.original.loan?.symbol, row.original.supplyUsd),
+    cell: ({ row }) => row.original.accrued || row.original.position.supplyAssets === 0n
+      ? amountCell(row.original.position.supplyAssets, row.original.loan?.decimals, row.original.loan?.symbol, row.original.supplyUsd)
+      : <span title="Interest rate unreadable: amount as of the last on-chain update">≥ {amountCell(row.original.position.supplyAssets, row.original.loan?.decimals, row.original.loan?.symbol, row.original.supplyUsd)}</span>,
   }),
   mcol.accessor((row) => row.collateralUsd ?? -1, {
     id: 'collateral', header: 'Collateral', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
@@ -63,7 +65,10 @@ const marketColumns: Columns<MarketPositionRow> = [
   }),
   mcol.accessor((row) => row.borrowUsd ?? -1, {
     id: 'borrowed', header: 'Borrowed', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
-    cell: ({ row }) => amountCell(row.original.position.borrowAssets, row.original.loan?.decimals, row.original.loan?.symbol, row.original.borrowUsd),
+    cell: ({ row }) => row.original.accrued
+      ? amountCell(row.original.position.borrowAssets, row.original.loan?.decimals, row.original.loan?.symbol, row.original.borrowUsd)
+      : row.original.position.borrowAssets === 0n ? amountCell(0n)
+      : <span className="text-destructive" title="Interest rate unreadable: amount as of the last on-chain update, real debt is higher">≥ {amountCell(row.original.position.borrowAssets, row.original.loan?.decimals, row.original.loan?.symbol, row.original.borrowUsd)}</span>,
   }),
   mcol.accessor((row) => Number(row.position.ltv ?? 0n), {
     id: 'ltv', header: 'LTV', sortFn: 'basic', meta: { align: 'right' },
@@ -141,9 +146,9 @@ export function Dashboard() {
         <Stat label="Collateral" value={loadingValue ?? fmt.usd(summary.collateralUsd)} sub={!isLoading && summary.marketsPartial ? 'Partial' : undefined} />
         <Stat label="Debt" value={loadingValue ?? fmt.usd(summary.borrowUsd)} sub={!isLoading && summary.marketsPartial ? 'Partial' : undefined} />
         <Stat label="Lowest health" hint="Health factor below 1.0 is liquidatable"
-          value={loadingValue ?? (gaps.healthUnknown > 0 ? <span className="text-destructive">Unknown</span> : <HealthFactor value={summary.lowestHf} />)}
-          sub={!isLoading && gaps.healthUnknown > 0 ? `${gaps.healthUnknown} unknown${summary.lowestHf != null ? ` · lowest known ${fmt.hf(summary.lowestHf)}` : ''}` : undefined} />
-        <Stat label="Positions" value={loadingValue ?? vaults.length + markets.length + gaps.missingMarkets + gaps.missingVaults}
+          value={loadingValue ?? (gaps.healthUnknown > 0 || gaps.debtsUnknown ? <span className="text-destructive">Unknown</span> : <HealthFactor value={summary.lowestHf} />)}
+          sub={!isLoading && gaps.debtsUnknown ? 'Market positions unavailable' : !isLoading && gaps.healthUnknown > 0 ? `${gaps.healthUnknown} unknown${summary.lowestHf != null ? ` · lowest known ${fmt.hf(summary.lowestHf)}` : ''}` : undefined} />
+        <Stat label="Positions" value={loadingValue ?? `${vaults.length + markets.length + gaps.missingMarkets + gaps.missingVaults}${gaps.discoveryFailed.length ? '+' : ''}`}
           sub={isLoading ? undefined : `${vaults.length + gaps.missingVaults} vaults · ${markets.length + gaps.missingMarkets} markets${gaps.missingMarkets + gaps.missingVaults ? ` (${gaps.missingMarkets + gaps.missingVaults} unreadable)` : ''}`} />
       </StatGrid>
       <Section title="Market positions">
@@ -153,7 +158,7 @@ export function Dashboard() {
           loading={isLoading}
           initialSorting={[{ id: 'hf', desc: false }]}
           rowKey={(row) => `${row.chainId}:${row.marketId}`}
-          empty={gaps.missingMarkets ? `${gaps.missingMarkets} market position${gaps.missingMarkets === 1 ? '' : 's'} could not be loaded.` : 'No market positions.'}
+          empty={gaps.debtsUnknown ? 'Market positions could not be loaded.' : gaps.missingMarkets ? `${gaps.missingMarkets} market position${gaps.missingMarkets === 1 ? '' : 's'} could not be loaded.` : 'No market positions.'}
           onRowClick={(row) => navigate(`/markets/${row.chainId}/${row.marketId}`)}
         />
       </Section>
@@ -164,7 +169,7 @@ export function Dashboard() {
           loading={isLoading}
           initialSorting={[{ id: 'value', desc: true }]}
           rowKey={(row) => `${row.chainId}:${row.vault}`}
-          empty={gaps.missingVaults ? `${gaps.missingVaults} vault position${gaps.missingVaults === 1 ? '' : 's'} could not be loaded.` : 'No vault deposits.'}
+          empty={gaps.discoveryFailed.some((g) => g.startsWith('Vault')) ? 'Vault positions could not be loaded.' : gaps.missingVaults ? `${gaps.missingVaults} vault position${gaps.missingVaults === 1 ? '' : 's'} could not be loaded.` : 'No vault deposits.'}
           onRowClick={(row) => navigate(`/vaults/${row.chainId}/${row.vault}`)}
         />
       </Section>
@@ -178,6 +183,8 @@ function DashboardGaps({ gaps }: { gaps: ReturnType<typeof useDashboard>['gaps']
   const have = (n: number) => (n === 1 ? 'has' : 'have')
   const are = (n: number) => (n === 1 ? 'is' : 'are')
   const lines = [
+    gaps.discoveryFailed.length > 0 && `Could not load ${gaps.discoveryFailed.join(' and ')}: the table and every total may be missing positions${gaps.debtsUnknown ? ', including debts' : ''}.`,
+    gaps.unaccrued > 0 && `${plural(gaps.unaccrued, 'position')} could not accrue interest (rate unreadable): ${gaps.unaccrued === 1 ? 'its' : 'their'} amounts are as of the last on-chain update, real debt is higher, and ${are(gaps.unaccrued)} left out of the USD totals.`,
     gaps.healthUnknown > 0 && `${plural(gaps.healthUnknown, 'borrowing position')} without a reliable health factor (position, oracle price or interest rate unreadable): check ${gaps.healthUnknown === 1 ? 'it' : 'them'} before relying on the lowest health.`,
     gaps.missingMarkets > 0 && `${plural(gaps.missingMarkets, 'market position')} could not be loaded and ${are(gaps.missingMarkets)} left out of the table and totals.`,
     gaps.missingVaults > 0 && `${plural(gaps.missingVaults, 'vault position')} could not be loaded and ${are(gaps.missingVaults)} left out of the table and totals.`,
@@ -186,7 +193,7 @@ function DashboardGaps({ gaps }: { gaps: ReturnType<typeof useDashboard>['gaps']
   ].filter(Boolean) as string[]
   if (!lines.length) return null
   return (
-    <Alert variant={gaps.healthUnknown > 0 ? 'destructive' : 'default'}>
+    <Alert variant={gaps.healthUnknown > 0 || gaps.debtsUnknown || gaps.unaccrued > 0 ? 'destructive' : 'default'}>
       <AlertDescription>
         <ul className="list-disc space-y-0.5 pl-4">{lines.map((line) => <li key={line}>{line}</li>)}</ul>
       </AlertDescription>
