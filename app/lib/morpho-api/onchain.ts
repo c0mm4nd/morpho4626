@@ -26,14 +26,22 @@ export const chainKey = (chainId: number, address: string) => `${chainId}:${addr
 type ChainCall = { chainId: number; address: Address; abi: readonly unknown[]; functionName: string; args?: readonly unknown[]; optional?: boolean }
 type CallResult = { status: 'success'; result: unknown } | { status: 'failure'; error: Error }
 
-const incomplete = (calls: ChainCall[], indices: number[], data: CallResult[] | undefined) =>
-  !!data && indices.some((index, i) => !calls[index]!.optional && data[i]?.status === 'failure')
+type KeyedCall = Omit<ChainCall, 'abi'>
+
+/** A batch with a failed required call (optional calls are flagged in the key, so this works off the cache). */
+const incomplete = (keyCalls: KeyedCall[], data: CallResult[] | undefined) =>
+  !!data && keyCalls.some((call, i) => !call.optional && data[i]?.status === 'failure')
+
+/** Worth re-reading: failed outright, or answered with required calls missing. Healthy batches are left alone. */
+const needsRead = (query: { queryKey: readonly unknown[]; state: { status: string; data?: unknown } }) =>
+  query.state.status === 'error' || incomplete(query.queryKey[3] as KeyedCall[], query.state.data as CallResult[] | undefined)
 
 /**
  * Multicall per chain as independent queries (keyed by `scope` + chain), so a slow or failing chain never
  * holds back the others. Results come back aligned with `calls` (undefined while that chain is loading).
  * - A batch in which every call failed is an RPC outage: it throws so react-query retries and never caches it.
- * - A batch with some required calls failed is kept but treated as stale and re-read every 20 s until whole.
+ * - A batch with some required calls failed is kept but treated as stale and re-read every 20 s until whole;
+ *   a batch that failed outright is re-tried every 30 s, so a recovered RPC heals without a click.
  */
 export function useChainReads(scope: string, calls: ChainCall[], staleTime: number) {
   const config = useConfig()
@@ -56,9 +64,9 @@ export function useChainReads(scope: string, calls: ChainCall[], staleTime: numb
   }, [calls, groups])
   const queries = useQueries({
     queries: groups.map(({ chainId, indices }) => ({
-      queryKey: ['chain-reads', scope, chainId, indices.map((i) => {
-        const { abi: _abi, optional: _optional, ...call } = calls[i]!
-        return call
+      queryKey: ['chain-reads', scope, chainId, indices.map((i): KeyedCall => {
+        const { abi: _abi, optional, ...call } = calls[i]!
+        return optional ? { ...call, optional } : call
       })],
       queryKeyHashFn: hashFn,
       queryFn: async () => {
@@ -70,8 +78,9 @@ export function useChainReads(scope: string, calls: ChainCall[], staleTime: numb
         if (results.length > 0 && results.every((r) => r.status === 'failure')) throw results[0]!.status === 'failure' ? results[0]!.error : new Error('RPC failed')
         return results
       },
-      staleTime: (query: { state: { data?: CallResult[] } }) => (incomplete(calls, indices, query.state.data) ? 0 : staleTime),
-      refetchInterval: (query: { state: { data?: CallResult[] } }) => (incomplete(calls, indices, query.state.data) ? 20_000 : false),
+      staleTime: (query: { queryKey: readonly unknown[]; state: { status: string; data?: unknown } }) => (needsRead(query) ? 0 : staleTime),
+      refetchInterval: (query: { queryKey: readonly unknown[]; state: { status: string; data?: unknown } }) =>
+        (query.state.status === 'error' ? 30_000 : needsRead(query) ? 20_000 : false),
       retry: 2,
     })),
     combine,
@@ -79,7 +88,7 @@ export function useChainReads(scope: string, calls: ChainCall[], staleTime: numb
   const client = useQueryClient()
   const retry = useCallback((chainIds?: number[]) => {
     for (const { chainId } of groups) {
-      if (!chainIds || chainIds.includes(chainId)) void client.refetchQueries({ queryKey: ['chain-reads', scope, chainId] })
+      if (!chainIds || chainIds.includes(chainId)) void client.refetchQueries({ queryKey: ['chain-reads', scope, chainId], predicate: needsRead })
     }
   }, [client, groups, scope])
   return { ...queries, retry }

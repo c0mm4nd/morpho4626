@@ -134,10 +134,13 @@ export function useTokenPricesMulti(tokens: (ChainToken | undefined)[]) {
     .sort((a, b) => chainKey(a.chainId, a.address).localeCompare(chainKey(b.chainId, b.address)))
   const keys = unique.map((t) => chainKey(t.chainId, t.address))
   const combine = useCallback((results: UseQueryResult<number | null>[]) => Object.assign(combineByAddress<number | null>(keys as Address[])(results), {
-    /** Keys whose price request has not finished yet (a 404 or failure is finished: no price). */
+    /** Keys whose price request has not finished yet. */
     pending: new Set(keys.filter((_, i) => results[i]?.isPending)),
+    /** Keys whose price request failed (a 404 is not a failure: that token simply has no price). */
+    failed: new Set(keys.filter((_, i) => results[i]?.isError)),
   }), [keys.join()])
-  return useQueries({
+  const client = useQueryClient()
+  const result = useQueries({
     queries: unique.map(({ chainId, address }) => ({
       queryKey: ['morpho-api', 'price', chainId, key(address)],
       queryFn: ({ signal }: { signal: AbortSignal }) => fetchTokenPrice(chainId, address, signal),
@@ -145,7 +148,9 @@ export function useTokenPricesMulti(tokens: (ChainToken | undefined)[]) {
       retry: 1,
     })),
     combine,
-  }) as Map<string, number> & { pending: Set<string> }
+  })
+  const retry = useCallback(() => void client.refetchQueries({ queryKey: ['morpho-api', 'price'], type: 'active', predicate: (q) => q.state.status === 'error' }), [client])
+  return useMemo(() => Object.assign(result, { retry }), [result, retry]) as Map<string, number> & { pending: Set<string>; failed: Set<string>; retry: () => void }
 }
 
 export const lookup = <T,>(map: Map<string, T>, address: string | undefined) => (address ? map.get(key(address)) : undefined)

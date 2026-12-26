@@ -184,7 +184,7 @@ export function Vaults() {
         initialSorting={[{ id: 'tvl', desc: true }]}
         empty={mineMode === 'error' ? 'Your deposits could not be loaded.' : rows.length > 0 ? (
           <span className="inline-flex flex-col items-center gap-2">
-            <span>No vaults match these filters ({rows.length} {allChains ? 'in total' : 'on this chain'}{hiddenSmall ? `, ${hiddenSmall} small ones hidden` : ''}).</span>
+            <span>No vaults match these filters{incomplete.length > 0 || apyFailed > 0 ? ' among those that loaded (see the notice above)' : ''} ({rows.length} {allChains ? 'in total' : 'on this chain'}{hiddenSmall ? `, ${hiddenSmall} small ones hidden` : ''}).</span>
             <span className="flex gap-2">
               {hiddenSmall > 0 && <Button size="sm" variant="outline" onClick={() => filters.update({ small: true })}>Show small vaults</Button>}
               {filters.active && <Button size="sm" variant="outline" onClick={filters.reset}>Reset filters</Button>}

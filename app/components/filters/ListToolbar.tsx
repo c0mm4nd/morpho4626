@@ -47,15 +47,15 @@ export function ListToolbar({ children, status }: { children: ReactNode; status?
   )
 }
 
-/** Rows whose on-chain data is missing after the reads settled (RPC down, a failed call): say where, offer a retry. */
+/** Rows whose data is missing after loading settled (RPC down, a failed call or price): say where, offer a retry. */
 export function ChainReadNotice({ incomplete, noun, onRetry }: { incomplete: { chainId: number; rows: number }[]; noun: string; onRetry: (chainIds: number[]) => void }) {
   if (!incomplete.length) return null
   const total = incomplete.reduce((sum, c) => sum + c.rows, 0)
   return (
     <Alert>
       <AlertDescription className="flex flex-wrap items-center gap-2">
-        On-chain data is missing for {total} {noun}{total === 1 ? '' : 's'} on {incomplete.map((c) => `${chainName(c.chainId)} (${c.rows})`).join(', ')}.
-        They show no size and are not hidden as small; reads retry automatically.
+        Data is missing for {total} {noun}{total === 1 ? '' : 's'} on {incomplete.length === 1 ? chainName(incomplete[0]!.chainId) : incomplete.map((c) => `${chainName(c.chainId)} (${c.rows})`).join(', ')}{' '}
+        (an on-chain read or a price failed). They may lack size, symbols or rates, so filters can leave them out.
         <Button size="sm" variant="outline" className="h-6 text-xs" onClick={() => onRetry(incomplete.map((c) => c.chainId))}>Retry now</Button>
       </AlertDescription>
     </Alert>

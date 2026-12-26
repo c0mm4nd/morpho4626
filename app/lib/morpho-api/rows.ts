@@ -1,5 +1,5 @@
 import type { Market } from '@morpho-org/blue-sdk'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useRef } from 'react'
 import { zeroAddress, type Address, type Hex } from 'viem'
 import { toUsd } from '@/lib/format'
 import { lookupOn, useCurators, useListedMarketsMulti, useListedVaultsMulti, useTokenPricesMulti, useVaultApys } from './hooks'
@@ -22,7 +22,7 @@ export type MarketRow = {
   utilization?: bigint
   supplyApy?: number
   borrowApy?: number
-  /** loading: on-chain state, token or price still arriving; missing: reads settled without state/decimals. */
+  /** loading: on-chain state, tokens or price still arriving; missing: settled without state, token metadata or a price that failed to load. */
   data: RowData
 }
 
@@ -43,6 +43,7 @@ export function buildMarketRows(
   tokens: Map<string, TokenMeta>,
   prices: Map<string, number>,
   loading: (api: ApiMarket) => boolean = () => false,
+  priceFailed: (api: ApiMarket) => boolean = () => false,
 ): MarketRow[] {
   return markets.map((api) => {
     const chainId = api.chain_id
@@ -50,7 +51,7 @@ export function buildMarketRows(
     const loan = lookupOn(tokens, chainId, api.loan_token)
     const loanPrice = lookupOn(prices, chainId, api.loan_token)
     return {
-      data: loading(api) ? 'loading' : market && loan ? 'ready' : 'missing',
+      data: loading(api) ? 'loading' : market && loan && lookupOn(tokens, chainId, api.collateral_token) && !priceFailed(api) ? 'ready' : 'missing',
       id: api.market_id,
       chainId,
       api,
@@ -87,14 +88,15 @@ export function useMarketRows(chains: number | number[]) {
   const rows = useMemo(() => {
     const pending = new Set([...states.pendingChains, ...tokens.pendingChains])
     const loading = (api: ApiMarket) => pending.has(api.chain_id) || prices.pending.has(chainKey(api.chain_id, api.loan_token))
-    return buildMarketRows(markets ?? [], states.byKey, tokens, prices, loading)
+    return buildMarketRows(markets ?? [], states.byKey, tokens, prices, loading, (api) => prices.failed.has(chainKey(api.chain_id, api.loan_token)))
   }, [markets, states.byKey, states.pendingChains, tokens, prices])
   // Rows whose state or loan-token decimals are missing once reads settled have no size: call them out.
   const incomplete = useMemo(() => incompleteByChain(rows), [rows])
   const retry = useCallback((chainIds: number[]) => {
     states.retry(chainIds)
     tokens.refetch(chainIds)
-  }, [states, tokens])
+    prices.retry()
+  }, [states, tokens, prices])
   return {
     rows,
     // Rows render as soon as the listing is in; chains still reading fill in on their own.
@@ -140,12 +142,19 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
   )
   // A vault qualifies for an APY request once its own TVL is settled (known, or unknowable for lack of a
   // price), so neither another chain's slow price nor a not-yet-read TVL decides it.
+  // Eligibility is sticky: a vault that briefly reads as loading again (its chain's token batch grows when the
+  // second listing lands) keeps its in-flight APY request instead of cancelling and re-sending it.
+  const apyEligible = useRef(new Set<string>())
   const apyVaults = useMemo(() => {
     if (!listed.data) return undefined
     return listed.data.filter((vault) => {
+      const k = chainKey(vault.chainId, vault.address)
+      if (apyEligible.current.has(k)) return true
       if (vaultLoading(vault)) return false
       const totalAssets = totals.byKey.get(chainKey(vault.chainId, vault.address))
-      return apyFor({ tvlUsd: toUsd(totalAssets, lookupOn(tokens, vault.chainId, vault.asset)?.decimals, lookupOn(prices, vault.chainId, vault.asset)) })
+      const eligible = apyFor({ tvlUsd: toUsd(totalAssets, lookupOn(tokens, vault.chainId, vault.asset)?.decimals, lookupOn(prices, vault.chainId, vault.asset)) })
+      if (eligible) apyEligible.current.add(k)
+      return eligible
     })
   }, [listed.data, vaultLoading, prices, totals.byKey, tokens, apyFor])
   const apys = useVaultApys(apyVaults)
@@ -159,7 +168,8 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
       totalAssets,
       apy: apys.byKey.get(chainKey(vault.chainId, vault.address)),
       apyFailed: apys.failed.has(chainKey(vault.chainId, vault.address)),
-      data: vaultLoading(vault) ? 'loading' as const : totalAssets != null && assetToken ? 'ready' as const : 'missing' as const,
+      data: vaultLoading(vault) ? 'loading' as const
+        : totalAssets != null && assetToken && !prices.failed.has(chainKey(vault.chainId, vault.asset)) ? 'ready' as const : 'missing' as const,
       assetToken,
       assetPrice,
       tvlUsd: toUsd(totalAssets, assetToken?.decimals, assetPrice),
@@ -170,7 +180,8 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
   const retry = useCallback((chainIds: number[]) => {
     totals.retry(chainIds)
     tokens.refetch(chainIds)
-  }, [totals, tokens])
+    prices.retry()
+  }, [totals, tokens, prices])
   return {
     rows,
     isLoading: listed.isLoading,

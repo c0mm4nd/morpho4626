@@ -14,13 +14,19 @@ const AUTO = 'auto'
  */
 export function resolveNetwork(value: string, fallback: number) {
   if (value === ALL_CHAINS) return chains.map((c) => c.id as number)
+  const id = explicitChain(value)
+  return [id ?? fallback]
+}
+
+/** A supported chain id written exactly (`8453`; not `08453`, `8453.0` or ` 8453`), else undefined. */
+function explicitChain(value: string) {
   const id = Number(value)
-  return [chains.some((c) => c.id === id) ? id : fallback]
+  return String(id) === value && chains.some((c) => c.id === id) ? id : undefined
 }
 
 export function NetworkSelect({ value, fallback, onChange }: { value: string; fallback: number; onChange: (value: string) => void }) {
   // With no explicit choice the list follows the top bar ("auto"); picking that same chain by name pins it.
-  const current = value === ALL_CHAINS ? ALL_CHAINS : value && chains.some((c) => String(c.id) === value) ? value : AUTO
+  const current = value === ALL_CHAINS ? ALL_CHAINS : explicitChain(value) != null ? value : AUTO
   return (
     <Select value={current} onValueChange={(v) => onChange(v === AUTO ? '' : v)}>
       <SelectTrigger size="sm" className="h-8 w-44 text-xs" aria-label="List network">
