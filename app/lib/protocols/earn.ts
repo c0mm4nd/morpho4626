@@ -1,6 +1,6 @@
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import { erc4626Abi, formatUnits, getAddress, parseAbi, parseUnits, type Address } from 'viem'
+import { erc4626Abi, formatUnits, getAddress, parseUnits, type Address } from 'viem'
 import { z } from 'zod'
 import type { Rewards } from '@/lib/merkl/hooks'
 import { useChainReads, useOnchainTokensMulti } from '@/lib/morpho-api/onchain'
@@ -11,6 +11,7 @@ import { EULER_API, EULER_CHAINS } from './euler'
 import { FLUID_API, FLUID_CHAINS } from './fluid'
 import { LISTA_API, MOOLAH } from './lista'
 import { address as addr, decimals, numeric as num, parseEach, uint } from './parse'
+import { bridgedAssets, savingsAbi, SPARK_SAVINGS } from './savings'
 import type { ProtocolId, TokenRef } from './types'
 
 /** One row in the unified Vaults (earn) table: deposit an asset, earn a yield. ERC-4626 vaults and Aave reserves. */
@@ -197,26 +198,21 @@ async function loadEuler(chainId: number, signal: AbortSignal): Promise<EarnList
   return { rows: out, partial }
 }
 
-// ---- Spark Savings (sUSDS / sUSDC, ERC-4626, Ethereum) ----
-/** From sparkdotfi/spark-address-registry (Ethereum.sol). */
-export const SPARK_SAVINGS: Record<number, { address: Address; name: string }[]> = {
-  1: [
-    { address: '0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD', name: 'Spark Savings USDS (sUSDS)' },
-    { address: '0xBc65ad17c5C0a2A4D159fa5a503f4992c7B545FE', name: 'Spark Savings USDC (sUSDC)' },
-  ],
-}
-const savingsAbi = parseAbi(['function ssr() view returns (uint256)'])
+// ---- Spark Savings ----
 const SECONDS_PER_YEAR = 31_536_000
 
 function useSparkSavings(chainIds: number[]): Source {
   const vaults = useMemo(() => chainIds.flatMap((chainId) => (SPARK_SAVINGS[chainId] ?? []).map((v) => ({ chainId, ...v }))), [chainIds])
   const calls = useMemo(() => vaults.flatMap((v) => [
-    { chainId: v.chainId, address: v.address, abi: erc4626Abi, functionName: 'asset' },
-    { chainId: v.chainId, address: v.address, abi: erc4626Abi, functionName: 'totalAssets' },
-    { chainId: v.chainId, address: v.address, abi: savingsAbi, functionName: 'ssr' },
+    v.bridgedAsset
+      ? { chainId: v.chainId, address: v.oracle!, abi: savingsAbi, functionName: 'getConversionRate' }
+      : { chainId: v.chainId, address: v.address, abi: erc4626Abi, functionName: 'asset' },
+    { chainId: v.chainId, address: v.address, abi: erc4626Abi, functionName: v.bridgedAsset ? 'totalSupply' : 'totalAssets' },
+    { chainId: v.chainId, address: v.oracle ?? v.address, abi: savingsAbi, functionName: v.oracle ? 'getSSR' : 'ssr' },
   ]), [vaults])
   const reads = useChainReads('spark-savings', calls, 60_000)
   const assets = useMemo(() => vaults.map((v, i) => {
+    if (v.bridgedAsset) return { chainId: v.chainId, address: v.bridgedAsset }
     const asset = reads.data[i * 3]
     return asset?.status === 'success' ? { chainId: v.chainId, address: asset.result as Address } : undefined
   }), [vaults, reads.data])
@@ -226,17 +222,20 @@ function useSparkSavings(chainIds: number[]): Source {
     const meta = asset ? tokens.get(chainKey(asset.chainId, asset.address)) : undefined
     const total = reads.data[i * 3 + 1]
     const ssr = reads.data[i * 3 + 2]
-    const totalAssets = total?.status === 'success' ? (total.result as bigint) : undefined
+    const rate = reads.data[i * 3]
+    const raw = total?.status === 'success' ? (total.result as bigint) : undefined
+    const totalAssets = v.bridgedAsset && raw != null
+      ? bridgedAssets(raw, rate?.status === 'success' ? rate.result as bigint : undefined) : raw
     return {
       protocol: 'spark', chainId: v.chainId, key: `spark:${chainKey(v.chainId, v.address)}`, href: `/earn/spark/${v.chainId}/${v.address}`, address: v.address,
-      name: v.name, kind: 'Spark Savings',
+      name: v.name, kind: v.bridgedAsset ? 'Bridged sUSDS' : 'Spark Savings',
       asset: asset && meta ? { address: asset.address, symbol: meta.symbol ?? null, decimals: meta.decimals, logo: meta.logo_uri ?? undefined } : undefined,
       totalAssets,
       // USDS / USDC are dollar stablecoins: valued 1:1 for display.
       tvlUsd: totalAssets != null && meta ? Number(formatUnits(totalAssets, meta.decimals)) : null,
       // Sky Savings Rate: per-second ray → APY.
       apy: ssr?.status === 'success' ? (Number(formatUnits(ssr.result as bigint, 27)) ** SECONDS_PER_YEAR) - 1 : undefined,
-      data: reads.pendingChains.includes(v.chainId) ? 'loading' : totalAssets != null && meta ? 'ready' : 'missing',
+      data: reads.pendingChains.includes(v.chainId) || tokens.pendingChains.includes(v.chainId) ? 'loading' : totalAssets != null && meta ? 'ready' : 'missing',
     }
   }), [vaults, assets, tokens, reads.data, reads.pendingChains])
   return {

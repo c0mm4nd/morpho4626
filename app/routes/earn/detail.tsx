@@ -11,6 +11,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { fmt } from '@/lib/format'
 import { chainKey } from '@/lib/morpho-api/onchain'
+import { SPARK_SAVINGS } from '@/lib/protocols/savings'
 import { useEarnRows } from '@/lib/protocols/earn'
 import { protocolIds, protocols, type ProtocolId } from '@/lib/protocols/types'
 
@@ -41,6 +42,8 @@ export function EarnDetail() {
     if (loadingProtocols.includes(protocol)) return <Skeleton className="h-64 w-full" />
     return <Alert><AlertDescription>This {protocols[protocol].name} vault is not listed on {chainName(chainId)}.</AlertDescription></Alert>
   }
+  const oracle = protocol === 'spark' && SPARK_SAVINGS[chainId]?.find((v) => v.address === row.address)?.oracle
+  const bridged = row.kind === 'Bridged sUSDS'
   return (
     <div className="space-y-4">
       <PageHeader
@@ -49,9 +52,9 @@ export function EarnDetail() {
         actions={<a href={protocols[row.protocol].site} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">Open in {protocols[row.protocol].name} <ExternalLink className="size-3" /></a>}
       />
       {unavailable && failure}
-      <Alert><AlertDescription>Read-only · Source · {sources[protocol]}</AlertDescription></Alert>
+      <Alert><AlertDescription>Read-only · Source · {oracle ? 'On-chain · Spark Savings and SSR Oracle (USD estimate at par)' : sources[protocol]}</AlertDescription></Alert>
       <StatGrid>
-        <Stat label="Total deposits" value={fmt.usd(row.tvlUsd)} sub={row.totalAssets != null ? `${fmt.amount(row.totalAssets, row.asset?.decimals)} ${row.asset?.symbol ?? ''}` : undefined} />
+        <Stat label={bridged ? 'Bridged value' : 'Total deposits'} value={fmt.usd(row.tvlUsd)} sub={row.totalAssets != null ? `${fmt.amount(row.totalAssets, row.asset?.decimals)} ${row.asset?.symbol ?? ''}` : undefined} />
         <Stat label="APY" value={<Apy value={row.apy} className="text-success" />} />
         <Stat label="Performance fee" value={row.fee == null ? '—' : fmt.pct(row.fee, 0)} />
         <Stat label="Curator" value={row.curator?.name ?? '—'} />
@@ -59,9 +62,10 @@ export function EarnDetail() {
       <Section title="Parameters">
         <Card className="py-0"><CardContent className="px-3 py-1">
           <Param label="Protocol" value={protocols[row.protocol].name} />
-          <Param label="Type" value={protocol === 'aave' ? row.kind : `${row.kind} (ERC-4626)`} />
+          <Param label="Type" value={protocol === 'aave' || bridged ? row.kind : `${row.kind} (ERC-4626)`} />
           {row.asset && <Param label="Asset" value={<AddressLink chainId={row.chainId} address={row.asset.address} label={row.asset.symbol ?? undefined} />} />}
-          <Param label="Vault" value={<AddressLink chainId={row.chainId} address={row.address} label={row.symbol} />} />
+          {oracle && <Param label="SSR Oracle" value={<AddressLink chainId={chainId} address={oracle} />} />}
+          <Param label={bridged ? 'Token' : 'Vault'} value={<AddressLink chainId={row.chainId} address={row.address} label={row.symbol} />} />
           {row.kind === 'Euler EVK' && row.asset && <EulerParams chainId={chainId} vault={row.address} {...row.asset} />}
         </CardContent></Card>
       </Section>

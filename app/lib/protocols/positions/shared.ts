@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { erc20Abi, erc4626Abi, type Address } from 'viem'
 import type { Config } from 'wagmi'
 import { readContracts } from 'wagmi/actions'
+import { bridgedAssets, savingsAbi } from '../savings'
 import type { Discovery } from '@/lib/dashboard/other'
 
 export type Context = { chainId: number; user: Address; config: Config; client: QueryClient; signal: AbortSignal }
@@ -24,7 +25,7 @@ export async function metadata(ctx: Context, assets: Address[]) {
   }))
 }
 
-export async function deposits(ctx: Context, protocol: 'spark' | 'lista', vaults: { address: Address; name: string }[]) {
+export async function deposits(ctx: Context, protocol: 'spark' | 'lista', vaults: { address: Address; name: string; bridgedAsset?: Address; oracle?: Address }[]) {
   const result: Discovery = { holdings: [] }
   const shares = await batch<bigint>(ctx, vaults.map(({ address }) => ({
     address, abi: erc4626Abi, functionName: 'balanceOf', args: [ctx.user],
@@ -35,15 +36,21 @@ export async function deposits(ctx: Context, protocol: 'spark' | 'lista', vaults
     return balance ? [{ ...v, balance }] : []
   })
   // ERC-4626 shares and underlying asset base units can have different scales.
-  const values = await batch<Address | bigint>(ctx, owned.flatMap(({ address, balance }) => [
-    { address, abi: erc4626Abi, functionName: 'asset' },
-    { address, abi: erc4626Abi, functionName: 'convertToAssets', args: [balance] },
-  ]))
-  const tokens = await metadata(ctx, owned.map((v, i) => (values[i * 2] as Address | undefined) ?? v.address))
-  owned.forEach(({ address, name }, i) => {
+  const values = await batch<Address | bigint>(ctx, owned.flatMap(({ address, balance, bridgedAsset, oracle }): Call[] =>
+    bridgedAsset && oracle ? [{ address: oracle, abi: savingsAbi, functionName: 'getConversionRate' }] : [
+      { address, abi: erc4626Abi, functionName: 'asset' },
+      { address, abi: erc4626Abi, functionName: 'convertToAssets', args: [balance] },
+    ]))
+  let index = 0
+  const converted = owned.map((v) => {
+    const asset = v.bridgedAsset ?? values[index++] as Address | undefined
+    const raw = values[index++] as bigint | undefined
+    return { ...v, asset, assets: v.bridgedAsset ? bridgedAssets(v.balance, raw) : raw }
+  })
+  const tokens = await metadata(ctx, converted.map((v) => v.asset ?? v.address))
+  converted.forEach(({ address, name, asset, assets }, i) => {
     const token = tokens[i]!
-    const raw = values[2 * i + 1]
-    const amount = values[2 * i] && token.decimals != null && typeof raw === 'bigint' ? raw : null
+    const amount = asset && token.decimals != null ? assets ?? null : null
     result.holdings.push({ label: name, balances: [{
       side: 'Deposited', symbol: token.symbol, decimals: token.decimals ?? 0, amount,
       depositKey: `${protocol}:${ctx.chainId}:${address.toLowerCase()}`, href: `/earn/${protocol}/${ctx.chainId}/${address}`,
