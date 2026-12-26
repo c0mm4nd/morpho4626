@@ -22,6 +22,19 @@ export type MarketRow = {
   utilization?: bigint
   supplyApy?: number
   borrowApy?: number
+  /** loading: on-chain state, token or price still arriving; missing: reads settled without state/decimals. */
+  data: RowData
+}
+
+export type RowData = 'loading' | 'ready' | 'missing'
+
+/** Per-chain count of rows whose on-chain data is missing after the reads settled. */
+export type Incomplete = { chainId: number; rows: number }[]
+
+function incompleteByChain(rows: { chainId: number; data: RowData }[]): Incomplete {
+  const counts = new Map<number, number>()
+  for (const row of rows) if (row.data === 'missing') counts.set(row.chainId, (counts.get(row.chainId) ?? 0) + 1)
+  return [...counts.entries()].map(([chainId, n]) => ({ chainId, rows: n }))
 }
 
 export function buildMarketRows(
@@ -29,6 +42,7 @@ export function buildMarketRows(
   states: Map<string, Market>,
   tokens: Map<string, TokenMeta>,
   prices: Map<string, number>,
+  loading: (api: ApiMarket) => boolean = () => false,
 ): MarketRow[] {
   return markets.map((api) => {
     const chainId = api.chain_id
@@ -36,6 +50,7 @@ export function buildMarketRows(
     const loan = lookupOn(tokens, chainId, api.loan_token)
     const loanPrice = lookupOn(prices, chainId, api.loan_token)
     return {
+      data: loading(api) ? 'loading' : market && loan ? 'ready' : 'missing',
       id: api.market_id,
       chainId,
       api,
@@ -69,23 +84,25 @@ export function useMarketRows(chains: number | number[]) {
   const tokens = useOnchainTokensMulti(markets?.flatMap((m) => [{ chainId: m.chain_id, address: m.loan_token }, { chainId: m.chain_id, address: m.collateral_token }]) ?? [])
   // Only loan-token prices are needed for list sizing; collateral prices are fetched on detail pages.
   const prices = useTokenPricesMulti(markets?.map((m) => ({ chainId: m.chain_id, address: m.loan_token })) ?? [])
-  const rows = useMemo(
-    () => buildMarketRows(markets ?? [], states.byKey, tokens, prices),
-    [markets, states.byKey, tokens, prices],
-  )
-  // A chain whose state or token reads failed outright: its rows have no size and must be called out.
-  const failedChains = useMemo(() => [...new Set([...states.failedChains, ...tokens.failedChains])], [states.failedChains, tokens.failedChains])
-  const retry = useCallback(() => {
-    states.retry(failedChains)
-    tokens.refetch()
-  }, [states, tokens, failedChains])
+  const rows = useMemo(() => {
+    const pending = new Set([...states.pendingChains, ...tokens.pendingChains])
+    const loading = (api: ApiMarket) => pending.has(api.chain_id) || prices.pending.has(chainKey(api.chain_id, api.loan_token))
+    return buildMarketRows(markets ?? [], states.byKey, tokens, prices, loading)
+  }, [markets, states.byKey, states.pendingChains, tokens, prices])
+  // Rows whose state or loan-token decimals are missing once reads settled have no size: call them out.
+  const incomplete = useMemo(() => incompleteByChain(rows), [rows])
+  const retry = useCallback((chainIds: number[]) => {
+    states.retry(chainIds)
+    tokens.refetch(chainIds)
+  }, [states, tokens])
   return {
     rows,
     // Rows render as soon as the listing is in; chains still reading fill in on their own.
     isLoading: listed.isLoading,
+    /** Some rows are still waiting for on-chain data or prices: an empty filter result is not final yet. */
+    settling: rows.some((row) => row.data === 'loading'),
     error: listed.error ?? states.error,
-    failedChains,
-    pendingChains: states.pendingChains,
+    incomplete,
     retry,
   }
 }
@@ -97,6 +114,7 @@ export type VaultRow = ApiVault & {
   apy?: number | null
   /** The APY request failed (not merely pending or null). */
   apyFailed: boolean
+  data: RowData
   tvlUsd: number | null
   curatorInfo?: ApiCurator
 }
@@ -115,13 +133,21 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
   const prices = useTokenPricesMulti(assets)
   // APY averages are one request per vault; start them once prices settle so TVL renders first, and only
   // for the vaults the caller will show.
+  const pendingChains = useMemo(() => new Set([...totals.pendingChains, ...tokens.pendingChains]), [totals.pendingChains, tokens.pendingChains])
+  const vaultLoading = useCallback(
+    (vault: ApiVault) => pendingChains.has(vault.chainId) || prices.pending.has(chainKey(vault.chainId, vault.asset)),
+    [pendingChains, prices],
+  )
+  // A vault qualifies for an APY request once its own TVL is settled (known, or unknowable for lack of a
+  // price), so neither another chain's slow price nor a not-yet-read TVL decides it.
   const apyVaults = useMemo(() => {
-    if (!listed.data || !prices.settled) return undefined
+    if (!listed.data) return undefined
     return listed.data.filter((vault) => {
+      if (vaultLoading(vault)) return false
       const totalAssets = totals.byKey.get(chainKey(vault.chainId, vault.address))
       return apyFor({ tvlUsd: toUsd(totalAssets, lookupOn(tokens, vault.chainId, vault.asset)?.decimals, lookupOn(prices, vault.chainId, vault.asset)) })
     })
-  }, [listed.data, prices, totals.byKey, tokens, apyFor])
+  }, [listed.data, vaultLoading, prices, totals.byKey, tokens, apyFor])
   const apys = useVaultApys(apyVaults)
   const curators = useCurators()
   const rows = useMemo<VaultRow[]>(() => (listed.data ?? []).map((vault) => {
@@ -133,18 +159,18 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
       totalAssets,
       apy: apys.byKey.get(chainKey(vault.chainId, vault.address)),
       apyFailed: apys.failed.has(chainKey(vault.chainId, vault.address)),
+      data: vaultLoading(vault) ? 'loading' as const : totalAssets != null && assetToken ? 'ready' as const : 'missing' as const,
       assetToken,
       assetPrice,
       tvlUsd: toUsd(totalAssets, assetToken?.decimals, assetPrice),
       curatorInfo: vault.curator ? curators.get(chainKey(vault.chainId, vault.curator)) : undefined,
     }
-  }), [listed.data, totals, apys, tokens, prices, curators])
-  const failedChains = useMemo(() => [...new Set([...totals.failedChains, ...tokens.failedChains])], [totals.failedChains, tokens.failedChains])
-  const retry = useCallback(() => {
-    totals.retry(failedChains)
-    tokens.refetch()
-    apys.retry()
-  }, [totals, tokens, apys, failedChains])
+  }), [listed.data, totals, apys, tokens, prices, curators, vaultLoading])
+  const incomplete = useMemo(() => incompleteByChain(rows), [rows])
+  const retry = useCallback((chainIds: number[]) => {
+    totals.retry(chainIds)
+    tokens.refetch(chainIds)
+  }, [totals, tokens])
   return {
     rows,
     isLoading: listed.isLoading,
@@ -153,7 +179,9 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
     apyLoaded: apys.loaded,
     apyTotal: apyVaults?.length ?? 0,
     apyFailed: apys.failed.size,
-    failedChains,
+    retryApy: apys.retry,
+    settling: rows.some((row) => row.data === 'loading'),
+    incomplete,
     retry,
   }
 }

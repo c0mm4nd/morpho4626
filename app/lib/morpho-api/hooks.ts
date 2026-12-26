@@ -134,8 +134,8 @@ export function useTokenPricesMulti(tokens: (ChainToken | undefined)[]) {
     .sort((a, b) => chainKey(a.chainId, a.address).localeCompare(chainKey(b.chainId, b.address)))
   const keys = unique.map((t) => chainKey(t.chainId, t.address))
   const combine = useCallback((results: UseQueryResult<number | null>[]) => Object.assign(combineByAddress<number | null>(keys as Address[])(results), {
-    /** Every price request has finished (succeeded, 404'd or failed). */
-    settled: results.every((r) => !r.isPending),
+    /** Keys whose price request has not finished yet (a 404 or failure is finished: no price). */
+    pending: new Set(keys.filter((_, i) => results[i]?.isPending)),
   }), [keys.join()])
   return useQueries({
     queries: unique.map(({ chainId, address }) => ({
@@ -145,7 +145,7 @@ export function useTokenPricesMulti(tokens: (ChainToken | undefined)[]) {
       retry: 1,
     })),
     combine,
-  }) as Map<string, number> & { settled: boolean }
+  }) as Map<string, number> & { pending: Set<string> }
 }
 
 export const lookup = <T,>(map: Map<string, T>, address: string | undefined) => (address ? map.get(key(address)) : undefined)

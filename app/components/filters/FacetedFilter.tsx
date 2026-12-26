@@ -11,7 +11,19 @@ import { cn } from '@/lib/utils'
 /** `stale`: selected (e.g. from the URL or another network) but absent from the current rows. */
 export type FacetOption = { value: string; label: string; count: number; icon?: ReactNode; stale?: boolean }
 
-const shortValue = (value: string) => (value.length > 14 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value)
+const suffix = (value: string) => value.slice(value.indexOf(':') + 1)
+
+/** Which selected entry (lowercased) selects `value`: itself, or its plain address for a `chain:address` value. */
+function selectedBy(selected: Set<string>, value: string) {
+  const v = value.toLowerCase()
+  if (selected.has(v)) return v
+  return v.includes(':') && selected.has(suffix(v)) ? suffix(v) : undefined
+}
+
+const shortValue = (value: string) => {
+  const plain = suffix(value)
+  return plain.length > 14 ? `${plain.slice(0, 6)}…${plain.slice(-4)}` : plain
+}
 
 /** shadcn data-table faceted filter: multi-select with per-option counts, searchable. */
 export function FacetedFilter({ title, options, selected, onChange }: {
@@ -20,11 +32,17 @@ export function FacetedFilter({ title, options, selected, onChange }: {
   selected: string[]
   onChange: (values: string[]) => void
 }) {
-  // Case-insensitive throughout: a lowercase address in the URL selects the checksummed option.
+  // Case-insensitive throughout: a lowercase address in the URL selects the checksummed option. A plain
+  // address (older link) selects every `chain:address` option carrying it.
   const set = new Set(selected.map((v) => v.toLowerCase()))
+  const isActive = (value: string) => selectedBy(set, value) != null
   const toggle = (value: string) => {
-    const key = value.toLowerCase()
-    onChange(set.has(key) ? selected.filter((v) => v.toLowerCase() !== key) : [...selected, value])
+    const via = selectedBy(set, value)
+    if (via == null) return onChange([...selected, value])
+    if (via === value.toLowerCase()) return onChange(selected.filter((v) => v.toLowerCase() !== via))
+    // Deselecting one chain of a plain-address selection: keep the others, now chain-qualified.
+    const siblings = options.filter((o) => o.value.toLowerCase() !== value.toLowerCase() && selectedBy(new Set([via]), o.value) != null).map((o) => o.value)
+    onChange([...selected.filter((v) => v.toLowerCase() !== via), ...siblings])
   }
   return (
     <Popover>
@@ -39,7 +57,7 @@ export function FacetedFilter({ title, options, selected, onChange }: {
               <span className="hidden gap-1 lg:flex">
                 {set.size > 2
                   ? <Badge variant="secondary" className="rounded-sm px-1 font-normal">{set.size} selected</Badge>
-                  : options.filter((o) => set.has(o.value.toLowerCase())).map((o) => <Badge key={o.value} variant="secondary" className="rounded-sm px-1 font-normal">{o.label}</Badge>)}
+                  : options.filter((o) => isActive(o.value)).map((o) => <Badge key={o.value} variant="secondary" className="rounded-sm px-1 font-normal">{o.label}</Badge>)}
               </span>
             </>
           )}
@@ -52,7 +70,7 @@ export function FacetedFilter({ title, options, selected, onChange }: {
             <CommandEmpty>No results.</CommandEmpty>
             <CommandGroup>
               {options.map((option) => {
-                const active = set.has(option.value.toLowerCase())
+                const active = isActive(option.value)
                 return (
                   <CommandItem key={option.value} value={`${option.label} ${option.value}`} onSelect={() => toggle(option.value)} className="text-xs">
                     <span className={cn('flex size-4 items-center justify-center rounded-sm border', active ? 'border-primary bg-primary text-primary-foreground' : 'opacity-50')}>
@@ -105,12 +123,13 @@ export function facetOptions<T>(
     if (option) option.count++
   }
   const chosen = new Set(selected.map((v) => v.toLowerCase()))
+  const suffixes = new Set([...map.keys()].filter((k) => k.includes(':')).map(suffix))
   const stale = selected
-    .filter((v, i) => !map.has(v.toLowerCase()) && selected.findIndex((w) => w.toLowerCase() === v.toLowerCase()) === i)
+    .filter((v, i) => !map.has(v.toLowerCase()) && !suffixes.has(v.toLowerCase()) && selected.findIndex((w) => w.toLowerCase() === v.toLowerCase()) === i)
     .map((value) => ({ value, label: staleLabel(value), count: 0, stale: true }))
   return [
     ...[...map.values()]
-      .filter((o) => o.count > 0 || chosen.has(o.value.toLowerCase()))
+      .filter((o) => o.count > 0 || selectedBy(chosen, o.value) != null)
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
     ...stale,
   ]

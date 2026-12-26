@@ -47,14 +47,16 @@ export function ListToolbar({ children, status }: { children: ReactNode; status?
   )
 }
 
-/** On-chain reads for some chains failed: their rows lack sizes/rates, so say which and offer a retry. */
-export function ChainReadNotice({ chains, onRetry }: { chains: number[]; onRetry: () => void }) {
-  if (!chains.length) return null
+/** Rows whose on-chain data is missing after the reads settled (RPC down, a failed call): say where, offer a retry. */
+export function ChainReadNotice({ incomplete, noun, onRetry }: { incomplete: { chainId: number; rows: number }[]; noun: string; onRetry: (chainIds: number[]) => void }) {
+  if (!incomplete.length) return null
+  const total = incomplete.reduce((sum, c) => sum + c.rows, 0)
   return (
     <Alert>
       <AlertDescription className="flex flex-wrap items-center gap-2">
-        Could not read on-chain data on {chains.map(chainName).join(', ')}. Those rows show no size or rate and are not hidden as small.
-        <Button size="sm" variant="outline" className="h-6 text-xs" onClick={onRetry}>Retry</Button>
+        On-chain data is missing for {total} {noun}{total === 1 ? '' : 's'} on {incomplete.map((c) => `${chainName(c.chainId)} (${c.rows})`).join(', ')}.
+        They show no size and are not hidden as small; reads retry automatically.
+        <Button size="sm" variant="outline" className="h-6 text-xs" onClick={() => onRetry(incomplete.map((c) => c.chainId))}>Retry now</Button>
       </AlertDescription>
     </Alert>
   )

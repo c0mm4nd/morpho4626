@@ -102,7 +102,7 @@ export function Markets() {
   const filters = useUrlFilters<FilterKey>(filterKeys)
   const chainIds = useMemo(() => resolveNetwork(filters.text.network, chainId), [filters.text.network, chainId])
   const allChains = chainIds.length > 1
-  const { rows, isLoading, error, failedChains, retry } = useMarketRows(chainIds)
+  const { rows, isLoading, error, incomplete, retry, settling } = useMarketRows(chainIds)
   const { blue: positions } = useUserPositions(address)
   const mine = useMemo(() => new Set((positions.data ?? [])
     .filter((p) => p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n)
@@ -155,9 +155,9 @@ export function Markets() {
       <PageHeader title="Markets" description={`Morpho Blue markets listed on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Supply, borrow and manage collateral directly.`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load markets: {String(error.message)}</AlertDescription></Alert>}
       <MineNotice state={mineMode} noun="positions" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
-      <ChainReadNotice chains={failedChains} onRetry={retry} />
+      <ChainReadNotice incomplete={incomplete} noun="market" onRetry={retry} />
       <div className="space-y-2">
-        <ListToolbar status={isLoading ? 'Loading…' : mineMode === 'loading' ? 'Loading your positions…' : `${filtered.length} of ${rows.length} markets`}>
+        <ListToolbar status={isLoading ? 'Loading…' : mineMode === 'loading' ? 'Loading your positions…' : mineMode === 'error' ? 'Your positions could not be loaded' : `${filtered.length} of ${rows.length} markets${settling ? ' · loading on-chain data…' : ''}`}>
           <NetworkSelect value={text.network} fallback={chainId} onChange={(network) => filters.update({ network, chain: undefined })} />
           <SearchInput key={filters.epoch} value={text.q} onChange={(q) => filters.update({ q })} placeholder="Symbol, market id or token address" />
           {allChains && <FacetedFilter title="Chain" options={facets.chain} selected={lists.chain} onChange={(chain) => filters.update({ chain })} />}
@@ -176,7 +176,7 @@ export function Markets() {
       <DataTable
         columns={tableColumns}
         data={filtered}
-        loading={isLoading || mineMode === 'loading'}
+        loading={isLoading || mineMode === 'loading' || (settling && filtered.length === 0)}
         initialSorting={[{ id: 'supply', desc: true }]}
         empty={mineMode === 'error' ? 'Your positions could not be loaded.' : rows.length > 0 ? (
           <span className="inline-flex flex-col items-center gap-2">

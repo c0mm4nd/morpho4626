@@ -103,7 +103,7 @@ export function Vaults() {
     (vault: { tvlUsd: number | null }) => flags.small || flags.mine || rawNumbers.minApy != null || vault.tvlUsd == null || vault.tvlUsd >= SMALL_VAULT_USD,
     [flags.small, flags.mine, rawNumbers.minApy],
   )
-  const { rows, isLoading, error, partialError, apyLoaded, apyTotal, apyFailed, failedChains, retry } = useVaultRows(chainIds, apyFor)
+  const { rows, isLoading, error, partialError, apyLoaded, apyTotal, apyFailed, retryApy, incomplete, retry, settling } = useVaultRows(chainIds, apyFor)
   const { vaults: positions } = useUserPositions(address)
   const mine = useMemo(() => new Set((positions.data ?? [])
     .filter((p) => p.shares > 0n)
@@ -151,17 +151,17 @@ export function Vaults() {
       {error && <Alert variant="destructive"><AlertDescription>Could not load vaults: {String(error.message)}</AlertDescription></Alert>}
       {!error && partialError && <Alert><AlertDescription>{partialError}</AlertDescription></Alert>}
       <MineNotice state={mineMode} noun="deposits" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
-      <ChainReadNotice chains={failedChains} onRetry={retry} />
+      <ChainReadNotice incomplete={incomplete} noun="vault" onRetry={retry} />
       {apyFailed > 0 && (
         <Alert>
           <AlertDescription className="flex flex-wrap items-center gap-2">
             APY could not be loaded for {apyFailed} vault{apyFailed === 1 ? '' : 's'}{numbers.minApy != null ? ', so the APY filter leaves them out' : ''}.
-            <Button size="sm" variant="outline" className="h-6 text-xs" onClick={retry}>Retry</Button>
+            <Button size="sm" variant="outline" className="h-6 text-xs" onClick={retryApy}>Retry</Button>
           </AlertDescription>
         </Alert>
       )}
       <div className="space-y-2">
-        <ListToolbar status={isLoading ? 'Loading…' : mineMode === 'loading' ? 'Loading your deposits…' : `${filtered.length} of ${rows.length} vaults${apyLoaded < apyTotal ? ` · APY ${apyLoaded}/${apyTotal}` : ''}`}>
+        <ListToolbar status={isLoading ? 'Loading…' : mineMode === 'loading' ? 'Loading your deposits…' : mineMode === 'error' ? 'Your deposits could not be loaded' : `${filtered.length} of ${rows.length} vaults${settling ? ' · loading on-chain data…' : ''}${apyLoaded < apyTotal ? ` · APY ${apyLoaded}/${apyTotal}` : ''}`}>
           <NetworkSelect value={text.network} fallback={chainId} onChange={(network) => filters.update({ network, chain: undefined })} />
           <SearchInput key={filters.epoch} value={text.q} onChange={(q) => filters.update({ q })} placeholder="Vault, curator, asset or address" />
           {allChains && <FacetedFilter title="Chain" options={facets.chain} selected={lists.chain} onChange={(chain) => filters.update({ chain })} />}
@@ -180,7 +180,7 @@ export function Vaults() {
       <DataTable
         columns={tableColumns}
         data={filtered}
-        loading={isLoading || mineMode === 'loading'}
+        loading={isLoading || mineMode === 'loading' || ((settling || (numbers.minApy != null && apyLoaded < apyTotal)) && filtered.length === 0)}
         initialSorting={[{ id: 'tvl', desc: true }]}
         empty={mineMode === 'error' ? 'Your deposits could not be loaded.' : rows.length > 0 ? (
           <span className="inline-flex flex-col items-center gap-2">

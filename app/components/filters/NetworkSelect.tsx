@@ -5,6 +5,7 @@ import { chainName } from '@/components/data/display'
 import { chains } from '@/lib/wagmi'
 
 export const ALL_CHAINS = 'all'
+const AUTO = 'auto'
 
 /**
  * Resolves the list scope: every supported chain for "all", else the chosen chain. Without a `network` param
@@ -18,15 +19,17 @@ export function resolveNetwork(value: string, fallback: number) {
 }
 
 export function NetworkSelect({ value, fallback, onChange }: { value: string; fallback: number; onChange: (value: string) => void }) {
-  const current = value === ALL_CHAINS ? ALL_CHAINS : String(resolveNetwork(value, fallback)[0])
+  // With no explicit choice the list follows the top bar ("auto"); picking that same chain by name pins it.
+  const current = value === ALL_CHAINS ? ALL_CHAINS : value && chains.some((c) => String(c.id) === value) ? value : AUTO
   return (
-    <Select value={current} onValueChange={onChange}>
+    <Select value={current} onValueChange={(v) => onChange(v === AUTO ? '' : v)}>
       <SelectTrigger size="sm" className="h-8 w-44 text-xs" aria-label="List network">
         <Globe className="size-3.5 text-muted-foreground" />
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={ALL_CHAINS} className="text-xs">All chains</SelectItem>
+        <SelectItem value={AUTO} className="text-xs">Wallet network ({chainName(fallback)})</SelectItem>
         <SelectSeparator />
         {chains.map((c) => <SelectItem key={c.id} value={String(c.id)} className="text-xs">{c.name}</SelectItem>)}
       </SelectContent>
