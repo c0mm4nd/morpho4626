@@ -144,7 +144,7 @@ export function Dashboard() {
         <Stat label="Earning" value={loadingValue ?? fmt.usd(summary.earningUsd)}
           sub={isLoading ? undefined : summary.avgEarnApy != null ? `${fmt.pct(summary.avgEarnApy)} avg APY${summary.avgApyPartial ? ' (known rates only)' : ''}` : summary.earningUsd > 0 ? 'Avg APY unknown' : undefined} />
         <Stat label="Collateral" value={loadingValue ?? fmt.usd(summary.collateralUsd)} sub={!isLoading && summary.marketsPartial ? 'Partial' : undefined} />
-        <Stat label="Debt" value={loadingValue ?? fmt.usd(summary.borrowUsd)} sub={!isLoading && summary.marketsPartial ? 'Partial' : undefined} />
+        <Stat label="Debt" value={loadingValue ?? fmt.usd(summary.borrowUsd)} sub={!isLoading && summary.debtPartial ? 'Partial' : undefined} />
         <Stat label="Lowest health" hint="Health factor below 1.0 is liquidatable"
           value={loadingValue ?? (gaps.healthUnknown > 0 || gaps.debtsUnknown ? <span className="text-destructive">Unknown</span> : <HealthFactor value={summary.lowestHf} />)}
           sub={!isLoading && gaps.debtsUnknown ? 'Market positions unavailable' : !isLoading && gaps.healthUnknown > 0 ? `${gaps.healthUnknown} unknown${summary.lowestHf != null ? ` · lowest known ${fmt.hf(summary.lowestHf)}` : ''}` : undefined} />
@@ -184,7 +184,8 @@ function DashboardGaps({ gaps }: { gaps: ReturnType<typeof useDashboard>['gaps']
   const are = (n: number) => (n === 1 ? 'is' : 'are')
   const lines = [
     gaps.discoveryFailed.length > 0 && `Could not load ${gaps.discoveryFailed.join(' and ')}: the table and every total may be missing positions${gaps.debtsUnknown ? ', including debts' : ''}.`,
-    gaps.unaccrued > 0 && `${plural(gaps.unaccrued, 'position')} could not accrue interest (rate unreadable): ${gaps.unaccrued === 1 ? 'its' : 'their'} amounts are as of the last on-chain update, real debt is higher, and ${are(gaps.unaccrued)} left out of the USD totals.`,
+    gaps.unaccruedDebt > 0 && `${plural(gaps.unaccruedDebt, 'borrowing position')} could not accrue interest (rate unreadable): the debt shown is as of the last on-chain update and the real debt is higher. ${gaps.unaccruedDebt === 1 ? 'It is' : 'They are'} left out of the USD totals.`,
+    gaps.unaccrued - gaps.unaccruedDebt > 0 && `${plural(gaps.unaccrued - gaps.unaccruedDebt, 'supply position')} could not accrue interest (rate unreadable): amounts are as of the last on-chain update and left out of the USD totals.`,
     gaps.healthUnknown > 0 && `${plural(gaps.healthUnknown, 'borrowing position')} without a reliable health factor (position, oracle price or interest rate unreadable): check ${gaps.healthUnknown === 1 ? 'it' : 'them'} before relying on the lowest health.`,
     gaps.missingMarkets > 0 && `${plural(gaps.missingMarkets, 'market position')} could not be loaded and ${are(gaps.missingMarkets)} left out of the table and totals.`,
     gaps.missingVaults > 0 && `${plural(gaps.missingVaults, 'vault position')} could not be loaded and ${are(gaps.missingVaults)} left out of the table and totals.`,
@@ -193,7 +194,7 @@ function DashboardGaps({ gaps }: { gaps: ReturnType<typeof useDashboard>['gaps']
   ].filter(Boolean) as string[]
   if (!lines.length) return null
   return (
-    <Alert variant={gaps.healthUnknown > 0 || gaps.debtsUnknown || gaps.unaccrued > 0 ? 'destructive' : 'default'}>
+    <Alert variant={gaps.healthUnknown > 0 || gaps.debtsUnknown || gaps.unaccruedDebt > 0 ? 'destructive' : 'default'}>
       <AlertDescription>
         <ul className="list-disc space-y-0.5 pl-4">{lines.map((line) => <li key={line}>{line}</li>)}</ul>
       </AlertDescription>

@@ -246,6 +246,7 @@ export function useDashboard(user: Address | undefined) {
 
   // Anything that makes a total or the risk summary incomplete, so the page never presents it as final.
   const unaccrued = marketList.filter((m) => !m.accrued).length
+  const unaccruedDebt = marketList.filter((m) => !m.accrued && m.position.borrowShares > 0n).length
   const unpricedMarkets = marketList.filter((m) => m.accrued && !m.fullyPriced).length
   const unpriced = vaultList.filter((v) => v.assets > 0n && v.usd == null).length + unpricedMarkets
   const gaps = {
@@ -253,6 +254,8 @@ export function useDashboard(user: Address | undefined) {
     discoveryFailed,
     /** Positions with an unknown rate: amounts not accrued to now, left out of USD totals. */
     unaccrued,
+    /** Of those, positions with debt: the shown debt is understated. */
+    unaccruedDebt,
     /** Positions found by the API that could not be read on-chain (not shown in the table). */
     missingMarkets: missing.length,
     /** Vault positions found by the API that could not be loaded (left out of the table and totals). */
@@ -277,6 +280,9 @@ export function useDashboard(user: Address | undefined) {
       partial: gaps.unpriced > 0 || gaps.unaccrued > 0 || gaps.missingMarkets > 0 || gaps.missingVaults > 0 || discoveryFailed.length > 0,
       /** Collateral and debt are only affected by market positions. */
       marketsPartial: unpricedMarkets > 0 || unaccrued > 0 || gaps.missingMarkets > 0 || blue.isError,
+      /** Debt specifically may be understated or missing. */
+      debtPartial: unaccruedDebt > 0 || gaps.missingMarkets > 0 || blue.isError
+        || marketList.some((m) => m.accrued && m.position.borrowAssets > 0n && m.borrowUsd == null),
       earningUsd,
       avgEarnApy: ratedUsd > 0 ? rated.reduce((acc, e) => acc + e.usd * e.apy, 0) / ratedUsd : null,
       avgApyPartial: rated.length < earning.length,

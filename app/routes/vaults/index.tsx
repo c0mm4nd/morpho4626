@@ -169,7 +169,7 @@ export function Vaults() {
           <FacetedFilter title="Curator" options={facets.curator} selected={lists.curator} onChange={(curator) => filters.update({ curator })} />
           <FacetedFilter title="Version" options={facets.version} selected={lists.version} onChange={(version) => filters.update({ version })} />
           <RangeFilters fields={rangeFields} values={rawNumbers} onChange={(values) => filters.update(values)} />
-          <MineToggle label="My deposits" state={mineMode} connected={!!address} count={mineCount} onChange={(mine) => filters.update({ mine })} />
+          <MineToggle label="My deposits" state={mineMode} connected={!!address} count={mineCount} partial={!!address && positions.isError} onChange={(mine) => filters.update({ mine })} />
           <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs" title={`Vaults under $${SMALL_VAULT_USD / 1000}k in deposits`}>
             <Switch checked={flags.small} onCheckedChange={(small) => filters.update({ small })} className="scale-90" /> Show small{hiddenSmall ? ` (+${hiddenSmall})` : ''}
           </label>

@@ -165,7 +165,7 @@ export function Markets() {
           <FacetedFilter title="Loan asset" options={facets.loan} selected={lists.loan} onChange={(loan) => filters.update({ loan })} />
           <FacetedFilter title="LLTV" options={facets.lltv} selected={lists.lltv} onChange={(lltv) => filters.update({ lltv })} />
           <RangeFilters fields={rangeFields} values={rawNumbers} onChange={(values) => filters.update(values)} />
-          <MineToggle label="My positions" state={mineMode} connected={!!address} count={mineCount} onChange={(mine) => filters.update({ mine })} />
+          <MineToggle label="My positions" state={mineMode} connected={!!address} count={mineCount} partial={!!address && positions.isError} onChange={(mine) => filters.update({ mine })} />
           <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs" title={`Markets under $${SMALL_MARKET_USD / 1000}k total supply`}>
             <Switch checked={flags.small} onCheckedChange={(small) => filters.update({ small })} className="scale-90" /> Show small{hiddenSmall ? ` (+${hiddenSmall})` : ''}
           </label>

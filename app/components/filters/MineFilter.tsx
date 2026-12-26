@@ -1,6 +1,7 @@
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { cn } from '@/lib/utils'
 
 export type MineState = 'off' | 'disconnected' | 'loading' | 'error' | 'ready'
 
@@ -13,18 +14,22 @@ export function mineState(on: boolean, address: string | undefined, query: { isP
 }
 
 /** The toggle; shown with a wallet, or while the URL asks for the filter so it can be switched off. */
-export function MineToggle({ label, state, connected, count, onChange }: {
+export function MineToggle({ label, state, connected, count, partial = false, onChange }: {
   label: string
   state: MineState
   connected: boolean
   /** Positions among the rows in view (not every position the account has). */
   count: number
+  /** Part of the position lookup failed: the count is a lower bound and is shown as such. */
+  partial?: boolean
   onChange: (on: boolean) => void
 }) {
   if (!connected && state === 'off') return null
+  const suffix = !connected ? '' : partial ? ` (${count}+, incomplete)` : count ? ` (${count})` : ''
   return (
-    <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs">
-      <Switch checked={state !== 'off'} onCheckedChange={onChange} className="scale-90" /> {label}{connected && count ? ` (${count})` : ''}
+    <label className={cn('flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs', partial && 'border-destructive/60')}
+      title={partial ? 'Some of your positions could not be loaded; the count is a lower bound' : undefined}>
+      <Switch checked={state !== 'off'} onCheckedChange={onChange} className="scale-90" /> {label}{suffix}
     </label>
   )
 }
