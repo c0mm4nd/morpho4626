@@ -2,6 +2,7 @@ import type { Market } from '@morpho-org/blue-sdk'
 import { useCallback, useMemo, useRef } from 'react'
 import { zeroAddress, type Address, type Hex } from 'viem'
 import { toUsd } from '@/lib/format'
+import { useMerklRewards, type Rewards } from '@/lib/merkl/hooks'
 import { lookupOn, useCurators, useListedMarketsMulti, useListedVaultsMulti, useTokenPricesMulti, useVaultApys } from './hooks'
 import { chainKey, useOnchainMarketsMulti, useOnchainTokensMulti, useOnchainVaultAssetsMulti, type TokenMeta } from './onchain'
 import type { ApiCurator, ApiMarket, ApiVault } from './rest'
@@ -22,6 +23,9 @@ export type MarketRow = {
   utilization?: bigint
   supplyApy?: number
   borrowApy?: number
+  /** Merkl incentives for suppliers, and for borrowers (borrow + collateral campaigns). */
+  supplyRewards?: Rewards
+  borrowRewards?: Rewards
   /** loading: on-chain state, tokens or price still arriving; missing: settled without state, token metadata or a price that failed to load. */
   data: RowData
 }
@@ -87,11 +91,21 @@ export function useMarketRows(chains: number | number[]) {
   const tokens = useOnchainTokensMulti(markets?.flatMap((m) => [{ chainId: m.chain_id, address: m.loan_token }, { chainId: m.chain_id, address: m.collateral_token }]) ?? [])
   // Only loan-token prices are needed for list sizing; collateral prices are fetched on detail pages.
   const prices = useTokenPricesMulti(markets?.map((m) => ({ chainId: m.chain_id, address: m.loan_token })) ?? [])
+  const merkl = useMerklRewards()
   const rows = useMemo(() => {
     const pending = new Set([...states.pendingChains, ...tokens.pendingChains])
     const loading = (api: ApiMarket) => pending.has(api.chain_id) || prices.pending.has(chainKey(api.chain_id, api.loan_token))
     return buildMarketRows(markets ?? [], states.byKey, tokens, prices, loading, (api) => prices.failed.has(chainKey(api.chain_id, api.loan_token)), states.rateMissing)
-  }, [markets, states.byKey, states.rateMissing, states.pendingChains, tokens, prices])
+      .map((row) => {
+        const borrow = merkl.market(row.chainId, row.id, 'borrow')
+        const collateral = merkl.market(row.chainId, row.id, 'collateral')
+        return {
+          ...row,
+          supplyRewards: merkl.market(row.chainId, row.id, 'supply'),
+          borrowRewards: { campaigns: [...borrow.campaigns, ...collateral.campaigns], apr: borrow.apr + collateral.apr, openApr: borrow.openApr + collateral.openApr },
+        }
+      })
+  }, [markets, states.byKey, states.rateMissing, states.pendingChains, tokens, prices, merkl])
   // Rows whose state or loan-token decimals are missing once reads settled have no size: call them out.
   const incomplete = useMemo(() => incompleteByChain(rows), [rows])
   const retry = useCallback((chainIds: number[]) => {
@@ -118,6 +132,8 @@ export type VaultRow = ApiVault & {
   apy?: number | null
   /** The APY request failed (not merely pending or null). */
   apyFailed: boolean
+  /** Merkl incentives for depositors. */
+  rewards?: Rewards
   data: RowData
   tvlUsd: number | null
   curatorInfo?: ApiCurator
@@ -161,6 +177,7 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
   }, [listed.data, vaultLoading, prices, totals.byKey, tokens, apyFor])
   const apys = useVaultApys(apyVaults)
   const curators = useCurators()
+  const merkl = useMerklRewards()
   const rows = useMemo<VaultRow[]>(() => (listed.data ?? []).map((vault) => {
     const totalAssets = totals.byKey.get(chainKey(vault.chainId, vault.address))
     const assetToken = lookupOn(tokens, vault.chainId, vault.asset)
@@ -170,6 +187,7 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
       totalAssets,
       apy: apys.byKey.get(chainKey(vault.chainId, vault.address)),
       apyFailed: apys.failed.has(chainKey(vault.chainId, vault.address)),
+      rewards: merkl.vault(vault.chainId, vault.address),
       data: vaultLoading(vault) ? 'loading' as const
         : totalAssets != null && assetToken && !prices.failed.has(chainKey(vault.chainId, vault.asset)) ? 'ready' as const : 'missing' as const,
       assetToken,
@@ -177,7 +195,7 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
       tvlUsd: toUsd(totalAssets, assetToken?.decimals, assetPrice),
       curatorInfo: vault.curator ? curators.get(chainKey(vault.chainId, vault.curator)) : undefined,
     }
-  }), [listed.data, totals, apys, tokens, prices, curators, vaultLoading])
+  }), [listed.data, totals, apys, tokens, prices, curators, vaultLoading, merkl])
   const incomplete = useMemo(() => incompleteByChain(rows), [rows])
   const retry = useCallback((chainIds: number[]) => {
     totals.retry(chainIds)

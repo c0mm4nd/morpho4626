@@ -1,4 +1,7 @@
 import { useParams } from 'react-router'
+import { Card, CardContent } from '@/components/ui/card'
+import { RewardBadge, RewardList } from '@/components/rewards/RewardBadge'
+import { useMerklRewards } from '@/lib/merkl/hooks'
 import { UnsupportedChain } from '@/components/layout/UnsupportedChain'
 import { isSupportedChain } from '@/lib/wagmi'
 import { isAddress, type Address } from 'viem'
@@ -28,6 +31,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
   const vault = (isAddress(params.address ?? '') ? params.address : '0x0000000000000000000000000000000000000000') as Address
   const detail = useVaultDetail(chainId, vault)
   const { assetToken, assetPrice, meta } = detail
+  const rewards = useMerklRewards().vault(chainId, vault)
   const fees = useVaultFees(chainId, vault, detail.version, meta)
 
   if (detail.error) return <Alert variant="destructive"><AlertDescription>{detail.error.message}</AlertDescription></Alert>
@@ -62,7 +66,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
       <StatGrid>
         <Stat label="Total deposits" value={usd(detail.totalAssets)} sub={amount(detail.totalAssets)} />
         <Stat label="Liquidity" value={usd(detail.liquidity)} sub={amount(detail.liquidity)} hint="Assets withdrawable right now across allocated markets" />
-        <Stat label="APY 24h" value={<Apy value={detail.apy?.one_day} className="text-success" />} hint="Realized, net of fees" />
+        <Stat label="APY 24h" value={<Apy value={detail.apy?.one_day} className="text-success" />} sub={<RewardBadge rewards={rewards} className="-ml-1" />} hint="Realized, net of fees; Merkl rewards are extra" />
         <Stat label="APY 7d" value={<Apy value={detail.apy?.seven_days} />} />
         <Stat label="APY 30d" value={<Apy value={detail.apy?.thirty_days} />} />
         <Stat
@@ -80,6 +84,11 @@ function VaultDetailView({ chainId }: { chainId: number }) {
             <TabsTrigger value="governance" className="px-3 text-xs">Governance</TabsTrigger>
           </TabsList>
           <TabsContent value="overview" className="space-y-4">
+            {rewards.campaigns.length > 0 && (
+              <Section title="Rewards (Merkl)">
+                <Card className="py-0"><CardContent className="p-3 text-xs"><RewardList campaigns={rewards.campaigns} /></CardContent></Card>
+              </Section>
+            )}
             <VaultHistory chainId={chainId} vault={vault} version={detail.version} asset={assetToken} assetFailed={detail.assetTokenFailed} onRetryAsset={detail.retryTokens} />
             <VaultWithdrawals chainId={chainId} vault={vault} version={detail.version} asset={assetToken} />
             <Section title="Vault">

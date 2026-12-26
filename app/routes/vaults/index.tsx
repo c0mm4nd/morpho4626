@@ -8,6 +8,7 @@ import { facetOptions, FacetedFilter, inTokenList, qualifyTokens, ResetFilters }
 import { ChainReadNotice, ListToolbar, SearchInput } from '@/components/filters/ListToolbar'
 import { mineState, MineNotice, MineToggle } from '@/components/filters/MineFilter'
 import { RangeChips, RangeFilters, sanitizeRanges, type RangeField } from '@/components/filters/RangeFilters'
+import { RewardBadge } from '@/components/rewards/RewardBadge'
 import { Switch } from '@/components/ui/switch'
 import { useUrlFilters } from '@/hooks/use-url-filters'
 import { useUserPositions } from '@/lib/morpho-api/hooks'
@@ -68,7 +69,12 @@ const columns: Columns<VaultRow> = [
   }),
   col.accessor((row) => row.apy ?? -1, {
     id: 'apy', header: 'APY (24h)', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
-    cell: ({ row }) => <Apy value={row.original.apy} className="font-medium text-success" />,
+    cell: ({ row }) => (
+      <span className="inline-flex flex-col items-end">
+        <Apy value={row.original.apy} className="font-medium text-success" />
+        <RewardBadge rewards={row.original.rewards} />
+      </span>
+    ),
   }),
 ]
 
