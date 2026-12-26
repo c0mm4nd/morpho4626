@@ -295,21 +295,22 @@ export type MarketHistoryPoint = {
   borrowApy?: number | null
 }
 
-export async function fetchMarketHistory(chainId: number, marketId: Hex, lookback: HistoryLookback, signal?: AbortSignal): Promise<MarketHistoryPoint[]> {
-  const base = `/v0/blue/markets/${selector(chainId, marketId)}`
-  // Either series may fail independently; keep whatever arrived and only fail when both do.
-  const [statesResult, apysResult] = await Promise.allSettled([
-    get(`${base}/state/history?lookback=${lookback}`, history(marketStatePointSchema), signal),
-    get(`${base}/apy/history?lookback=${lookback}`, history(marketApyPointSchema), signal),
-  ])
-  if (statesResult.status === 'rejected' && apysResult.status === 'rejected') throw statesResult.reason
-  const states = statesResult.status === 'fulfilled' ? statesResult.value : { data: [] }
-  const apys = apysResult.status === 'fulfilled' ? apysResult.value : { data: [] }
+export const fetchMarketStateHistory = (chainId: number, marketId: Hex, lookback: HistoryLookback, signal?: AbortSignal) =>
+  get(`/v0/blue/markets/${selector(chainId, marketId)}/state/history?lookback=${lookback}`, history(marketStatePointSchema), signal).then((r) => r.data)
+
+export const fetchMarketApyHistory = (chainId: number, marketId: Hex, lookback: HistoryLookback, signal?: AbortSignal) =>
+  get(`/v0/blue/markets/${selector(chainId, marketId)}/apy/history?lookback=${lookback}`, history(marketApyPointSchema), signal).then((r) => r.data)
+
+/** Merges state and APY series by timestamp; either side may be missing. */
+export function mergeMarketHistory(
+  states: z.infer<typeof marketStatePointSchema>[] | undefined,
+  apys: z.infer<typeof marketApyPointSchema>[] | undefined,
+): MarketHistoryPoint[] {
   const byTime = new Map<number, MarketHistoryPoint>()
-  for (const s of states.data) {
+  for (const s of states ?? []) {
     byTime.set(s.timestamp, { timestamp: s.timestamp, supplyAssets: s.total_supply_assets, borrowAssets: s.total_borrow_assets, collateralAssets: s.total_collateral_assets ?? undefined })
   }
-  for (const a of apys.data) byTime.set(a.timestamp, { ...byTime.get(a.timestamp), timestamp: a.timestamp, supplyApy: a.supply_apy, borrowApy: a.borrow_apy })
+  for (const a of apys ?? []) byTime.set(a.timestamp, { ...byTime.get(a.timestamp), timestamp: a.timestamp, supplyApy: a.supply_apy, borrowApy: a.borrow_apy })
   return [...byTime.values()].sort((a, b) => a.timestamp - b.timestamp)
 }
 
@@ -340,20 +341,23 @@ const vaultStatePointSchema = z.object({
 const vaultApyPointSchema = z.object({ timestamp: z.number(), apy: z.number().nullable() })
 export type VaultHistoryPoint = { timestamp: number; totalAssets?: bigint; liquidity?: bigint; sharePrice?: bigint; apy?: number | null }
 
-export async function fetchVaultHistory(version: VaultVersion, chainId: number, vault: Address, lookback: HistoryLookback, signal?: AbortSignal): Promise<VaultHistoryPoint[]> {
-  const base = `${version === 'v1' ? '/v0/vaults-v1' : '/v0/vaults-v2'}/${selector(chainId, vault)}`
-  const [statesResult, apysResult] = await Promise.allSettled([
-    get(`${base}/state/history?lookback=${lookback}`, history(vaultStatePointSchema), signal),
-    get(`${base}/apy/history?lookback=${lookback}`, history(vaultApyPointSchema), signal),
-  ])
-  if (statesResult.status === 'rejected' && apysResult.status === 'rejected') throw statesResult.reason
-  const states = statesResult.status === 'fulfilled' ? statesResult.value : { data: [] }
-  const apys = apysResult.status === 'fulfilled' ? apysResult.value : { data: [] }
+const vaultHistoryBase = (version: VaultVersion, chainId: number, vault: Address) => `${version === 'v1' ? '/v0/vaults-v1' : '/v0/vaults-v2'}/${selector(chainId, vault)}`
+
+export const fetchVaultStateHistory = (version: VaultVersion, chainId: number, vault: Address, lookback: HistoryLookback, signal?: AbortSignal) =>
+  get(`${vaultHistoryBase(version, chainId, vault)}/state/history?lookback=${lookback}`, history(vaultStatePointSchema), signal).then((r) => r.data)
+
+export const fetchVaultApyHistory = (version: VaultVersion, chainId: number, vault: Address, lookback: HistoryLookback, signal?: AbortSignal) =>
+  get(`${vaultHistoryBase(version, chainId, vault)}/apy/history?lookback=${lookback}`, history(vaultApyPointSchema), signal).then((r) => r.data)
+
+export function mergeVaultHistory(
+  states: z.infer<typeof vaultStatePointSchema>[] | undefined,
+  apys: z.infer<typeof vaultApyPointSchema>[] | undefined,
+): VaultHistoryPoint[] {
   const byTime = new Map<number, VaultHistoryPoint>()
-  for (const s of states.data) {
+  for (const s of states ?? []) {
     byTime.set(s.timestamp, { timestamp: s.timestamp, totalAssets: s.total_assets, liquidity: s.withdrawable_assets ?? undefined, sharePrice: s.share_price_ray ?? undefined })
   }
-  for (const a of apys.data) byTime.set(a.timestamp, { ...byTime.get(a.timestamp), timestamp: a.timestamp, apy: a.apy })
+  for (const a of apys ?? []) byTime.set(a.timestamp, { ...byTime.get(a.timestamp), timestamp: a.timestamp, apy: a.apy })
   return [...byTime.values()].sort((a, b) => a.timestamp - b.timestamp)
 }
 

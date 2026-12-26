@@ -2,7 +2,8 @@ import { ExternalLink } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { vaultV2Abi } from '@morpho-org/blue-sdk-viem'
-import { decodeAbiParameters, formatUnits, isAddress, isHex, parseAbi, toFunctionSelector, zeroAddress, type Address } from 'viem'
+import { decodeAbiParameters, formatUnits, isAddress, isHex, parseAbi, toFunctionSelector, zeroAddress, type Address, type Hex } from 'viem'
+import { buildMarketId } from '../../../sdk/morphoBundlerOfficial.js'
 import { useReadContracts } from 'wagmi'
 import { maxOf, percentAxis, RangeToggle, TimeSeriesChart, type Point } from '@/components/charts/TimeSeriesChart'
 import { Param } from '@/components/blue/MarketInsights'
@@ -45,23 +46,37 @@ const SECONDS_PER_YEAR = 31_536_000n
 /** Vault V2 charges its management fee per second (WAD); annualize it for display. */
 export const annualManagementFee = (perSecondWad: bigint | null | undefined) => (perSecondWad == null ? null : perSecondWad * SECONDS_PER_YEAR)
 
-/** Curator functions whose Vault V2 timelock is worth surfacing, in display order. */
+/** Every Vault V2 curator function that goes through submit() → timelock, in display order. */
 const v2TimelockedFunctions = [
   ['Increase absolute cap', 'increaseAbsoluteCap(bytes,uint256)'],
   ['Increase relative cap', 'increaseRelativeCap(bytes,uint256)'],
   ['Add adapter', 'addAdapter(address)'],
+  ['Remove adapter', 'removeAdapter(address)'],
   ['Set allocator', 'setIsAllocator(address,bool)'],
+  ['Adapter registry', 'setAdapterRegistry(address)'],
   ['Performance fee', 'setPerformanceFee(uint256)'],
   ['Management fee', 'setManagementFee(uint256)'],
+  ['Performance fee recipient', 'setPerformanceFeeRecipient(address)'],
+  ['Management fee recipient', 'setManagementFeeRecipient(address)'],
   ['Force-deallocate penalty', 'setForceDeallocatePenalty(address,uint256)'],
+  ['Receive-shares gate', 'setReceiveSharesGate(address)'],
+  ['Send-shares gate', 'setSendSharesGate(address)'],
+  ['Receive-assets gate', 'setReceiveAssetsGate(address)'],
+  ['Send-assets gate', 'setSendAssetsGate(address)'],
   ['Increase timelock', 'increaseTimelock(bytes4,uint256)'],
+  ['Decrease timelock', 'decreaseTimelock(bytes4,uint256)'],
+  ['Abdicate', 'abdicate(bytes4)'],
 ] as const
 
 const duration = (seconds: number) => (seconds === 0 ? 'none'
   : seconds >= 86_400 ? `${(seconds / 86_400).toFixed(seconds % 86_400 ? 1 : 0)} days`
   : seconds >= 3600 ? `${(seconds / 3600).toFixed(1)} hours` : `${Math.round(seconds / 60)} min`)
 
-export function useVaultFees(chainId: number, vault: Address, version: VaultVersion | undefined) {
+/**
+ * Effective fees: Vault V2 reads the contract and falls back to the indexed values when the RPC fails;
+ * MetaMorpho V1 uses the (already on-chain-resolved) vault metadata.
+ */
+export function useVaultFees(chainId: number, vault: Address, version: VaultVersion | undefined, meta?: ApiVault) {
   const reads = useReadContracts({
     contracts: version === 'v2' ? [
       { chainId, address: vault, abi: vaultV2Abi, functionName: 'performanceFee' },
@@ -73,10 +88,10 @@ export function useVaultFees(chainId: number, vault: Address, version: VaultVers
   })
   const at = <T,>(i: number) => (reads.data?.[i]?.status === 'success' ? (reads.data[i]!.result as T) : undefined)
   return {
-    performanceFee: at<bigint>(0),
-    managementFeeAnnual: annualManagementFee(at<bigint>(1)),
-    performanceFeeRecipient: at<Address>(2),
-    managementFeeRecipient: at<Address>(3),
+    performanceFee: at<bigint>(0) ?? meta?.performanceFee ?? undefined,
+    managementFeeAnnual: annualManagementFee(at<bigint>(1) ?? meta?.managementFee),
+    performanceFeeRecipient: at<Address>(2) ?? meta?.performanceFeeRecipient ?? undefined,
+    managementFeeRecipient: at<Address>(3) ?? meta?.managementFeeRecipient ?? undefined,
   }
 }
 
@@ -84,7 +99,7 @@ export function VaultGovernance({ chainId, vault, meta, asset }: { chainId: numb
   const version = meta?.version
   const curator = useCuratorDetails(chainId, meta?.curator)
   const pending = usePendingGovernance(version, chainId, vault)
-  const fees = useVaultFees(chainId, vault, version)
+  const fees = useVaultFees(chainId, vault, version, meta)
   const v1Timelock = useReadContracts({
     contracts: version === 'v1' ? [{ chainId, address: vault, abi: metaMorphoAbi, functionName: 'timelock' } as const] : [],
     query: { enabled: version === 'v1', staleTime: 5 * 60_000 },
@@ -97,7 +112,7 @@ export function VaultGovernance({ chainId, vault, meta, asset }: { chainId: numb
   })
   const timelocks = (version === 'v1' ? v1Timelock.data : v2Timelocks.data)?.map((r) => (r.status === 'success' ? Number(r.result) : undefined)) ?? []
   const role = (address: Address | null | undefined) => (address && address !== zeroAddress ? <AddressLink chainId={chainId} address={address} /> : '—')
-  const performanceFee = version === 'v2' ? fees.performanceFee ?? meta?.performanceFee : meta?.performanceFee
+  const performanceFee = fees.performanceFee
 
   return (
     <div className="space-y-4">
@@ -123,8 +138,8 @@ export function VaultGovernance({ chainId, vault, meta, asset }: { chainId: numb
           <Param label="Curator" value={role(meta?.curator)} />
           {version === 'v1' && <Param label="Guardian" value={role(meta?.guardian)} hint="Can revoke pending timelocked changes" />}
           <Param label="Performance fee" value={fmt.wadPct(performanceFee ?? 0n, 1)} hint="Share of generated interest" />
-          <Param label="Performance fee recipient" value={role(version === 'v2' ? fees.performanceFeeRecipient : meta?.performanceFeeRecipient)} />
-          {version === 'v2' && <Param label="Management fee" value={`${fmt.wadPct(fees.managementFeeAnnual ?? annualManagementFee(meta?.managementFee) ?? 0n, 2)} / yr`} hint="Charged per second on total assets; shown annualized" />}
+          <Param label="Performance fee recipient" value={role(fees.performanceFeeRecipient)} />
+          {version === 'v2' && <Param label="Management fee" value={`${fmt.wadPct(fees.managementFeeAnnual ?? 0n, 2)} / yr`} hint="Charged per second on total assets; shown annualized" />}
           {version === 'v2' && <Param label="Management fee recipient" value={role(fees.managementFeeRecipient)} />}
           {version === 'v1' && <Param label="Timelock" value={timelocks[0] == null ? '—' : duration(timelocks[0])} hint="Delay before cap increases, market additions and role changes take effect" />}
         </div>
@@ -140,7 +155,8 @@ export function VaultGovernance({ chainId, vault, meta, asset }: { chainId: numb
       </Section>
       <Section title="Pending governance">
         <div className="overflow-hidden rounded-md border bg-card">
-          {pending.isLoading ? <p className="p-3 text-xs text-muted-foreground">Loading…</p>
+          {!version ? <p className="p-3 text-xs text-destructive">Could not determine the vault type; pending actions are unknown.</p>
+            : pending.isLoading ? <p className="p-3 text-xs text-muted-foreground">Loading…</p>
             : pending.isError ? <p className="p-3 text-xs text-destructive">Could not load pending governance actions; they may exist. Retry later or check the vault on-chain.</p>
             : !pending.data?.length ? <p className="p-3 text-xs text-muted-foreground">No pending timelocked actions.</p>
             : (
@@ -174,11 +190,26 @@ function executable(timestamp: number | null | undefined) {
   return `in ${duration(delta)}`
 }
 
-/** Vault V2 cap ids: abi.encode(tag, adapter-or-token[, marketParams]). */
-function decodeIdData(data: string): { tag: string; target?: Address } | null {
+const marketParamsTuple = {
+  type: 'tuple',
+  components: [
+    { name: 'loanToken', type: 'address' }, { name: 'collateralToken', type: 'address' }, { name: 'oracle', type: 'address' },
+    { name: 'irm', type: 'address' }, { name: 'lltv', type: 'uint256' },
+  ],
+} as const
+
+/**
+ * Vault V2 cap ids: abi.encode(tag, adapter-or-token) or, for Blue market caps,
+ * abi.encode("this/marketParams", adapter, marketParams) — the latter resolves to a concrete market id.
+ */
+function decodeIdData(data: string): { tag: string; target?: Address; marketId?: Hex } | null {
   if (!isHex(data)) return null
   try {
     const [tag] = decodeAbiParameters([{ type: 'string' }], data)
+    if (tag === 'this/marketParams') {
+      const [, adapter, params] = decodeAbiParameters([{ type: 'string' }, { type: 'address' }, marketParamsTuple], data)
+      return { tag, target: adapter, marketId: buildMarketId(params) }
+    }
     const [, target] = decodeAbiParameters([{ type: 'string' }, { type: 'address' }], data)
     return { tag, target }
   } catch {
@@ -200,7 +231,16 @@ function GovernanceDetails({ chainId, action, asset }: { chainId: number; action
           rendered = <Link to={`/markets/${chainId}/${text}`} className="font-mono text-primary hover:underline">{text.slice(0, 10)}…</Link>
         } else if (key === 'id_data') {
           const id = decodeIdData(text)
-          if (id) rendered = <span>{id.tag}{id.target && <> · <AddressLink chainId={chainId} address={id.target} /></>}</span>
+          if (id) {
+            rendered = (
+              <span>
+                {id.tag}
+                {id.marketId
+                  ? <> · market <Link to={`/markets/${chainId}/${id.marketId}`} className="font-mono text-primary hover:underline">{id.marketId.slice(0, 10)}…</Link> via <AddressLink chainId={chainId} address={id.target!} /></>
+                  : id.target && <> · <AddressLink chainId={chainId} address={id.target} /></>}
+              </span>
+            )
+          }
         } else if (/_wad$/.test(key) && /^\d+$/.test(text)) {
           // WAD-scaled ratios: relative caps, fees, penalties.
           rendered = <span className="num">{fmt.wadPct(BigInt(text), 2)}</span>

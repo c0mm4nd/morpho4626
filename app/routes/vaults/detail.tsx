@@ -28,7 +28,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
   const vault = (isAddress(params.address ?? '') ? params.address : '0x0000000000000000000000000000000000000000') as Address
   const detail = useVaultDetail(chainId, vault)
   const { assetToken, assetPrice, meta } = detail
-  const fees = useVaultFees(chainId, vault, detail.version)
+  const fees = useVaultFees(chainId, vault, detail.version, meta)
 
   if (detail.error) return <Alert variant="destructive"><AlertDescription>{detail.error.message}</AlertDescription></Alert>
 
@@ -67,7 +67,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
         <Stat label="APY 30d" value={<Apy value={detail.apy?.thirty_days} />} />
         <Stat
           label="Fees"
-          value={fmt.wadPct(fees.performanceFee ?? meta?.performanceFee ?? 0n, 0)}
+          value={fmt.wadPct(fees.performanceFee ?? 0n, 1)}
           sub={fees.managementFeeAnnual ? `+ ${fmt.wadPct(fees.managementFeeAnnual, 2)}/yr mgmt` : 'performance'}
         />
       </StatGrid>
@@ -90,8 +90,8 @@ function VaultDetailView({ chainId }: { chainId: number }) {
                   ? `${formatPrice(Number(formatUnits(detail.sharePrice, assetToken.decimals)))} ${assetToken.symbol ?? ''}`
                   : '—'} />
                 <Param label="Total shares" value={detail.totalSupply != null ? fmt.amount(detail.totalSupply, detail.shareDecimals) : '—'} />
-                <Param label="Version" value={detail.version === 'v2' ? 'Vault V2' : detail.version === 'v1' ? 'MetaMorpho V1' : 'Unlisted'} />
-                <Param label="Created" value={meta ? new Date(meta.createdAt * 1000).toLocaleDateString() : '—'} />
+                <Param label="Version" value={`${detail.version === 'v2' ? 'Vault V2' : detail.version === 'v1' ? 'MetaMorpho V1' : '—'}${detail.listed ? '' : detail.listingError ? ' · listing unavailable' : ' · unlisted'}`} />
+                <Param label="Created" value={meta?.createdAt ? new Date(meta.createdAt * 1000).toLocaleDateString() : '—'} />
               </div>
             </Section>
           </TabsContent>

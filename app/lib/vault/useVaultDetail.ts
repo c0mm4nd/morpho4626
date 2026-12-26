@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { erc20Abi, erc4626Abi, type Address } from 'viem'
+import { metaMorphoAbi, vaultV2Abi } from '@morpho-org/blue-sdk-viem'
+import { erc20Abi, erc4626Abi, zeroAddress, type Address } from 'viem'
 import { useAccount, useReadContracts } from 'wagmi'
 import { lookup, useCurators, useListedVaults, useTokenPrices } from '@/lib/morpho-api/hooks'
 import { useOnchainTokens } from '@/lib/morpho-api/onchain'
-import { fetchVaultApy, fetchVaultState, type VaultVersion } from '@/lib/morpho-api/rest'
+import { fetchVaultApy, fetchVaultState, type ApiVault, type VaultVersion } from '@/lib/morpho-api/rest'
 
 /** One vault (V1 MetaMorpho or V2): API metadata + live ERC-4626 reads for the connected account. */
 export function useVaultDetail(chainId: number, vault: Address) {
@@ -25,7 +26,41 @@ export function useVaultDetail(chainId: number, vault: Address) {
   })
   const asset = (base.data?.[0]?.result as Address | undefined) ?? meta?.asset
   const shareDecimals = base.data?.[5]?.result as number | undefined
-  const version: VaultVersion | undefined = meta?.version
+
+  // Version and roles come from the contract, so governance stays correct when the listing API is down or
+  // the vault is unlisted. `adaptersLength()` only exists on Vault V2; `fee()` / `guardian()` only on MetaMorpho V1.
+  const roles = useReadContracts({
+    contracts: [
+      { chainId, address: vault, abi: vaultV2Abi, functionName: 'adaptersLength' },
+      { chainId, address: vault, abi: metaMorphoAbi, functionName: 'owner' },
+      { chainId, address: vault, abi: metaMorphoAbi, functionName: 'curator' },
+      { chainId, address: vault, abi: metaMorphoAbi, functionName: 'guardian' },
+      { chainId, address: vault, abi: metaMorphoAbi, functionName: 'fee' },
+      { chainId, address: vault, abi: metaMorphoAbi, functionName: 'feeRecipient' },
+    ],
+    query: { staleTime: 5 * 60_000 },
+  })
+  const read = <T,>(i: number) => (roles.data?.[i]?.status === 'success' ? (roles.data[i]!.result as T) : undefined)
+  const onchainVersion: VaultVersion | undefined = roles.data
+    ? read<bigint>(0) != null ? 'v2' : read<bigint>(4) != null ? 'v1' : undefined
+    : undefined
+  const version: VaultVersion | undefined = meta?.version ?? onchainVersion
+  const resolvedMeta: ApiVault | undefined = version ? {
+    version,
+    chainId,
+    address: vault,
+    name: meta?.name ?? '',
+    symbol: meta?.symbol ?? '',
+    asset: asset ?? meta?.asset ?? zeroAddress,
+    performanceFee: version === 'v1' ? read<bigint>(4) ?? meta?.performanceFee ?? null : meta?.performanceFee ?? null,
+    managementFee: meta?.managementFee ?? null,
+    owner: read<Address>(1) ?? meta?.owner ?? null,
+    curator: read<Address>(2) ?? meta?.curator ?? null,
+    guardian: version === 'v1' ? read<Address>(3) ?? meta?.guardian ?? null : null,
+    performanceFeeRecipient: version === 'v1' ? read<Address>(5) ?? meta?.performanceFeeRecipient ?? null : meta?.performanceFeeRecipient ?? null,
+    managementFeeRecipient: meta?.managementFeeRecipient ?? null,
+    createdAt: meta?.createdAt ?? 0,
+  } : undefined
 
   const userReads = useReadContracts({
     contracts: user && asset ? [
@@ -77,9 +112,12 @@ export function useVaultDetail(chainId: number, vault: Address) {
   return {
     user,
     vault,
-    meta,
+    meta: resolvedMeta,
+    listed: !!meta,
+    listingError: listed.isError,
+    rolesLoading: roles.isLoading,
     version,
-    curator: meta?.curator ? curators.get(`${chainId}:${meta.curator.toLowerCase()}`) : undefined,
+    curator: resolvedMeta?.curator ? curators.get(`${chainId}:${resolvedMeta.curator.toLowerCase()}`) : undefined,
     name: (base.data?.[3]?.result as string | undefined) ?? meta?.name,
     symbol: (base.data?.[4]?.result as string | undefined) ?? meta?.symbol,
     asset,

@@ -6,7 +6,8 @@ import { maxOf, percentAxis, RangeToggle, TimeSeriesChart, type Point } from '@/
 import { AddressLink, Section } from '@/components/data/display'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useOracleDetail } from '@/lib/blue/useOracleDetail'
+import { useOracleDetail, type OracleVault } from '@/lib/blue/useOracleDetail'
+import { useOnchainTokens } from '@/lib/morpho-api/onchain'
 import { fmt, oraclePrice, toUsd } from '@/lib/format'
 import { useMarketApyAverages, useMarketHistory, useMarketLiquidityDetail, usePublicAllocatorVaults } from '@/lib/morpho-api/details'
 import type { HistoryLookback } from '@/lib/morpho-api/rest'
@@ -99,6 +100,9 @@ export function MarketRisk({ chainId, marketId, market, tokens }: { chainId: num
   return (
     <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
       <Section title="Liquidation">
+        {market.params.collateralToken === zeroAddress ? (
+          <div className="rounded-md border bg-card px-3 py-1"><Param label="Liquidation" value="Not applicable (idle market: no collateral, no borrowing)" /></div>
+        ) : (
         <div className="rounded-md border bg-card px-3 py-1">
           <Param label="LLTV" value={fmt.wadPct(market.params.lltv, 1)} hint="Positions become liquidatable above this loan-to-value" />
           <Param label="Liquidation incentive (LIF)" value={`${fmt.wad(lif, 4)}×`} hint="min(1.15, 1 / (0.3 × LLTV + 0.7))" />
@@ -108,6 +112,7 @@ export function MarketRisk({ chainId, marketId, market, tokens }: { chainId: num
           <Param label="Total collateral" value={totalCollateral == null ? '—' : `${fmt.amount(totalCollateral, tokens.collateral?.decimals)} ${tokens.collateral?.symbol ?? ''} · ${fmt.usd(toUsd(totalCollateral, tokens.collateral?.decimals, tokens.collateralPrice))}`} />
           <Param label="Collateral / debt" value={coverage == null ? '—' : `${fmt.wad(coverage)}×`} hint="Aggregate collateral value at the oracle price over total borrow" />
         </div>
+        )}
       </Section>
       <Section title="Liquidity">
         <div className="rounded-md border bg-card px-3 py-1">
@@ -170,10 +175,7 @@ export function MarketOracle({ chainId, market, tokens }: { chainId: number; mar
                   <TableCell className="px-3 text-muted-foreground">{vault.role}</TableCell>
                   <TableCell className="px-3">ERC-4626 {vault.symbol ?? ''} conversion</TableCell>
                   <TableCell className="px-3 text-right" title={`convertToAssets(${vault.sample?.toString() ?? '?'})`}>
-                    {/* Raw on-chain integers: share and asset decimals can differ, so no ratio is implied. */}
-                    {vault.converted != null && vault.sample != null
-                      ? <span className="font-mono text-[11px]">{vault.sample.toString()} → {vault.converted.toString()}</span>
-                      : '—'}
+                    <VaultConversion chainId={chainId} vault={vault} />
                   </TableCell>
                   <TableCell className="px-3 text-right">on read</TableCell>
                   <TableCell className="px-3"><AddressLink chainId={chainId} address={vault.address} /></TableCell>
@@ -212,4 +214,18 @@ export function MarketIrm({ chainId, market }: { chainId: number; market: Market
 function scaleLabel(value: bigint) {
   const digits = value.toString()
   return /^10*$/.test(digits) ? `10^${digits.length - 1}` : digits
+}
+
+/** convertToAssets(sample) with both sides in their own decimals and symbols (share and asset decimals can differ). */
+function VaultConversion({ chainId, vault }: { chainId: number; vault: OracleVault }) {
+  const tokens = useOnchainTokens(chainId, [vault.asset])
+  const asset = vault.asset ? tokens.get(vault.asset.toLowerCase()) : undefined
+  if (vault.converted == null || vault.sample == null) return <>—</>
+  const raw = `convertToAssets(${vault.sample}) = ${vault.converted}`
+  if (vault.decimals == null || !asset) return <span className="font-mono text-[11px]" title={raw}>{vault.sample.toString()} → {vault.converted.toString()}</span>
+  return (
+    <span title={raw}>
+      {formatPrice(Number(formatUnits(vault.sample, vault.decimals)))} {vault.symbol} → {formatPrice(Number(formatUnits(vault.converted, asset.decimals)))} {asset.symbol}
+    </span>
+  )
 }

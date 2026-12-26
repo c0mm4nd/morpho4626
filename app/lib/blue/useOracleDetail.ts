@@ -22,7 +22,7 @@ const aggregatorAbi = parseAbi([
 const slots = ['BASE_FEED_1', 'BASE_FEED_2', 'QUOTE_FEED_1', 'QUOTE_FEED_2', 'BASE_VAULT', 'QUOTE_VAULT', 'BASE_VAULT_CONVERSION_SAMPLE', 'QUOTE_VAULT_CONVERSION_SAMPLE', 'SCALE_FACTOR'] as const
 
 export type OracleFeed = { role: 'Base feed 1' | 'Base feed 2' | 'Quote feed 1' | 'Quote feed 2'; address: Address; description?: string; decimals?: number; answer?: bigint; updatedAt?: number }
-export type OracleVault = { role: 'Base vault' | 'Quote vault'; address: Address; symbol?: string; sample?: bigint; converted?: bigint; decimals?: number }
+export type OracleVault = { role: 'Base vault' | 'Quote vault'; address: Address; symbol?: string; sample?: bigint; converted?: bigint; decimals?: number; asset?: Address }
 export type OracleDetail = { kind: 'chainlink-v2'; feeds: OracleFeed[]; vaults: OracleVault[]; scaleFactor?: bigint } | { kind: 'custom' }
 
 /** Decodes MorphoChainlinkOracleV2 composition (feeds + vault conversions) and each feed's latest round. */
@@ -52,6 +52,7 @@ export function useOracleDetail(chainId: number, oracle: Address | undefined) {
       // What the oracle actually reads: convertToAssets(sample) on each vault leg.
       ...parsed.vaults.map((v) => ({ chainId, address: v.address, abi: erc4626Abi, functionName: 'convertToAssets' as const, args: [v.sample] as const })),
       ...parsed.vaults.map((v) => ({ chainId, address: v.address, abi: erc20Abi, functionName: 'decimals' as const })),
+      ...parsed.vaults.map((v) => ({ chainId, address: v.address, abi: erc4626Abi, functionName: 'asset' as const })),
     ] : [],
     query: { enabled: parsed?.kind === 'chainlink-v2', refetchInterval: 60_000 },
   })
@@ -76,6 +77,7 @@ export function useOracleDetail(chainId: number, oracle: Address | undefined) {
       symbol: reads?.[offset + i]?.status === 'success' ? String(reads[offset + i]!.result) : undefined,
       converted: reads?.[offset + n + i]?.status === 'success' ? (reads[offset + n + i]!.result as bigint) : undefined,
       decimals: reads?.[offset + 2 * n + i]?.status === 'success' ? Number(reads[offset + 2 * n + i]!.result) : undefined,
+      asset: reads?.[offset + 3 * n + i]?.status === 'success' ? (reads[offset + 3 * n + i]!.result as Address) : undefined,
     }))
     return { kind: 'chainlink-v2', feeds, vaults, scaleFactor: parsed.scaleFactor }
   }, [parsed, feedReads.data])

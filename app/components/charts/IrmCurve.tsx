@@ -33,11 +33,14 @@ export function IrmCurve({ market, height = 220 }: { market: Market; height?: nu
         <button type="button" onClick={() => setTable((v) => !v)} className="text-[11px] text-muted-foreground hover:text-foreground">{table ? 'Chart' : 'Table'}</button>
       </div>
       {table ? (
+        <>
+        <p className="px-1 pb-1 text-[11px] text-muted-foreground">Sampled every 5% of utilization (the chart uses 1% steps).</p>
         <DataTableView
           data={points.filter((p) => p.u % 5 === 0).map((p) => ({ t: p.u, supplyApy: p.supplyApy, borrowApy: p.borrowApy }))}
           series={[{ key: 'supplyApy', label: 'Supply APY', slot: 1 }, { key: 'borrowApy', label: 'Borrow APY', slot: 2 }]}
           format={(v) => fmt.pct(v)} height={height} xLabel="Utilization" x={(u) => `${u}%`}
         />
+        </>
       ) : (
     <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
       <LineChart data={points} margin={{ top: 12, right: 12, bottom: 0, left: 0 }}>

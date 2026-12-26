@@ -2,7 +2,7 @@ import { getChainAddresses } from '@morpho-org/blue-sdk'
 import { useParams } from 'react-router'
 import { UnsupportedChain } from '@/components/layout/UnsupportedChain'
 import { isSupportedChain } from '@/lib/wagmi'
-import { isHex, type Hex } from 'viem'
+import { isHex, zeroAddress, type Hex } from 'viem'
 import { formatPrice, MarketActionPanel, positionRows } from '@/components/blue/MarketActionPanel'
 import {
   AddressLink, Apy, chainName, PageHeader, Section, Stat, StatGrid, TokenPair, Utilization,
@@ -91,8 +91,8 @@ function MarketDetailView({ chainId }: { chainId: number }) {
               <Card className="py-0">
                 <CardContent className="grid gap-x-6 p-3 sm:grid-cols-2">
                   <Param label="Loan token" value={market && <AddressLink chainId={chainId} address={market.params.loanToken} label={loan?.symbol ?? undefined} />} />
-                  <Param label="Collateral token" value={market && <AddressLink chainId={chainId} address={market.params.collateralToken} label={collateral?.symbol ?? undefined} />} />
-                  <Param label="Oracle" value={market && <AddressLink chainId={chainId} address={market.params.oracle} />} />
+                  <Param label="Collateral token" value={market && (market.params.collateralToken === zeroAddress ? 'None (idle market)' : <AddressLink chainId={chainId} address={market.params.collateralToken} label={collateral?.symbol ?? undefined} />)} />
+                  <Param label="Oracle" value={market && (market.params.oracle === zeroAddress ? 'None' : <AddressLink chainId={chainId} address={market.params.oracle} />)} />
                   <Param label="Oracle price" value={price == null ? '—' : `${formatPrice(price)} ${loan?.symbol ?? ''} per ${collateral?.symbol ?? ''}`} />
                   <Param label="IRM" value={market && (
                     <span className="inline-flex items-center gap-1.5">

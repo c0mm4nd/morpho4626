@@ -15,11 +15,12 @@ export const fmt = {
   exact: (value: bigint | null | undefined, decimals: number | undefined, digits = 6) =>
     value == null || decimals == null ? dash : format.commas.digits(digits).of(value, decimals),
   /** Ratio given as a JS number (0.05 → 5.00%). */
+  // Percentages round half-up (0.19999% → 0.20%) rather than truncate.
   pct: (value: number | null | undefined, digits = 2) =>
-    value == null || !Number.isFinite(value) ? dash : `${format.number.digits(digits).of(value * 100)}%`,
+    value == null || !Number.isFinite(value) ? dash : `${(value * 100).toFixed(digits)}%`,
   /** Ratio given as a WAD bigint. */
   wadPct: (value: bigint | null | undefined, digits = 2) =>
-    value == null ? dash : `${format.number.digits(digits).of(Number(formatUnits(value, 16)))}%`,
+    value == null ? dash : `${Number(formatUnits(value, 16)).toFixed(digits)}%`,
   wad: (value: bigint | null | undefined, digits = 2) =>
     value == null ? dash : format.number.digits(digits).of(Number(formatUnits(value, 18))),
 }

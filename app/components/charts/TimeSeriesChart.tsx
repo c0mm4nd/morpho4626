@@ -50,11 +50,13 @@ function tickFormat(points: Point[] | undefined) {
 }
 
 /** Tooltip and table always carry the full timestamp so hourly / weekly points stay distinguishable. */
-const fullDate = (t: number) => new Date(t * 1000).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+const fullDate = (t: number) => new Date(t * 1000).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })
 
 /** Percentage axis with just enough decimals that ticks never collapse onto the same label. */
 export function percentAxis(max: number) {
-  const digits = max < 0.002 ? 3 : max < 0.02 ? 2 : max < 0.2 ? 1 : 0
+  // One significant digit more than the magnitude of the largest value, as a percentage (5.5% → 1 decimal).
+  const pct = max * 100
+  const digits = pct > 0 ? Math.min(6, Math.max(1, Math.ceil(-Math.log10(pct)) + 1)) : 1
   return (v: number) => fmt.pct(v, digits)
 }
 
