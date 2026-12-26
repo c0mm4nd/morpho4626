@@ -26,7 +26,7 @@ export function IrmCurve({ market, height = 220 }: { market: Market; height?: nu
   const [table, setTable] = useState(false)
   if (points.length === 0) return <p className="p-3 text-xs text-muted-foreground">This market does not use the Adaptive Curve IRM.</p>
   const current = Number(formatUnits(market.utilization, 16))
-  const yAxis = percentAxis(Math.max(...points.map((p) => p.borrowApy)))
+  const yAxis = percentAxis(0, Math.max(...points.map((p) => p.borrowApy)))
   return (
     <div>
       <div className="flex justify-end px-1 pb-1">

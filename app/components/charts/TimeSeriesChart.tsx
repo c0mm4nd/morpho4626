@@ -52,16 +52,57 @@ function tickFormat(points: Point[] | undefined) {
 /** Tooltip and table always carry the full timestamp so hourly / weekly points stay distinguishable. */
 const fullDate = (t: number) => new Date(t * 1000).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })
 
-/** Percentage axis with just enough decimals that ticks never collapse onto the same label. */
-export function percentAxis(max: number) {
-  // One significant digit more than the magnitude of the largest value, as a percentage (5.5% → 1 decimal).
-  const pct = max * 100
-  const digits = pct > 0 ? Math.min(12, Math.max(1, Math.ceil(-Math.log10(pct)) + 1)) : 1
-  return (v: number) => fmt.pct(v, digits)
+/**
+ * Tick step Recharts-style: span / 4 snapped to 1, 2, 2.5 or 5 × 10^k. Axis precision comes from this step
+ * (not from the maximum), so adjacent ticks never render the same label (0.015 vs 0.03, -0.15% vs -0.20%).
+ */
+const rawStep = (min: number, max: number) => Math.max(Math.abs(max - Math.min(0, min)), Math.abs(min), Math.abs(max)) / 4
+
+export function niceStep(min: number, max: number) {
+  const raw = rawStep(min, max)
+  if (!(raw > 0)) return 1
+  const magnitude = 10 ** Math.floor(Math.log10(raw))
+  const nice = [1, 2, 2.5, 5, 10].find((n) => n * magnitude >= raw - 1e-12) ?? 10
+  return nice * magnitude
 }
 
-export const maxOf = (points: Point[] | undefined, keys: string[]) =>
-  Math.max(0, ...(points ?? []).flatMap((p) => keys.map((k) => p[k] ?? 0)).filter((v): v is number => Number.isFinite(v)))
+/**
+ * Decimals for an axis over [min, max]. Recharts does not always snap to 1/2/2.5/5 (0–0.06 yields a
+ * 0.015 step), so take the larger of the nice step's decimals and the raw step's at two significant figures.
+ */
+export function axisDecimals(min: number, max: number) {
+  const raw = rawStep(min, max)
+  if (!(raw > 0)) return 1
+  const twoSig = Number(raw.toPrecision(2))
+  return Math.min(12, Math.max(stepDecimals(niceStep(min, max)), stepDecimals(twoSig)))
+}
+
+/** Decimals needed to print `step` exactly (2.5 → 1, 0.015 → 3, 2000 → 0). */
+export function stepDecimals(step: number) {
+  for (let d = 0; d <= 12; d++) if (Math.abs(Math.round(step * 10 ** d) - step * 10 ** d) < 1e-6) return d
+  return 12
+}
+
+/** Percentage axis whose decimals follow the tick step. */
+export function percentAxis(min: number, max: number) {
+  const digits = axisDecimals(min * 100, max * 100)
+  return (v: number) => `${(v * 100).toFixed(digits)}%`
+}
+
+const units = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const
+/** Amount axis: one compact unit for all ticks (by the largest magnitude), decimals from the step. */
+export function amountAxis(min: number, max: number) {
+  const top = Math.max(Math.abs(min), Math.abs(max))
+  const [scale, suffix] = units.find(([u]) => top >= u) ?? [1, '']
+  const digits = axisDecimals(min / scale, max / scale)
+  return (v: number) => `${(v / scale).toFixed(digits)}${suffix}`
+}
+
+/** [min, max] over the given keys (finite values only). */
+export const extentOf = (points: Point[] | undefined, keys: string[]): [number, number] => {
+  const values = (points ?? []).flatMap((p) => keys.map((k) => p[k])).filter((v): v is number => v != null && Number.isFinite(v))
+  return values.length ? [Math.min(...values), Math.max(...values)] : [0, 0]
+}
 
 type AxisDomain = [number | 'auto', number | 'auto']
 
@@ -127,7 +168,7 @@ export function TimeSeriesChart({
           : (
             <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
               {kind === 'area' ? (
-                <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 2 }}>
                   <defs>
                     {series.map((s) => (
                       <linearGradient key={s.key} id={`fill-${s.key}`} x1="0" y1="0" x2="0" y2="1">
@@ -144,7 +185,7 @@ export function TimeSeriesChart({
                   {visible.length > 1 && <ChartLegend itemSorter={(item) => visible.findIndex((s) => s.key === item.dataKey)} content={<ChartLegendContent />} />}
                 </AreaChart>
               ) : (
-                <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 2 }}>
                   <Axes tick={tick} format={axisFormat} domain={domain} />
                   <ChartTooltip cursor content={<ChartTooltipContent indicator="line" labelFormatter={(_, p) => fullDate(Number(p?.[0]?.payload?.t))} formatter={tooltipFormatter(config, format, visible.length === 1)} />} />
                   {visible.map((s) => (

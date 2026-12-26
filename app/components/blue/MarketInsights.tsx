@@ -2,7 +2,7 @@ import { MarketUtils, MathLib, type Market } from '@morpho-org/blue-sdk'
 import { useMemo, useState, type ReactNode } from 'react'
 import { formatUnits, zeroAddress, type Hex } from 'viem'
 import { IrmCurve } from '@/components/charts/IrmCurve'
-import { maxOf, percentAxis, RangeToggle, TimeSeriesChart, type Point } from '@/components/charts/TimeSeriesChart'
+import { amountAxis, extentOf, percentAxis, RangeToggle, TimeSeriesChart, type Point } from '@/components/charts/TimeSeriesChart'
 import { AddressLink, Section } from '@/components/data/display'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -43,12 +43,12 @@ export function MarketHistory({ chainId, marketId, tokens, idle = false }: { cha
   return (
     <Section title="History" actions={<RangeToggle value={lookback} onChange={setLookback} />}>
       <div className="grid gap-3 xl:grid-cols-2 [&>*]:min-w-0">
-        <TimeSeriesChart title={`Total supply & borrow (${symbol})`} data={points} lookback={lookback} loading={history.isFetching} error={history.stateError} onRetry={history.retry}
-          series={[{ key: 'supply', label: 'Supply', slot: 1 }, { key: 'borrow', label: 'Borrow', slot: 2 }]} format={amount} axisFormat={fmt.compact} />
+        <TimeSeriesChart title={`Total supply & borrow (${symbol})`} data={tokens.loan ? points : undefined} lookback={lookback} loading={history.isFetching || !tokens.loan} error={history.stateError} onRetry={history.retry}
+          series={[{ key: 'supply', label: 'Supply', slot: 1 }, { key: 'borrow', label: 'Borrow', slot: 2 }]} format={amount} axisFormat={amountAxis(...extentOf(points, ['supply', 'borrow']))} />
         {!idle && <TimeSeriesChart title="Supply & borrow APY" data={points} lookback={lookback} loading={history.isFetching} error={history.apyError} onRetry={history.retry}
-          series={[{ key: 'supplyApy', label: 'Supply APY', slot: 1 }, { key: 'borrowApy', label: 'Borrow APY', slot: 2 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis(maxOf(points, ['supplyApy', 'borrowApy']))} />}
+          series={[{ key: 'supplyApy', label: 'Supply APY', slot: 1 }, { key: 'borrowApy', label: 'Borrow APY', slot: 2 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis(...extentOf(points, ['supplyApy', 'borrowApy']))} />}
         {!idle && <TimeSeriesChart title="Utilization" kind="area" data={points} lookback={lookback} loading={history.isFetching} error={history.stateError} onRetry={history.retry}
-          series={[{ key: 'utilization', label: 'Utilization', slot: 1 }]} format={(v) => fmt.pct(v, 1)} axisFormat={(v) => fmt.pct(v, 0)} className="xl:col-span-2" height={160} />}
+          series={[{ key: 'utilization', label: 'Utilization', slot: 1 }]} format={(v) => fmt.pct(v, 1)} axisFormat={percentAxis(...extentOf(points, ['utilization']))} className="xl:col-span-2" height={160} />}
       </div>
     </Section>
   )

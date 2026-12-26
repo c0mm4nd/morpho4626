@@ -5,7 +5,7 @@ import { vaultV2Abi } from '@morpho-org/blue-sdk-viem'
 import { decodeAbiParameters, formatUnits, isAddress, isHex, parseAbi, toFunctionSelector, zeroAddress, type Address, type Hex } from 'viem'
 import { buildMarketId } from '../../../sdk/morphoBundlerOfficial.js'
 import { useReadContracts } from 'wagmi'
-import { maxOf, percentAxis, RangeToggle, TimeSeriesChart, type Point } from '@/components/charts/TimeSeriesChart'
+import { amountAxis, extentOf, percentAxis, RangeToggle, TimeSeriesChart, type Point } from '@/components/charts/TimeSeriesChart'
 import { Param } from '@/components/blue/MarketInsights'
 import { AddressLink, Section } from '@/components/data/display'
 import { Badge } from '@/components/ui/badge'
@@ -31,10 +31,10 @@ export function VaultHistory({ chainId, vault, version, asset }: { chainId: numb
     <Section title="History" actions={<RangeToggle value={lookback} onChange={setLookback} />}>
       <div className="grid gap-3 xl:grid-cols-2 [&>*]:min-w-0">
         <TimeSeriesChart title="Realized APY (net of fees)" data={points} lookback={lookback} loading={history.isFetching} error={history.apyError} onRetry={history.retry}
-          series={[{ key: 'apy', label: 'APY', slot: 1 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis(maxOf(points, ['apy']))} />
-        <TimeSeriesChart title={`Deposits & liquidity (${symbol})`} data={points} lookback={lookback} loading={history.isFetching} error={history.stateError} onRetry={history.retry}
+          series={[{ key: 'apy', label: 'APY', slot: 1 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis(...extentOf(points, ['apy']))} />
+        <TimeSeriesChart title={`Deposits & liquidity (${symbol})`} data={asset ? points : undefined} lookback={lookback} loading={history.isFetching || !asset} error={history.stateError} onRetry={history.retry}
           series={[{ key: 'tvl', label: 'Total deposits', slot: 1 }, { key: 'liquidity', label: 'Withdrawable', slot: 2 }]}
-          format={(v) => fmt.num(v)} axisFormat={fmt.compact} />
+          format={(v) => fmt.num(v)} axisFormat={amountAxis(...extentOf(points, ['tvl', 'liquidity']))} />
       </div>
     </Section>
   )

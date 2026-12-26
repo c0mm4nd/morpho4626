@@ -1,0 +1,36 @@
+import { useCallback, useMemo } from 'react'
+import { useSearchParams } from 'react-router'
+
+/**
+ * Filter state in the URL query string (shareable, survives reload, back/forward friendly).
+ * Lists are comma-separated; numbers are plain decimals; booleans are `1`.
+ */
+export function useUrlFilters<K extends string>(keys: { lists?: readonly K[]; numbers?: readonly K[]; flags?: readonly K[]; text?: readonly K[] }) {
+  const [params, setParams] = useSearchParams()
+  const all = useMemo(() => [...(keys.lists ?? []), ...(keys.numbers ?? []), ...(keys.flags ?? []), ...(keys.text ?? [])], [keys])
+
+  const lists = useMemo(() => Object.fromEntries((keys.lists ?? []).map((k) => [k, params.get(k)?.split(',').filter(Boolean) ?? []])) as Record<K, string[]>, [params, keys.lists])
+  const numbers = useMemo(() => Object.fromEntries((keys.numbers ?? []).map((k) => {
+    const raw = params.get(k)
+    const n = raw == null ? NaN : Number(raw)
+    return [k, Number.isFinite(n) ? n : undefined]
+  })) as Record<K, number | undefined>, [params, keys.numbers])
+  const flags = useMemo(() => Object.fromEntries((keys.flags ?? []).map((k) => [k, params.get(k) === '1'])) as Record<K, boolean>, [params, keys.flags])
+  const text = useMemo(() => Object.fromEntries((keys.text ?? []).map((k) => [k, params.get(k) ?? ''])) as Record<K, string>, [params, keys.text])
+
+  const update = useCallback((patch: Partial<Record<K, string[] | number | boolean | string | undefined>>) => {
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      for (const [k, v] of Object.entries(patch) as [K, string[] | number | boolean | string | undefined][]) {
+        if (v == null || v === false || v === '' || (Array.isArray(v) && v.length === 0)) next.delete(k)
+        else next.set(k, Array.isArray(v) ? v.join(',') : v === true ? '1' : String(v))
+      }
+      return next
+    }, { replace: true })
+  }, [setParams])
+
+  const reset = useCallback(() => update(Object.fromEntries(all.map((k) => [k, undefined])) as Partial<Record<K, undefined>>), [all, update])
+  const active = all.some((k) => params.has(k))
+
+  return { lists, numbers, flags, text, update, reset, active, key: all.map((k) => `${k}=${params.get(k) ?? ''}`).join('&') }
+}
