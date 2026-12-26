@@ -138,7 +138,7 @@ export function MarketRisk({ chainId, marketId, market, tokens }: { chainId: num
 }
 
 export function MarketOracle({ chainId, market, tokens }: { chainId: number; market: Market; tokens: Tokens }) {
-  const { detail, isLoading } = useOracleDetail(chainId, market.params.oracle)
+  const { detail, isLoading, error: oracleError } = useOracleDetail(chainId, market.params.oracle)
   if (market.params.oracle === zeroAddress) {
     return <div className="rounded-md border bg-card px-3 py-1"><Param label="Oracle" value="None (idle market: no collateral, no borrowing)" /></div>
   }
@@ -147,7 +147,7 @@ export function MarketOracle({ chainId, market, tokens }: { chainId: number; mar
     <div className="space-y-4">
       <div className="rounded-md border bg-card px-3 py-1">
         <Param label="Oracle" value={<AddressLink chainId={chainId} address={market.params.oracle} />} />
-        <Param label="Type" value={isLoading ? '…' : detail?.kind === 'chainlink-v2' ? <Badge variant="outline" className="h-4 px-1 text-[10px]">MorphoChainlinkOracleV2</Badge> : 'Custom oracle'} />
+        <Param label="Type" value={isLoading ? '…' : oracleError && !detail ? 'Unknown (could not read)' : detail?.kind === 'chainlink-v2' ? <Badge variant="outline" className="h-4 px-1 text-[10px]">MorphoChainlinkOracleV2</Badge> : 'Custom oracle'} />
         <Param label="Price" value={market.price == null ? '—' : `${formatPrice(oraclePrice(market.price, tokens.loan?.decimals, tokens.collateral?.decimals))} ${tokens.loan?.symbol ?? ''} per ${tokens.collateral?.symbol ?? ''}`} />
         {detail?.kind === 'chainlink-v2' && detail.scaleFactor != null && <Param label="Scale factor" value={<span className="font-mono">{scaleLabel(detail.scaleFactor)}</span>} />}
       </div>

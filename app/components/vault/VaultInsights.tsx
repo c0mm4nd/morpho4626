@@ -1,4 +1,5 @@
 import { ExternalLink } from 'lucide-react'
+import { isFirstLoad } from '@/lib/query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { vaultV2Abi } from '@morpho-org/blue-sdk-viem'
@@ -165,7 +166,7 @@ export function VaultGovernance({ chainId, vault, meta, asset }: { chainId: numb
       <Section title="Pending governance">
         <div className="overflow-hidden rounded-md border bg-card">
           {!version ? <p className="p-3 text-xs text-destructive">Could not determine the vault type; pending actions are unknown.</p>
-            : pending.isLoading ? <p className="p-3 text-xs text-muted-foreground">Loading…</p>
+            : isFirstLoad(pending) ? <p className="p-3 text-xs text-muted-foreground">Loading…</p>
             : pending.isError ? <p className="p-3 text-xs text-destructive">Could not load pending governance actions; they may exist. Retry later or check the vault on-chain.</p>
             : !pending.data?.length ? <p className="p-3 text-xs text-muted-foreground">No pending timelocked actions.</p>
             : (

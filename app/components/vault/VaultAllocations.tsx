@@ -1,4 +1,5 @@
 import type { Market, MarketId } from '@morpho-org/blue-sdk'
+import { isFirstLoad } from '@/lib/query'
 import { useMemo } from 'react'
 import { useNavigate } from 'react-router'
 import { zeroAddress, type Address } from 'viem'
@@ -101,11 +102,11 @@ export function VaultAllocations({ chainId, vault, version, total, decimals, pri
     <DataTable
       columns={columns}
       data={rows}
-      loading={allocations.isLoading || markets.isLoading}
+      loading={isFirstLoad(allocations) || isFirstLoad(markets)}
       initialSorting={[{ id: 'allocation', desc: true }]}
       pageSize={12}
       rowKey={(row) => row.id}
-      empty={version ? 'No market allocations.' : 'Allocations are only indexed for listed vaults.'}
+      empty={allocations.isError || markets.isError ? 'Could not load allocations; retry later.' : version ? 'No market allocations.' : 'Allocations are only indexed for listed vaults.'}
       onRowClick={(row) => row.collateral && navigate(`/markets/${chainId}/${row.id}`)}
     />
   )

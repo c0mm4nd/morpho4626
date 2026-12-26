@@ -86,6 +86,8 @@ type View = {
   warnings: string[]
   error: string
   pending: boolean
+  /** Built from data that cannot be refreshed right now (offline / paused / placeholder): hide its numbers. */
+  stale: boolean
   ready: boolean
   routeLabel: string | null
   walletBalance?: bigint
@@ -184,6 +186,7 @@ function Workbench({ chainId }: { chainId: number }) {
         warnings: [],
         error: swap.quoteError || plan.error,
         pending: swap.quoting,
+        stale: swap.quoting && !swap.quoteFetching,
         ready: !!plan.result,
         routeLabel: detail.loan && detail.collateral ? `${src.symbol} → Velora → ${dst.symbol}` : null,
         walletBalance: detail.loanBalance,
@@ -236,6 +239,7 @@ function Workbench({ chainId }: { chainId: number }) {
         ? `This market needs the swap route, but Bundler3's ParaswapAdapter is not deployed on ${chainName(chainId)}.`
         : '') || engine.error || draft.error || engine.depositSizing.error || engine.strategy.error || (engine.risk.ok ? '' : engine.risk.error),
       pending: engine.pending,
+      stale: engine.stale,
       ready: !!draft.plan && !draft.error && engine.risk.ok,
       routeLabel: route?.depositAssetRoute && snapshot
         ? describeDepositAssetRoute({ route: route.depositAssetRoute, loanTokenSymbol: loan.symbol, vaultAssetSymbol: route.assetSymbol ?? 'asset', vaultSymbol: collateral.symbol })
@@ -409,13 +413,14 @@ function Workbench({ chainId }: { chainId: number }) {
               {view.error && !view.pending && <Alert variant="destructive"><AlertTriangle /><AlertDescription>{view.error}</AlertDescription></Alert>}
               <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
                 <Section title={<span className="flex items-center gap-2">Position {view.pending && <Loader2 className="size-3 animate-spin" />}</span>}>
-                  <Preview rows={positionCompare(view.before, view.after, loan, collateral)} className="bg-card" />
+                  <Preview rows={view.stale ? positionCompare(view.before, undefined, loan, collateral) : positionCompare(view.before, view.after, loan, collateral)} className="bg-card" />
+                  {view.stale && <p className="mt-2 text-[11px] text-muted-foreground">Waiting for fresh quotes; the result appears once they load.</p>}
                 </Section>
                 <Section title="Execution">
                   <div className="space-y-2">
-                    <Preview rows={view.rows.length ? view.rows : [{ label: 'Status', before: view.pending ? 'Quoting…' : 'Enter amounts to build a plan' }]} className="bg-card" />
+                    <Preview rows={view.stale ? [{ label: 'Status', before: 'Waiting for fresh quotes…' }] : view.rows.length ? view.rows : [{ label: 'Status', before: view.pending ? 'Quoting…' : 'Enter amounts to build a plan' }]} className="bg-card" />
                     {view.notes.map((note) => <p key={note} className="rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">{note}</p>)}
-                    {view.after && view.after.borrowShares > 0n && (
+                    {!view.stale && view.after && view.after.borrowShares > 0n && (
                       <div className="flex items-center justify-between rounded-md border bg-card px-2.5 py-1.5 text-xs">
                         <span className="text-muted-foreground">Resulting health</span>
                         <HealthFactor value={view.after.healthFactor} />

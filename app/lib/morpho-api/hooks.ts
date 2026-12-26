@@ -1,4 +1,5 @@
 import { Market, MarketParams, type MarketId } from '@morpho-org/blue-sdk'
+import { isFirstLoad } from '@/lib/query'
 import { useQueries, useQueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import type { Address, Hex } from 'viem'
@@ -283,7 +284,7 @@ export function useUserPositions(user: Address | undefined) {
     /** Positions from every version that loaded; see `failedVersions` for what is missing. */
     data,
     isPending: v1.isPending || v2.isPending,
-    isLoading: v1.isLoading || v2.isLoading,
+    isLoading: isFirstLoad(v1) || isFirstLoad(v2),
     /** At least one version failed: `data` may be incomplete. */
     isError: failedVersions.length > 0,
     error: v1.error ?? v2.error,

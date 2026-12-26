@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { isFirstLoad } from '@/lib/query'
 import { metaMorphoAbi, vaultV2Abi } from '@morpho-org/blue-sdk-viem'
 import { erc20Abi, erc4626Abi, zeroAddress, type Address } from 'viem'
 import { useAccount, useReadContracts } from 'wagmi'
@@ -116,7 +117,7 @@ export function useVaultDetail(chainId: number, vault: Address) {
     listed: !!meta,
     /** listed | checking (requests or retries in flight) | unavailable (a listing failed) | unlisted */
     listing: meta ? 'listed' as const : listed.isPending ? 'checking' as const : listed.failed.length ? 'unavailable' as const : 'unlisted' as const,
-    rolesLoading: roles.isLoading,
+    rolesLoading: isFirstLoad(roles),
     version,
     curator: resolvedMeta?.curator ? curators.get(`${chainId}:${resolvedMeta.curator.toLowerCase()}`) : undefined,
     name: (base.data?.[3]?.result as string | undefined) ?? meta?.name,
@@ -137,7 +138,7 @@ export function useVaultDetail(chainId: number, vault: Address) {
     userAssets,
     maxWithdraw,
     assetBalance: userReads.data?.[2]?.result as bigint | undefined,
-    isLoading: base.isLoading,
+    isLoading: isFirstLoad(base),
     error: base.data?.[0]?.status === 'failure' ? new Error('Not an ERC-4626 vault on this chain') : base.error,
   }
 }

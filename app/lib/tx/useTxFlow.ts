@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
 import { BaseError, erc20Abi, type Abi, type Address, type Hex } from 'viem'
@@ -49,6 +49,11 @@ export function useTxFlow(chainId: number) {
   const run = useCallback(async (plan: TxStep[], { successMessage }: { successMessage?: string } = {}) => {
     if (!account) {
       toast.error('Connect a wallet first.')
+      return false
+    }
+    // Never start a wallet flow on data that cannot be refreshed.
+    if (!onlineManager.isOnline()) {
+      toast.error('You are offline. Reconnect and retry.')
       return false
     }
     const queue = [...plan]

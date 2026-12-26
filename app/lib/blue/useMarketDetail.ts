@@ -26,6 +26,9 @@ export function useMarketDetail(chainId: number, marketId: Hex) {
 
   const accrual = useMemo(() => {
     if (!market.data) return undefined
+    // A connected account whose position has not loaded (pending, paused offline, failed) has an unknown
+    // position, not an empty one: never present it as zero debt / infinite health.
+    if (user && !position.data) return undefined
     const base = position.data ?? { user: user ?? ('0x0000000000000000000000000000000000000000' as Address), marketId: market.data.id, supplyShares: 0n, borrowShares: 0n, collateral: 0n }
     return new AccrualPosition(base, market.data).accrueInterest(BigInt(Math.floor(Date.now() / 1000)))
   }, [market.data, position.data, user])
@@ -35,7 +38,9 @@ export function useMarketDetail(chainId: number, marketId: Hex) {
     morpho,
     market: accrual?.market ?? market.data,
     position: accrual,
-    isLoading: market.isLoading,
+    isLoading: market.isPending,
+    /** The account's position could not be read (yet): views show "—" and actions stay disabled. */
+    positionUnknown: !!user && !position.data,
     error: market.error,
     loan: lookup(tokens, params?.loanToken),
     /** The loan token's decimals could not be read; amount views should say so instead of loading forever. */

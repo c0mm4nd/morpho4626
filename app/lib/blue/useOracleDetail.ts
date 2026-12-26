@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { isFirstLoad } from '@/lib/query'
 import { erc20Abi, erc4626Abi, parseAbi, zeroAddress, type Address } from 'viem'
 import { useReadContracts } from 'wagmi'
 
@@ -82,5 +83,5 @@ export function useOracleDetail(chainId: number, oracle: Address | undefined) {
     return { kind: 'chainlink-v2', feeds, vaults, scaleFactor: parsed.scaleFactor }
   }, [parsed, feedReads.data])
 
-  return { detail, isLoading: config.isLoading }
+  return { detail, isLoading: isFirstLoad(config), error: config.isError }
 }

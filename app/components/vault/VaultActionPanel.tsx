@@ -28,8 +28,9 @@ export function VaultActionPanel({ detail, chainId }: { detail: Detail; chainId:
     })
     : undefined, [action, user, detail, amount, isMax])
 
-  const current = detail.userAssets ?? 0n
-  const next = amount == null || plan?.error ? undefined : action === 'deposit' ? current + amount : current - amount
+  // Unknown until the share balance and its conversion have loaded (never shown as a zero deposit).
+  const current = user ? detail.userAssets : undefined
+  const next = current == null || amount == null || plan?.error ? undefined : action === 'deposit' ? current + amount : current - amount
   const apy = detail.apy?.one_day
   const fmtAsset = (v: bigint | undefined) => `${fmt.exact(v, assetToken?.decimals, 4)} ${assetToken?.symbol ?? ''}`
   const yearly = (v: bigint | undefined) => (v == null || apy == null || !assetToken

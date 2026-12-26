@@ -1,5 +1,5 @@
-import { onlineManager } from '@tanstack/react-query'
-import { Suspense, useSyncExternalStore, type CSSProperties } from 'react'
+import { Suspense, type CSSProperties } from 'react'
+import { useOnline } from '@/hooks/use-online'
 import { ChartNoAxesCombined, Landmark, LayoutDashboard, Settings, Vault } from 'lucide-react'
 import { Link, Outlet, useLocation } from 'react-router'
 import {
@@ -94,7 +94,7 @@ function PageSkeleton() {
 
 /** Requests pause while offline (react-query's onlineManager); say so on every page instead of showing stale or empty data as final. */
 function OfflineBanner() {
-  const online = useSyncExternalStore(onlineManager.subscribe.bind(onlineManager), () => onlineManager.isOnline())
+  const online = useOnline()
   if (online) return null
   return (
     <Alert variant="destructive" className="mb-4">

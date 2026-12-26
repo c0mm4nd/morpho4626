@@ -1,5 +1,7 @@
 import { getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
-import { useQuery } from '@tanstack/react-query'
+import { isFirstLoad } from '@/lib/query'
+import { useOnline } from '@/hooks/use-online'
+import { onlineManager, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { erc4626Abi, isAddress, isHex, maxUint256, zeroAddress, type Address, type Hex } from 'viem'
 import { getChainAddresses } from '@morpho-org/blue-sdk'
@@ -316,51 +318,66 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     return { ok: checked.result !== false && !checked.error, error: checked.error || (checked.result === false ? 'Result violates your risk limits' : '') }
   }, [draft.executionPreview, debounced.maxLtvAfter, debounced.minHealthAfter])
 
-  const pending = form !== debounced || base.isFetching || vaultQuote.isFetching || redeemCheck === 'pending'
+  const online = useOnline()
+  // A quote or snapshot paused while offline is neither fetching nor fresh: with placeholder data it would
+  // price the new inputs with the old quote. Treat paused, placeholder and offline as stale.
+  const stale = !online || base.fetchStatus === 'paused' || vaultQuote.fetchStatus === 'paused' || vaultQuote.isPlaceholderData
+  const pending = form !== debounced || base.isFetching || vaultQuote.isFetching || redeemCheck === 'pending' || stale
 
-  /** Wallet steps: exact approval to GeneralAdapter1, then fresh rebuild + Morpho authorization signatures + bundle. */
+  /**
+   * Rebuild the plan from fresh on-chain state and quotes, and re-check redeemability and the user's risk
+   * limits. Runs before the first wallet request (the ERC-20 approval) and again right before signing.
+   */
+  async function freshPlan({ checkAllowance = true }: { checkAllowance?: boolean } = {}) {
+    if (!address || !params) throw new Error('Not ready')
+    if (!onlineManager.isOnline()) throw new Error('You are offline; reconnect and retry.')
+    if (form.mode === 'redeem' && morphoAddress) {
+      const [maxRedeem, held] = await readContracts(config, {
+        allowFailure: false,
+        contracts: [
+          { chainId, address: params.collateralToken, abi: erc4626Abi, functionName: 'maxRedeem', args: [morphoAddress] },
+          { chainId, address: params.collateralToken, abi: erc4626Abi, functionName: 'balanceOf', args: [morphoAddress] },
+        ],
+      })
+      if (maxRedeem === 0n && held > 0n) throw new Error('This vault does not allow synchronous redemption right now.')
+    }
+    const { plan, walletAssets } = await prepareBundle({
+      checkAllowance,
+      publicClient: client!, account: address, chainId, marketIdInput: form.marketId,
+      loanToken: params.loanToken, collateralToken: params.collateralToken, oracle: params.oracle, irm: params.irm,
+      lltv: params.lltv.toString(), builderMode: form.mode, repayAssets: form.repayAssets, flashBufferBps: form.flashBufferBps,
+      authorizationDeadlineMinutes: form.deadlineMinutes, withdrawAllCollateral: form.withdrawAll,
+      withdrawCollateralAssets: form.withdrawCollateral, depositFlashAssetKind: form.depositFlashKind,
+      depositFlashLoanAssets: form.flashAssets, vaultAddress: params.collateralToken, redeemFlashAssetKind: form.redeemFlashKind,
+      customLitePsmRoutes: customRoutes, depositWalletAssets: form.walletAssets, depositFinalAmount: form.finalDeposit,
+      depositFinalBorrowAmount: form.finalBorrow, redeemSlippageBps: form.redeemSlippageBps,
+      depositSlippageBps: form.depositSlippageBps, autoRevoke: form.autoRevoke,
+    })
+    // Re-check the user's risk limits against the plan rebuilt from fresh state.
+    if (form.mode === 'deposit' && 'summary' in plan && plan.summary.finalPosition) {
+      const limits = {
+        maxLtvAfter: parseOptionalPercentWad(form.maxLtvAfter, 'Max LTV after'),
+        minHealthAfter: parseOptionalFactorWad(form.minHealthAfter, 'Min health after'),
+      }
+      if (!satisfiesDepositRiskConstraints(plan.summary.finalPosition, limits)) {
+        throw new Error('Fresh state violates your risk limits; review the preview and retry.')
+      }
+    }
+    return { plan, walletAssets }
+  }
+
+  /**
+   * Wallet steps. Nothing reaches the wallet before a plan rebuilt from fresh state passes the risk limits:
+   * the first step does that rebuild and only then appends the exact approval (sized from the fresh plan,
+   * not the preview) and the signing step, which rebuilds and re-checks once more right before signing.
+   */
   function buildSteps(): TxStep[] {
     if (!address || !snapshot || !params) return []
-    const steps: TxStep[] = []
-    const walletIn = debounced.mode === 'deposit' ? activeSizing?.walletAssets ?? 0n : 0n
-    if (walletIn > 0n) {
-      steps.push({ kind: 'approve', label: `Approve ${snapshot.loanTokenSymbol} to GeneralAdapter1`, token: params.loanToken, spender: snapshot.generalAdapter1, amount: walletIn })
-    }
-    steps.push({
+    const sign: TxStep = {
       kind: 'task',
       label: 'Refresh state and sign Morpho authorization',
       run: async () => {
-        if (form.mode === 'redeem' && morphoAddress) {
-          const [maxRedeem, held] = await readContracts(config, {
-            allowFailure: false,
-            contracts: [
-              { chainId, address: params.collateralToken, abi: erc4626Abi, functionName: 'maxRedeem', args: [morphoAddress] },
-              { chainId, address: params.collateralToken, abi: erc4626Abi, functionName: 'balanceOf', args: [morphoAddress] },
-            ],
-          })
-          if (maxRedeem === 0n && held > 0n) throw new Error('This vault does not allow synchronous redemption right now.')
-        }
-        const { plan } = await prepareBundle({
-          publicClient: client!, account: address, chainId, marketIdInput: form.marketId,
-          loanToken: params.loanToken, collateralToken: params.collateralToken, oracle: params.oracle, irm: params.irm,
-          lltv: params.lltv.toString(), builderMode: form.mode, repayAssets: form.repayAssets, flashBufferBps: form.flashBufferBps,
-          authorizationDeadlineMinutes: form.deadlineMinutes, withdrawAllCollateral: form.withdrawAll,
-          withdrawCollateralAssets: form.withdrawCollateral, depositFlashAssetKind: form.depositFlashKind,
-          depositFlashLoanAssets: form.flashAssets, vaultAddress: params.collateralToken, redeemFlashAssetKind: form.redeemFlashKind,
-          customLitePsmRoutes: customRoutes, depositWalletAssets: form.walletAssets, depositFinalAmount: form.finalDeposit,
-          depositFinalBorrowAmount: form.finalBorrow, redeemSlippageBps: form.redeemSlippageBps,
-          depositSlippageBps: form.depositSlippageBps, autoRevoke: form.autoRevoke,
-        })
-        // Re-check the user's risk limits against the plan rebuilt from fresh state.
-        if (form.mode === 'deposit' && 'summary' in plan && plan.summary.finalPosition) {
-          const limits = {
-            maxLtvAfter: parseOptionalPercentWad(form.maxLtvAfter, 'Max LTV after'),
-            minHealthAfter: parseOptionalFactorWad(form.minHealthAfter, 'Min health after'),
-          }
-          if (!satisfiesDepositRiskConstraints(plan.summary.finalPosition, limits)) {
-            throw new Error('Fresh state violates your risk limits; review the preview and retry.')
-          }
-        }
+        const { plan } = await freshPlan()
         for (const action of plan.actions as BundlerExecutionAction[]) {
           if (!isMorphoAuthorizationAction(action) || action.type !== 'morphoSetAuthorizationWithSig' || action.args[1] != null) continue
           action.args[1] = await signTypedData(config, { account: address, ...getAuthorizationTypedData(action.args[0], chainId) })
@@ -368,7 +385,18 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
         const { request } = encodeBundlerExecutionRequest({ chainId, from: address, actions: plan.actions })
         return [{ kind: 'raw', label: 'Send Bundler3 transaction', to: request.to, data: request.data, value: BigInt(request.value) }]
       },
-    })
+    }
+    const steps: TxStep[] = [{
+      kind: 'task',
+      label: 'Check fresh state and risk limits',
+      run: async () => {
+        const { walletAssets } = await freshPlan({ checkAllowance: false })
+        return [
+          ...(walletAssets > 0n ? [{ kind: 'approve' as const, label: `Approve ${snapshot.loanTokenSymbol} to GeneralAdapter1`, token: params.loanToken, spender: snapshot.generalAdapter1, amount: walletAssets }] : []),
+          sign,
+        ]
+      },
+    }]
     return steps
   }
 
@@ -388,7 +416,9 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     draft: gatedDraft,
     risk,
     pending,
-    isLoading: marketConfig.isLoading || base.isLoading,
+    /** Preview is built from paused / placeholder / offline data: do not show its numbers as current. */
+    stale,
+    isLoading: isFirstLoad(marketConfig) || isFirstLoad(base),
     error: marketError || (base.error?.message ?? ''),
     buildSteps,
     isValidAddress: isAddress,

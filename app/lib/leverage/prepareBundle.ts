@@ -18,7 +18,7 @@ export async function prepareBundle({
   authorizationDeadlineMinutes, withdrawAllCollateral, withdrawCollateralAssets, depositFlashAssetKind,
   depositFlashLoanAssets, vaultAddress, redeemFlashAssetKind, customLitePsmRoutes,
   depositWalletAssets, depositFinalAmount, depositFinalBorrowAmount, redeemSlippageBps,
-  depositSlippageBps, autoRevoke,
+  depositSlippageBps, autoRevoke, checkAllowance = true,
 }: {
   publicClient: PublicClient
   account: Address
@@ -46,6 +46,8 @@ export async function prepareBundle({
   redeemSlippageBps: string
   depositSlippageBps: string
   autoRevoke: boolean
+  /** False for the pre-approval check: the approval for exactly `walletAssets` is sent after it. */
+  checkAllowance?: boolean
 }) {
   const requestedMarketParams = parseMarketParams({ loanToken, collateralToken, oracle, irm, lltv })
   const freshBaseSnapshot = await fetchBaseSnapshot({
@@ -173,7 +175,7 @@ export async function prepareBundle({
     if (!rawPlan.loop.completed) {
       throw new Error(rawPlan.loop.message || 'The redeem plan could not complete the requested exit.')
     }
-    return { plan: buildRedeemExecutionPlan({ plan: rawPlan }), freshBaseSnapshot, freshVaultSnapshot }
+    return { plan: buildRedeemExecutionPlan({ plan: rawPlan }), freshBaseSnapshot, freshVaultSnapshot, walletAssets: 0n }
   }
 
   const freshDepositRoute = freshVaultMetadataSnapshot.depositAssetRoute
@@ -232,7 +234,7 @@ export async function prepareBundle({
   if (walletAssetsValue > freshBaseSnapshot.walletLoanTokenBalance) {
     throw new Error('Wallet loan-token usage exceeds the connected wallet balance.')
   }
-  if (walletAssetsValue > freshBaseSnapshot.walletLoanTokenAllowanceToAdapter) {
+  if (checkAllowance && walletAssetsValue > freshBaseSnapshot.walletLoanTokenAllowanceToAdapter) {
     throw new Error('Wallet loan-token usage exceeds the current GeneralAdapter1 allowance.')
   }
   if (!depositStrategy.solvedPlan.summary.completed) {
@@ -243,5 +245,5 @@ export async function prepareBundle({
     chainId, account, marketParams, vault: assertAddress(vaultAddress), depositStrategy, depositAssetRoute, autoRevoke,
     previewDepositShares: freshVaultSnapshot.previewDepositShares, slippageBps: parseBps(depositSlippageBps),
   })
-  return { plan, freshBaseSnapshot, freshVaultSnapshot }
+  return { plan, freshBaseSnapshot, freshVaultSnapshot, walletAssets: walletAssetsValue }
 }

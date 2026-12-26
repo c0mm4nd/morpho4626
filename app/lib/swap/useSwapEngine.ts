@@ -1,6 +1,7 @@
 import { getChainAddresses, type MarketId } from '@morpho-org/blue-sdk'
 import { blueAbi, fetchAccrualPosition, getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
-import { useQuery } from '@tanstack/react-query'
+import { useOnline } from '@/hooks/use-online'
+import { onlineManager, useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { isHex, parseUnits, type Address, type Hex } from 'viem'
 import { useConfig, usePublicClient, useReadContracts } from 'wagmi'
@@ -65,6 +66,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
     paraswapAdapter,
   } : null
 
+  const online = useOnline()
   const quote = useQuery({
     queryKey: ['velora', 'sell', quoteRequest && { ...quoteRequest, amount: quoteRequest.amount.toString() }],
     queryFn: ({ signal }) => fetchSellQuote({ ...quoteRequest!, signal }),
@@ -112,11 +114,12 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
 
   function buildSteps(): TxStep[] {
     if (!user || !market || !quoteRequest || !addresses || !generalAdapter1) return []
-    const steps: TxStep[] = []
-    if (leverage && walletAssets && walletAssets > 0n) {
-      steps.push({ kind: 'approve', label: `Approve ${loan?.symbol ?? 'loan token'} to GeneralAdapter1`, token: market.params.loanToken, spender: generalAdapter1, amount: walletAssets })
-    }
-    steps.push({
+    const approve: TxStep[] = leverage && walletAssets && walletAssets > 0n
+      ? [{ kind: 'approve', label: `Approve ${loan?.symbol ?? 'loan token'} to GeneralAdapter1`, token: market.params.loanToken, spender: generalAdapter1, amount: walletAssets }]
+      : []
+    // Nothing reaches the wallet (not even the approval) before a bundle built from a fresh position and a
+    // fresh quote validates; the signing step requotes and rebuilds once more right before signing.
+    const sign: TxStep = {
       kind: 'task',
       label: 'Requote swap and sign Morpho authorization',
       run: async () => {
@@ -148,8 +151,18 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
         const { request } = encodeBundlerExecutionRequest({ chainId, from: user as Address, actions })
         return [{ kind: 'raw', label: 'Send Bundler3 transaction', to: request.to, data: request.data, value: BigInt(request.value) }]
       },
-    })
-    return steps
+    }
+    return [{
+      kind: 'task',
+      label: 'Requote and check the bundle',
+      run: async () => {
+        const freshPosition = (await fetchAccrualPosition(user, marketId as MarketId, client!, { chainId })).accrueInterest(BigInt(Math.floor(Date.now() / 1000)))
+        const fullExit = !leverage && form.withdrawAll
+        const swap = await fetchSellQuote(fullExit ? { ...quoteRequest, amount: freshPosition.collateral } : quoteRequest)
+        build(swap, nonce ?? 0n, isAuthorized ?? false, freshPosition, fullExit ? freshPosition.collateral : undefined)
+        return [...approve, sign]
+      },
+    }]
   }
 
   return {
@@ -157,7 +170,9 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
     marketId: marketId as MarketId,
     quote: quote.data,
     quoteError: quote.error?.message ?? '',
-    quoting: quote.isFetching,
+    // Paused (offline) counts as quoting: the shown quote cannot be refreshed and must not be acted on.
+    quoting: quote.isFetching || quote.fetchStatus === 'paused' || !online,
+    quoteFetching: quote.isFetching,
     plan,
     paraswapAdapter,
     swapAmount,
