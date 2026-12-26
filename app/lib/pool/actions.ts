@@ -1,0 +1,121 @@
+import { maxUint256, parseAbi, type Address } from 'viem'
+import type { ActionPlan } from '@/lib/tx/guarded'
+import type { TxStep } from '@/lib/tx/useTxFlow'
+import { accountData, balance, min, scaled, WAD, WARNING, type Position, type reserveConfig } from './math'
+
+export const poolWrites = parseAbi([
+  'function supply(address,uint256,address,uint16)',
+  'function borrow(address,uint256,uint256,uint16,address)',
+  'function withdraw(address,uint256,address) returns (uint256)',
+  'function repay(address,uint256,uint256,address) returns (uint256)',
+  'function setUserUseReserveAsCollateral(address,bool)',
+])
+export type PoolState = {
+  pool: Address; asset: Address; user: Address; wallet: bigint; allowance: bigint; modern: boolean; mode: number
+  reserve: Position & ReturnType<typeof reserveConfig> & { modeBorrowable: boolean }
+  others: Position[]; health: bigint; available: bigint; liquidity: bigint
+  supplyIndex: bigint; debtIndex: bigint; scaledSupply: bigint; scaledDebt: bigint
+  totalScaledSupply: bigint; totalScaledDebt: bigint; stableTotal: bigint
+}
+export type PoolAction = 'supply' | 'withdraw' | 'borrow' | 'repay' | 'enable' | 'disable'
+export type PoolInput = { action: PoolAction; amount: bigint; full: boolean }
+type PoolPlan = ActionPlan & { next?: Position; warning?: boolean }
+
+function canEnable({ reserve: r, others }: PoolState) {
+  return !!r.ltv && !!r.threshold && !others.some(p => p.collateral && (p.ceiling || r.ceiling))
+}
+
+function project(s: PoolState, { action, amount, full }: PoolInput) {
+  const { reserve: r, modern, supplyIndex, debtIndex } = s
+  const next: Position = { ...r }
+  let delta = 0n
+  if (action === 'supply' || action === 'withdraw') {
+    const burn = action === 'withdraw'
+    delta = full && burn ? s.scaledSupply : scaled(amount, supplyIndex, modern, burn)
+    next.supplied = balance(s.scaledSupply + (burn ? -delta : delta), supplyIndex, modern, false)
+    if (!next.supplied) next.collateral = false
+    else if (!r.supplied && !r.ceiling && canEnable(s)) next.collateral = true
+  } else if (action === 'borrow' || action === 'repay') {
+    const mint = action === 'borrow'
+    delta = full && !mint ? s.scaledDebt : scaled(amount, debtIndex, modern, mint)
+    next.debt = balance(s.scaledDebt + (mint ? delta : -delta), debtIndex, modern, true)
+  } else next.collateral = action === 'enable'
+  return { next, delta, ...accountData([...s.others, next], modern) }
+}
+
+export function poolMax(s: PoolState, action: PoolAction) {
+  const r = s.reserve
+  if (action === 'repay') return min(r.debt, s.wallet)
+  if (action === 'borrow') return min(s.available * r.unit / r.price, s.liquidity)
+  if (action !== 'withdraw') return s.wallet
+  let hi = min(s.liquidity, r.supplied), lo = 0n
+  if (!r.collateral || s.health === maxUint256) return hi
+  if (r.ltv && s.others.some(p => p.collateral && !p.ltv)) return 0n
+  // Search in token base units, including scaled burn rounding and all other collaterals.
+  while (lo < hi) {
+    const amount = (lo + hi + 1n) / 2n
+    if (project(s, { action, amount, full: amount === r.supplied }).health >= WAD) lo = amount
+    else hi = amount - 1n
+  }
+  return lo
+}
+
+export function planPool(s: PoolState, input: PoolInput): PoolPlan {
+  const { pool, asset, user, reserve: r, modern } = s
+  const { action, amount, full } = input
+  const toggle = action === 'enable' || action === 'disable'
+  const fail = (error: string): PoolPlan => ({ error, steps: [] })
+  if (!r.active || r.paused || r.frozen) return fail(!r.active ? 'Inactive reserve' : r.paused ? 'Reserve paused' : 'Reserve frozen')
+  if (!toggle && amount <= 0n) return { steps: [] }
+  if ((action === 'supply' || action === 'repay') && amount > s.wallet) return fail('Exceeds wallet balance')
+  if (full && amount !== (action === 'withdraw' ? r.supplied : r.debt)) return fail('Full amount changed. Refresh and select Max again.')
+  if (action === 'repay' && amount > r.debt) return fail('Exceeds variable debt')
+  if (action === 'withdraw' && amount > r.supplied) return fail('Exceeds supply')
+  if ((action === 'withdraw' || action === 'borrow') && amount > s.liquidity) return fail('Insufficient Pool liquidity')
+  if (toggle && (!r.supplied || (action === 'enable') === r.collateral)) return fail('Check your supply and current collateral setting.')
+  if (action === 'enable' && !canEnable(s)) return fail('Collateral unavailable under the current LTV, isolation or e-mode rules.')
+  const { next, health, delta, debt, collateral, ltv } = project(s, input)
+  if (!toggle && !delta) return fail('Amount too small after index rounding')
+  if (health < WAD) return { ...fail('Health factor would fall below 1.0'), health, next }
+  if ((action === 'withdraw' || action === 'disable') && r.collateral && debt && r.ltv && s.others.some(p => p.collateral && !p.ltv)) {
+    return fail('Remove zero-LTV collateral first.')
+  }
+  if (action === 'supply' && r.supplyCap) {
+    const total = modern ? balance(s.totalScaledSupply + delta, s.supplyIndex, true, false)
+      : balance(s.totalScaledSupply, s.supplyIndex, false, false) + amount
+    if (total > r.supplyCap) return fail('Supply cap exceeded')
+  }
+  if (action === 'borrow') {
+    if (s.mode && !r.modeBorrowable) return fail('Not borrowable in your e-mode category')
+    if (!r.borrowing && !(modern && s.mode && r.modeBorrowable)) return fail('Borrowing disabled')
+    const total = modern ? balance(s.totalScaledDebt + delta, s.debtIndex, true, true)
+      : balance(s.totalScaledDebt, s.debtIndex, false, true) + amount + s.stableTotal
+    if (r.borrowCap && total > r.borrowCap) return fail('Borrow cap exceeded')
+    if (s.others.some(p => (p.debt || p.stableDebt) && (p.siloed || r.siloed))) return fail('Siloed debt cannot coexist with other borrowing.')
+    const isolated = [...s.others, r].find(p => p.collateral && p.ceiling)
+    if (isolated) {
+      if (!r.borrowInIsolation) return fail('Not borrowable in isolation mode')
+      if (isolated.isolationDebt + amount * 100n / r.unit > isolated.ceiling) return fail('Isolation debt ceiling exceeded')
+    }
+    if (!ltv || debt * 10000n > collateral * ltv || amount * r.price > s.available * r.unit) return fail('Exceeds available borrowing power')
+  }
+  const steps: TxStep[] = []
+  const approve = (amount: bigint, label: string) => steps.push({ kind: 'approve', token: asset, spender: pool, amount, label })
+  const call = (functionName: string, args: readonly unknown[], label: string) =>
+    steps.push({ kind: 'call', label, call: { address: pool, abi: poolWrites, functionName, args } })
+  if (action === 'supply') {
+    approve(amount, 'Approve supply')
+    call('supply', [asset, amount, user, 0], 'Supply')
+  } else if (action === 'repay') {
+    const limit = min(r.debt + r.debt / 1000n, s.wallet)
+    // A previous attempt may have stopped after approval when interest moved the
+    // preview. Reuse that allowance only if it still falls inside the new bounds.
+    const buffered = s.allowance >= r.debt && s.allowance <= limit ? s.allowance : limit
+    approve(full ? buffered : amount, 'Approve repayment')
+    call('repay', [asset, full ? maxUint256 : amount, 2n, user], full ? 'Repay all' : 'Repay')
+    if (full) approve(0n, 'Revoke remaining allowance')
+  } else if (action === 'withdraw') call('withdraw', [asset, full ? maxUint256 : amount, user], full ? 'Withdraw all' : 'Withdraw')
+  else if (action === 'borrow') call('borrow', [asset, amount, 2n, 0, user], 'Borrow')
+  else call('setUserUseReserveAsCollateral', [asset, next.collateral], next.collateral ? 'Enable collateral' : 'Disable collateral')
+  return { steps, health, next, confirmedAmount: toggle ? r.supplied : amount, warning: health < WARNING }
+}

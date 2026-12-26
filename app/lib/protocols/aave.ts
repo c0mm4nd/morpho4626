@@ -106,6 +106,7 @@ export function aaveReserveRow(market: AaveMarket, reserve: AaveReserve): Lendin
     chainId,
     // AaveKit PercentValue.value is a ratio. DecimalValue.raw is in token base units.
     aave: reserve,
+    pool: market.address,
     key: `aave:${chainId}:${market.address.toLowerCase()}:${token.address.toLowerCase()}`,
     href: `/lend/aave/${chainId}/${market.address}/${token.address}`,
     kind: 'pool',

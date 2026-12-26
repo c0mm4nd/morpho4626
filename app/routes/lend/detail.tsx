@@ -1,3 +1,4 @@
+import { PoolActionPanel } from '@/components/protocols/PoolActionPanel'
 import { ProtocolParams, ReadFailure } from '@/components/protocols/Parameters'
 import { address, numeric, parseEach } from '@/lib/protocols/parse'
 import { useQuery } from '@tanstack/react-query'
@@ -24,7 +25,6 @@ function keyFrom(protocol: ProtocolId, chainId: number, parts: string[]) {
   return `${protocol}:${chainId}:${parts.map((p) => p.toLowerCase()).join(':')}`
 }
 
-/** Read-only detail page for markets of protocols other than Morpho (stage 1 of the multi-protocol plan). */
 export function LendDetail() {
   const params = useParams()
   const protocol = params.protocol as ProtocolId
@@ -69,7 +69,7 @@ function LendDetailView({ row }: { row: LendingRow }) {
         meta={<><ProtocolBadge protocol={row.protocol} /><Badge variant="secondary" className="h-5 text-[11px]">{chainName(row.chainId)}</Badge>{row.flags?.map((f) => <Badge key={f} variant="outline" className="h-5 text-[11px] text-warning">{f}</Badge>)}</>}
         actions={<a href={protocols[row.protocol].site} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">Open in {protocols[row.protocol].name} <ExternalLink className="size-3" /></a>}
       />
-      <Alert><AlertDescription>Read-only · Source · {sources[row.protocol]}</AlertDescription></Alert>
+      <Alert><AlertDescription>{!row.pool && 'Read-only · '}Source · {sources[row.protocol]}</AlertDescription></Alert>
       <StatGrid>
         <Stat label="Total supply" value={row.supplyUsd == null ? '—' : fmt.usd(row.supplyUsd)} sub={row.supplyAssets != null ? `${fmt.amount(row.supplyAssets, row.loan?.decimals)} ${row.loan?.symbol ?? ''}` : undefined} />
         <Stat label="Total borrow" value={fmt.usd(row.borrowUsd)} sub={row.borrowAssets != null ? `${fmt.amount(row.borrowAssets, row.loan?.decimals)} ${row.loan?.symbol ?? ''}` : undefined} />
@@ -79,22 +79,25 @@ function LendDetailView({ row }: { row: LendingRow }) {
         <Stat label={row.fluid ? 'Collateral supply rate' : 'Supply APY'} value={<Apy value={row.supplyApy} className="text-success" />} />
         <Stat label={row.fluid ? 'Borrow rate' : 'Borrow APY'} value={<Apy value={row.borrowApy} />} />
       </StatGrid>
-      <Section title="Parameters">
-        <Card className="py-0"><CardContent className="px-3 py-1">
-          <Param label="Protocol" value={protocols[row.protocol].name} />
-          <Param label="Type" value={type} />
-          {row.kind === 'pool' && <Param label={row.protocol === 'euler' ? 'Vault' : 'Pool'} value={<AddressLink chainId={row.chainId} address={row.key.split(':')[2]!} />} />}
-          {row.fluid && <Param label="Vault" value={<AddressLink chainId={row.chainId} address={row.fluid.address} />} />}
-          {row.aave && <Param label="aToken" value={<AddressLink chainId={row.chainId} address={row.aave.aToken.address} label={row.aave.aToken.symbol} />} />}
-          {row.venue && <Param label="Venue" value={row.venue} />}
-          {row.loan && <Param label="Loan asset" value={<AddressLink chainId={row.chainId} address={row.loan.address} label={row.loan.symbol ?? undefined} />} />}
-          {row.collateral && <Param label="Collateral" value={<AddressLink chainId={row.chainId} address={row.collateral.address} label={row.collateral.symbol ?? undefined} />} />}
-          {!row.fluid && row.kind === 'isolated' && row.lltv != null && <Param label="Liquidation LTV" value={fmt.limit(row.lltvWad ?? row.lltv)} />}
-          {!row.fluid && row.maxLtv != null && <Param label={row.kind === 'pool' ? 'Max LTV as collateral' : 'Max LTV'} value={fmt.limit(row.maxLtv)} />}
-          {row.kind === 'pool' && row.lltv != null && <Param label="Liquidation threshold as collateral" value={fmt.limit(row.lltvWad ?? row.lltv)} />}
-          <ProtocolParams row={row} />
-        </CardContent></Card>
-      </Section>
+      <div className={row.pool ? 'grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]' : undefined}>
+        <Section title="Parameters">
+          <Card className="py-0"><CardContent className="px-3 py-1">
+            <Param label="Protocol" value={protocols[row.protocol].name} />
+            <Param label="Type" value={type} />
+            {row.kind === 'pool' && <Param label={row.protocol === 'euler' ? 'Vault' : 'Pool'} value={<AddressLink chainId={row.chainId} address={row.key.split(':')[2]!} />} />}
+            {row.fluid && <Param label="Vault" value={<AddressLink chainId={row.chainId} address={row.fluid.address} />} />}
+            {row.aave && <Param label="aToken" value={<AddressLink chainId={row.chainId} address={row.aave.aToken.address} label={row.aave.aToken.symbol} />} />}
+            {row.venue && <Param label="Venue" value={row.venue} />}
+            {row.loan && <Param label="Loan asset" value={<AddressLink chainId={row.chainId} address={row.loan.address} label={row.loan.symbol ?? undefined} />} />}
+            {row.collateral && <Param label="Collateral" value={<AddressLink chainId={row.chainId} address={row.collateral.address} label={row.collateral.symbol ?? undefined} />} />}
+            {!row.fluid && row.kind === 'isolated' && row.lltv != null && <Param label="Liquidation LTV" value={fmt.limit(row.lltvWad ?? row.lltv)} />}
+            {!row.fluid && row.maxLtv != null && <Param label={row.kind === 'pool' ? 'Max LTV as collateral' : 'Max LTV'} value={fmt.limit(row.maxLtv)} />}
+            {row.kind === 'pool' && row.lltv != null && <Param label="Liquidation threshold as collateral" value={fmt.limit(row.lltvWad ?? row.lltv)} />}
+            <ProtocolParams row={row} />
+          </CardContent></Card>
+        </Section>
+        {row.pool && <PoolActionPanel key={row.key} row={row} />}
+      </div>
       {row.protocol === 'euler' && <EulerCollaterals chainId={row.chainId} vault={row.key.split(':')[2]!} />}
     </div>
   )
@@ -146,4 +149,3 @@ function EulerCollaterals({ chainId, vault }: { chainId: number; vault: string }
     </Section>
   )
 }
-

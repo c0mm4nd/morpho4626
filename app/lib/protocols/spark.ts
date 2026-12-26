@@ -98,6 +98,7 @@ export function useSparkLendingRows(chainIds: number[]): ProtocolRows {
     const token = tokens.get(`${r.chainId}:${r.asset.toLowerCase()}`)
     const base: LendingRow = {
       protocol: 'spark',
+      pool: r.pool,
       chainId: r.chainId,
       key: `spark:${r.chainId}:${r.pool.toLowerCase()}:${r.asset.toLowerCase()}`,
       href: `/lend/spark/${r.chainId}/${r.pool}/${r.asset}`,
