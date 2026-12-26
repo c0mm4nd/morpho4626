@@ -103,7 +103,7 @@ export function planEarn(state: EarnState, input: EarnInput): ActionPlan {
     if (amount > maxDeposit || !maxDeposit) return deny('Deposits disabled or above maxDeposit.')
   } else {
     if (state.queue === 0n) return deny('The withdrawal queue is empty.')
-    if (shares && !maxRedeem) return deny(state.controlled ? 'EVC controller restricts withdrawals.' :
+    if (all && shares && !maxRedeem) return deny(state.controlled ? 'EVC controller restricts withdrawals.' :
       `${kind} does not allow synchronous redemption now. Check liquidity and withdrawal limits.`)
     if (amount > maxWithdraw || (all && maxRedeem < shares && !state.rounded)) {
       return deny(kind === 'Fluid fToken' ? 'Exceeds Fluid withdrawal limit or cash.' :
@@ -136,8 +136,9 @@ export async function quoteEarn(client: PublicClient, state: EarnState, input: E
   const operation = deposit ? 'deposit' : input.isMax ? 'redeem' : 'withdraw'
   const assets = operation === 'redeem' ? state.userAssets : input.amount
   const shares = operation === 'redeem' ? state.shares : await read(deposit ? 'previewDeposit' : 'previewWithdraw', assets)
-  if (!deposit && (shares > state.shares || (operation === 'withdraw' && shares > state.maxRedeem))) {
-    return deny('Exceeds redeemable shares.')
+  // maxRedeem limits share-denominated exits only. previewWithdraw rounds the burn up.
+  if (!deposit && shares > state.shares) {
+    return deny('Exceeds your share balance.')
   }
   const remaining = state.shares + (deposit ? shares : -shares)
   const redeem = (n: bigint) => n ? read('previewRedeem', n) : 0n

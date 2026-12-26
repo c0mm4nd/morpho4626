@@ -1,4 +1,5 @@
 import { Check, CircleDashed, CircleSlash, ExternalLink, Loader2, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { explorerUrl } from '@/components/data/display'
 import type { StepState } from '@/lib/tx/useTxFlow'
 import { cn } from '@/lib/utils'
@@ -16,6 +17,12 @@ export function TxSteps({ steps, chainId }: { steps: StepState[]; chainId: numbe
   return (
     <ol className="space-y-1 rounded-md border bg-muted/30 p-2 text-xs">
       {steps.map((step, index) => {
+        if (step.revoke) return (
+          <li key={index} role="alert" className="mt-2 space-y-2 break-all rounded-md border border-destructive p-2 text-destructive">
+            <p>{step.label}</p>
+            <Button type="button" variant="destructive" size="sm" className="w-full" onClick={step.revoke}>Clear this approval</Button>
+          </li>
+        )
         const url = step.hash ? explorerUrl(chainId, `tx/${step.hash}`) : undefined
         return (
           <li key={index} className="flex items-center gap-2">

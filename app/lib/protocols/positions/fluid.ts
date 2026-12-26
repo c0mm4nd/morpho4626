@@ -24,6 +24,8 @@ export const fluidResolverAbi = parseAbi([
   'struct Vault { address vault; bool isSmartCol; bool isSmartDebt; Constants constantVariables; Configs configs; }',
   'struct Limits { uint256 withdrawLimit; uint256 withdrawableUntilLimit; uint256 withdrawable; uint256 borrowLimit; uint256 borrowableUntilLimit; uint256 borrowable; uint256 utilizationLimit; uint256 minimumBorrowing; }',
   'struct FullVault { address vault; bool isSmartCol; bool isSmartDebt; Constants constantVariables; Configs configs; uint256[14] pricesAndRates; uint256[6] totals; Limits limits; }',
+  'function getPositionDataRaw(address,uint256) view returns (uint256)',
+  'function getTickDataRaw(address,int256) view returns (uint256)',
   'function getVaultEntireData(address) view returns (FullVault)',
   'function getVaultAddress(uint256) view returns (address)',
   'function vaultByNftId(uint256) view returns (address)',

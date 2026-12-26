@@ -25,7 +25,12 @@ export type TxStep =
   | { kind: 'task'; label: string; run: () => Promise<TxStep[] | void>; /** The task asks the wallet for something (e.g. a signature). */ wallet?: boolean }
 
 export type StepStatus = 'idle' | 'pending' | 'skipped' | 'done' | 'error'
-export type StepState = { label: string; status: StepStatus; hash?: Hex }
+export type StepState = { label: string; status: StepStatus; hash?: Hex; revoke?: () => void }
+type Approval = { account: Address; chainId: number; token: Address; spender: Address }
+
+function approvalKey(a: Approval) {
+  return [a.chainId, a.account, a.token, a.spender].join('/').toLowerCase()
+}
 
 export function errorMessage(error: unknown) {
   if (error instanceof BaseError) return error.shortMessage || error.message
@@ -42,6 +47,7 @@ export function useTxFlow(chainId: number) {
   const queryClient = useQueryClient()
   const { address: account, chainId: walletChainId } = useAccount()
   const [steps, setSteps] = useState<StepState[]>([])
+  const [recovery, setRecovery] = useState<Approval[]>([])
   const [running, setRunning] = useState(false)
 
   const update = (index: number, patch: Partial<StepState>) =>
@@ -62,6 +68,14 @@ export function useTxFlow(chainId: number) {
       if (!onlineManager.isOnline() || wallet.address !== account || wallet.chainId !== chainId) {
         throw new Error('Wallet or network changed. Reconnect and review the preview.')
       }
+    }
+    // Only receipts from this run count. Never offer to clear a pre-existing
+    // allowance when the approval was skipped or rejected.
+    const approvals = new Map<string, Approval>()
+    const clearRecovery = (step: Extract<TxStep, { kind: 'approve' }>) => {
+      const key = approvalKey({ account, chainId, token: step.token, spender: step.spender })
+      approvals.delete(key)
+      setRecovery(current => current.filter(a => approvalKey(a) !== key))
     }
     const queue = [...plan]
     setSteps(queue.map((step) => ({ label: step.label, status: 'idle' })))
@@ -86,6 +100,7 @@ export function useTxFlow(chainId: number) {
             chainId, account, address: step.token, abi: erc20Abi, functionName: 'allowance', args: [account, step.spender],
           })
           if (allowance != null && (step.exact ? allowance === step.amount || allowance === step.unlessAllowance : allowance >= step.amount)) {
+            if (allowance === 0n) clearRecovery(step)
             update(index, { status: 'skipped' })
             continue
           }
@@ -101,6 +116,7 @@ export function useTxFlow(chainId: number) {
             const { request } = await simulateContract(config, {
               chainId, account, address: step.token, abi: erc20Abi, functionName: 'approve', args: [step.spender, step.amount],
             })
+            checkWallet()
             hash = await writeContract(config, request)
           }
         } else if (step.kind === 'call') {
@@ -141,6 +157,10 @@ export function useTxFlow(chainId: number) {
         update(index, { hash })
         const receipt = await waitForTransactionReceipt(config, { chainId, hash })
         if (receipt.status !== 'success') throw new Error(`${step.label} reverted`)
+        if (step.kind === 'approve' && step.amount > 0n) {
+          const approval = { account, chainId, token: step.token, spender: step.spender }
+          approvals.set(approvalKey(approval), approval)
+        }
         if (step.kind === 'approve' && step.exact) {
           const actual = await readContract(config, {
             chainId, account, address: step.token, abi: erc20Abi, functionName: 'allowance', args: [account, step.spender],
@@ -151,6 +171,7 @@ export function useTxFlow(chainId: number) {
           })
           if (actual != null && actual !== step.amount) throw new Error('Allowance did not update as requested')
         }
+        if (step.kind === 'approve' && step.amount === 0n) clearRecovery(step)
         if (step.kind === 'call') step.onConfirmed?.()
         const url = explorerUrl(chainId, `tx/${hash}`)
         if (step.kind === 'call' && step.settle) {
@@ -169,6 +190,9 @@ export function useTxFlow(chainId: number) {
       return true
     } catch (error) {
       update(index, { status: 'error' })
+      if (approvals.size) {
+        setRecovery(current => [...current.filter(a => !approvals.has(approvalKey(a))), ...approvals.values()])
+      }
       toast.error(errorMessage(error))
       return false
     } finally {
@@ -177,5 +201,12 @@ export function useTxFlow(chainId: number) {
     }
   }, [account, walletChainId, chainId, config, queryClient])
 
-  return { run, steps, running, reset: () => setSteps([]) }
+  const cleanup: StepState[] = running ? [] : recovery
+    .filter(a => a.account === account && a.chainId === chainId)
+    .map(({ token, spender }) => ({
+      status: 'error',
+      label: `Approval may remain after failure. Token ${token} → spender ${spender}`,
+      revoke: () => run([{ kind: 'approve', label: 'Clear approval', token, spender, amount: 0n, exact: true, standalone: true }]),
+    }))
+  return { run, steps: [...steps, ...cleanup], running, reset: () => setSteps([]) }
 }

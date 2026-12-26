@@ -29,3 +29,18 @@
 - Ethereum 26716965 上的 Core 和 SparkLend 分别借 10 USDC，输入 9。对照组均扣 9。关闭自动出块并在签名后让第二个账户抢先代还 3，钱包分别扣 7.000002 和 7.000001。页面显示实扣、已还清及原请求，自动撤销后授权为 0。另测两池拒签撤销，各剩 1.999999 USDC，独立撤销后均为 0。
 - 同一分叉复用 2A 验收的 sUSDC 签名后变价样本，理论下限 8918469968362699765，多 1314 个单位仍回退，多 1315 个单位成交。另用当前 UI 存入 10 USDC，sUSDC、Lista USDC Savings 显示的最低份额分别为 8.918450371401653642 和 9.933291951608956671，与实际 calldata 的 E27 反算值一致。
 - Base 74279279 上 Fluid fUSDC 存 10 USDC，取 3，再全赎。部分取出时转入 2611719，烧掉 2611458，应退 261，实退 539981。页面单列 539720 个适配器历史份额最小单位。其后全赎含这些额外份额，不能把钱包最终多出的 0.620020 USDC 计作收益。GA1 原有 493 个 USDC 最小单位保持不变，钱包及本次使用的授权均清零。没有清理其他用户或共享合约的既有授权。
+
+## 98d6c07 验收修复复测
+
+本轮沿用验收的 Osaka 分叉、目录快照和本机注入钱包。下表为修复后的 UI 成交与回执核对记录，金额使用各代币的最小单位。
+
+| 场景 | 设置 | 实测 |
+| --- | --- | --- |
+| Fluid T1 #14 借款 | Ethereum 26717329，固定时间戳 1798322312，抵押 8000000000000 wstETH，借入 12000 USDC | 抵押入账 7999999999999，预览和成交债务均为 12002，HF 均为 1151469119333294922 WAD，差 0 bp |
+| Fluid 全还 | 同一 NFT，借款指数 1188913396460 | 全还模拟需要 12004。钱包 12002 时 Max 提示缺口，未请求授权。钱包 12004 时授权和实扣均为 12004，债务和额度归零 |
+| 授权后失败 | 钱包充足，授权 12016。分别在授权后转走余额、拒签操作、签名时转走余额令交易回退 | 每次都从失败步骤点击 `Clear this approval`，核对 USDC 的 `approve(vault, 0)` 及授权余额 0 |
+| Fluid fUSDC | Ethereum 26716965，时间戳 1798323755，存入 10000000，现金限制为 3000000 | `maxRedeem` 为 2427198，`previewWithdraw` 为 2427199。Max 经 GA1 转入 2427441 份，烧掉 2427199 份，退回 242 份，钱包收到 3000000，授权余额 0 |
+
+Fluid 对照 [T1 operate](https://github.com/Instadapp/fluid-contracts-public/blob/404d73f91e6806f881f8dabeb30494f93f9e99b7/contracts/protocols/vault/vaultT1/coreModule/main.sol)、[tick 更新](https://github.com/Instadapp/fluid-contracts-public/blob/404d73f91e6806f881f8dabeb30494f93f9e99b7/contracts/protocols/vault/vaultT1/coreModule/helpers.sol)、[resolver](https://github.com/Instadapp/fluid-contracts-public/blob/404d73f91e6806f881f8dabeb30494f93f9e99b7/contracts/periphery/resolvers/vault/main.sol) 和 [#14 部署版本](https://etherscan.io/address/0x1982cc7b1570c2503282d0a0b41f69b3b28fdcc3#code)。新旧合约对借款手续费的舍入方向不同。预览分别计算两种费率舍入后的仓位，取较高债务。全还依据已存储的仓位计算，无需推测历史手续费。
+
+四条主路径沿用上表分叉区块。Lista Ethereum 借 0.048 WETH，Lista BNB 借 60 USD1，Euler eUSDC-2 和 Fluid #14 各借 42 USDC。逐笔核对 44 笔成功回执、钱包变化及授权，最终债务、供应、抵押和本次授权均为 0。2A 抽测 Core 与 SparkLend 的并发代还，另在拒签最后一步撤销后从失败步骤重试，两池的残余授权均从 1999999 降至 0。Morpho V1 的 Steakhouse USDC 存入 1 USDC 后全赎，4 笔交易均成功，份额及授权归零。

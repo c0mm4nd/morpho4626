@@ -2,12 +2,13 @@ import { AccrualPosition } from '@morpho-org/blue-sdk'
 import { decodeFunctionData, maxUint256, minInt256, zeroAddress, type Address } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { WAD, WARNING } from '../pool/math'
-import { checkPlan } from '../tx/guarded'
+import { checkPlan, guardedSteps } from '../tx/guarded'
 import { checkOutcomes } from '../tx/outcomes'
 import { subAccount } from '../vault/earnActions'
 import { repaymentBudget, risk, type Input } from './common'
 import { eulerHealth, eulerItems, evcAbi, evk, validateAccount } from './euler'
 import { planFluid } from './fluid'
+import { fullCost, projectFluid, unpackPosition } from './fluidMath'
 import { listaRestriction, planLista } from './lista'
 
 const addr = (n: number) => ('0x' + String(n).repeat(40)) as Address
@@ -85,17 +86,18 @@ describe('EVC', () => {
 })
 
 describe('Fluid T1', () => {
-  const state = { vault, nft: 89n, owner: user, user, debt: 50000n, deposited: 100000n, loan, collateral, principal: 1n,
+  const state = { vault, nft: 89n, owner: user, user, debt: 50000n, deposited: 100000n, loan, collateral,
+    collateralRaw: 100000n, debtRaw: 50001n, supplyIndex: 10n ** 12n, borrowIndex: 10n ** 12n,
     price: 10n ** 27n, operatePrice: 10n ** 27n, lt: 8000, maxLimit: 9000, factor: 7500, fee: 0,
     minimum: 12000n, withdrawable: 100000n, borrowable: 100000n }
   it('opens only by deposit, operates only owned NFTs and uses the wallet as recipient', () => {
-    const open = { ...state, nft: 0n, deposited: 0n, debt: 0n }
+    const open = { ...state, nft: 0n, deposited: 0n, debt: 0n, collateralRaw: 0n, debtRaw: 0n }
     expect(planFluid(open, input('borrow', 20000n)).error).toMatch(/create/)
     expect(planFluid(open, input('supplyCollateral', 40000n)).steps[1]).toMatchObject({ call: { args: [0n, 40000n, 0n, user] } })
     expect(planFluid({ ...state, owner: col }, input('repay', 10000n)).error).toMatch(/owner/)
     expect(planFluid(state, input('repay', 10000n)).steps[1]).toMatchObject({ call: { args: [89n, 0n, -10000n, user] } })
-    expect(planFluid(state, input('repay', 50000n, true)).steps).toMatchObject([{ amount: 50050n }, { call: { args: [89n, 0n, minInt256, user] } }, { amount: 0n }])
-    expect(planFluid({ ...state, debt: 0n }, input('withdrawCollateral', 100000n, true)).steps[0]).toMatchObject({ call: { args: [89n, minInt256, 0n, user] } })
+    expect(planFluid(state, input('repay', 50000n, true)).steps).toMatchObject([{ amount: 50052n }, { call: { args: [89n, 0n, minInt256, user] } }, { amount: 0n }])
+    expect(planFluid({ ...state, debt: 0n, debtRaw: 0n }, input('withdrawCollateral', 100000n, true)).steps[0]).toMatchObject({ call: { args: [89n, minInt256, 0n, user] } })
   })
   it('checks minimum debt, gap-adjusted cash, borrow limit, collateral factor and liquidation maximum', () => {
     expect(planFluid(state, input('repay', 38001n)).error).toMatch(/minimum/)
@@ -104,8 +106,94 @@ describe('Fluid T1', () => {
     expect(planFluid(state, input('borrow', 25001n)).error).toMatch(/factor/)
     expect(planFluid(state, input('borrow', 40001n)).error).toMatch(/max limit/)
     const plan = planFluid(state, input('borrow', 20000n))
-    expect(plan.health).toBe(8n * WAD / 7n)
-    expect(() => checkPlan(plan, { ...plan, debtAfter: 70071n })).toThrow(/Debt/)
+    expect(plan.health).toBe(80000n * WAD / 70003n)
+    expect(() => checkPlan(plan, { ...plan, debtAfter: 70074n })).toThrow(/Debt/)
     expect(repaymentBudget(50002n, loan.balance, { steps: [], budget: 50050n })).toBe(50050n)
+  })
+
+  // Ethereum block 26717329, timestamp 1798322312. Observed via positionByNftId
+  // after deposit + borrow, and operate(minInt256) eth_call on that NFT.
+  const indices = { supplyIndex: 1006921043190n, borrowIndex: 1188913396460n }
+  const micro = { ...state, ...indices, deposited: 7999999999999n, debt: 0n, debtRaw: 0n,
+    collateralRaw: unpackPosition(71562308212014124986699612161n).collateral,
+    price: 1963058575318172322n, operatePrice: 1963058575318172322n, lt: 8800, factor: 8200, minimum: 11890n }
+
+  function fromStorage(word: bigint) {
+    const { collateral, gross, dust } = unpackPosition(word)
+    return { ...indices, collateralRaw: collateral, debtRaw: gross - dust }
+  }
+
+  it.each([
+    [8000000000000n, 12000n, 7999999999999n, 12002n, 12004n, 166153571035422696127100869236807048n],
+    [10000000000000n, 11891n, 9999999999999n, 11892n, 11894n, 166153588925999749126128516284340212n],
+    [56000000000000n, 74123n, 55999999999999n, 74125n, 74127n, 9803056969849912046773459175721719508n],
+    [200000000000000000n, 42000000n, 199999999999999996n, 42000001n, 42000003n, 8154980354904358319851950277127508650500n],
+    [1234567890123456789n, 1000000000n, 1234567890123456784n, 1000000001n, 1000000003n, 62936121336036160595428268345693181107188n],
+    [9000000000000000000n, 8943112988n, 8999999999999999977n, 8943112998n, 8943113000n, 1771108077504145776372934994922526998583760n],
+  ])('matches T1 #14 for %s collateral and %s borrowed', (supply, borrow, collateralAfter, debtAfter, cost, word) => {
+    const empty = { ...indices, collateralRaw: 0n, debtRaw: 0n }
+    expect(projectFluid(empty, supply, 0n, 0).collateralAfter).toBe(collateralAfter)
+    const position = fromStorage(word)
+    expect(projectFluid({ ...position, debtRaw: 0n }, 0n, borrow, 0)).toEqual({ collateralAfter, debtAfter })
+    expect(fullCost(position)).toBe(cost)
+  })
+
+  it.each([
+    [8154980354904358319851950277127508650500n, 0n, -12000000n, 199999999999999996n, 30000006n],
+    [2572222772607711653655960623950061432200n, 100000000000000000n, 0n, 299999999999999994n, 30000008n],
+    [5797262085564757209013077310125541224896n, -100000000000000000n, 0n, 199999999999999992n, 30000011n],
+    [2571558158609819195719499713220666518920n, 0n, 20000000n, 199999999999999992n, 50000014n],
+  ])('re-applies tick rounding to existing position %s', (word, col, debt, collateralAfter, debtAfter) => {
+    expect(projectFluid(fromStorage(word), col, debt, 0)).toEqual({ collateralAfter, debtAfter })
+  })
+
+  it('matches the settled micro-loan HF and keeps received assets separate from debt', () => {
+    expect(planFluid(micro, input('borrow', 11889n)).error).toMatch(/minimum/)
+    const quote = planFluid(micro, input('borrow', 12000n))
+    const actual = 1151469119333294922n
+    expect(quote).toMatchObject({ assetsReceived: 12000n, debtAfter: 12002n, health: actual })
+    expect(() => checkOutcomes(quote, { ...quote, health: actual })).not.toThrow()
+    expect(() => checkOutcomes({ health: 1151661030853183804n }, { health: actual })).toThrow(/1 bp/)
+  })
+
+  it('rounds the raw fee conservatively and accounts for the collateral exponent on repayment', () => {
+    // 20001 raw plus 21 fee units (20 on older vaults) and one update unit.
+    expect(projectFluid({ ...state, debtRaw: 0n }, 0n, 20000n, 10).debtAfter).toBe(20023n)
+    // At tick zero the ratio is exactly one. With a 56-bit coefficient the
+    // next representable collateral value above 2^60 is 32 units away.
+    const word = (((1n << 55n) << 8n | 5n) << 45n) | 2n
+    expect(unpackPosition(word)).toMatchObject({ tick: 0n, collateral: 1n << 60n, gross: (1n << 60n) + 33n })
+  })
+
+  const position = unpackPosition(166153571035422696127100869236807048n)
+  const borrowed = { ...micro, debt: 12002n, debtRaw: position.gross - position.dust }
+  const repayAll = (balance: bigint) => planFluid({ ...borrowed, loan: { ...loan, balance } }, input('repay', 12002n, true))
+
+  it('checks the exact full payment before allowing any approval and floors the 10 bps buffer', async () => {
+    expect(position).toMatchObject({ collateral: micro.collateralRaw, tick: -13666n, dust: 1n })
+    expect(fullCost(borrowed)).toBe(12004n)
+    for (const n of [12002n, 12003n]) {
+      expect(repayAll(n)).toMatchObject({ steps: [], error: expect.stringMatching(/0.012004 USDC/) })
+    }
+    for (const [balance, budget] of [[12004n, 12004n], [12008n, 12008n], [99999n, 12016n]] as const) {
+      expect(repayAll(balance)).toMatchObject({ repayAll: 12004n, budget, debtAfter: 0n,
+        steps: [{ amount: budget }, { call: { args: [89n, 0n, minInt256, user] } }, { amount: 0n }] })
+    }
+    const plan = repayAll(99999n)
+    let wallet = 12002n
+    const [task] = guardedSteps(plan, async () => repayAll(wallet))
+    if (task?.kind !== 'task') throw Error()
+    await expect(task.run()).rejects.toThrow(/Insufficient wallet/)
+    wallet = 99999n
+    const steps = await task.run()
+    const approve = steps && steps[1]
+    if (!approve || approve.kind !== 'approve') throw Error()
+    wallet = 12004n
+    await expect(approve.beforeSign!()).rejects.toThrow(/budget/)
+    const reduced = await task.run()
+    const capped = reduced && reduced[1]
+    if (!capped || capped.kind !== 'approve') throw Error()
+    wallet = 12002n
+    await expect(capped.beforeSign!()).rejects.toThrow(/Insufficient wallet/)
   })
 })

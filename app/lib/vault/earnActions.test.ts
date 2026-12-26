@@ -40,7 +40,7 @@ describe.each(['Fluid fToken', 'Euler EVK', 'Euler Earn', 'Spark Savings', 'List
     } else expect(step.call).toMatchObject({ functionName: 'redeem', args: [91n, user, user] })
     expect(planEarn({ ...s, maxWithdraw: 99n }, exit).steps).toEqual([])
     expect(planEarn({ ...s, maxRedeem: 90n }, exit).steps).toEqual([])
-    expect(planEarn({ ...s, maxRedeem: 0n }, { ...exit, isMax: false, amount: 1n }).error).toMatch(/synchronous/)
+    expect(planEarn({ ...s, maxRedeem: 0n }, { ...exit, isMax: false, amount: 1n }).steps).toHaveLength(1)
     expect(() => checkPlan(planEarn(s, exit), planEarn({ ...s, shares: 90n }, exit))).toThrow(/changed/)
   })
 })
@@ -104,6 +104,33 @@ describe('ERC-4626 execution quotes', () => {
     shares: 50000n, userAssets: 50000n, maxRedeem: 50000n, maxWithdraw: 50000n }
   const enter = { ...deposit, amount: 10000n }
   const partial = { ...exit, amount: 10000n, isMax: false }
+
+  it('withdraws the full fUSDC cash cap with GA1 when the burn exceeds maxRedeem by one', async () => {
+    const state = { ...snapshot('Fluid fToken'), shares: 8090660n, userAssets: 9999999n,
+      maxWithdraw: 3000000n, maxRedeem: 2427198n }
+    const input = { ...partial, amount: state.maxWithdraw, requested: state.userAssets }
+    const client = { readContract: async ({ functionName, args }: { functionName: string; args: bigint[] }) => {
+      if (functionName === 'previewWithdraw') {
+        expect(args[0]).toBe(3000000n)
+        return 2427199n
+      }
+      expect(functionName).toBe('previewRedeem')
+      return args[0] === 2427199n ? 3000000n : 6999999n
+    } } as unknown as PublicClient
+    const plan = await quoteEarn(client, state, input)
+    const transfer = 2427199n + 242n
+    const price = state.maxWithdraw * 10n ** 27n / transfer
+    expect(plan).toMatchObject({ sharesSpent: 2427199n, assetsReceived: 3000000n, limits: { transfer, price } })
+    const [approval, bundle] = plan.steps
+    expect(approval).toMatchObject({ amount: transfer, token: vault })
+    if (bundle?.kind !== 'call') throw Error()
+    const calls = bundle.call.args![0] as BundlerCall[]
+    expect(decodeFunctionData({ data: calls[1]!.data, abi: generalAdapter1Abi })).toMatchObject({
+      functionName: 'erc4626Withdraw', args: [vault, state.maxWithdraw, price, user, vaultBundler(1)!.generalAdapter1],
+    })
+    expect((await quoteEarn(client, state, { ...input, amount: 3000001n })).steps).toEqual([])
+    expect((await quoteEarn(client, { ...state, shares: 2427198n }, input)).steps).toEqual([])
+  })
 
   it('shows the quoted loss even on a blocked EVC deposit', async () => {
     const plan = await quoteEarn(prices(87n, 0n, 98n), { ...snapshot('Euler EVK'), shares: 0n, userAssets: 0n }, deposit)

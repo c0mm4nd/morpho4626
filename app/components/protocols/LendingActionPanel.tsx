@@ -122,7 +122,7 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
       onChange={(v, max) => {
         setValue(v)
         setAccepted(undefined)
-        setFull(max && !!state && !!limit && (action === 'repay' && limit === state.debt ||
+        setFull(max && !!state && !!limit && (action === 'repay' && limit === (state.max.repay ?? state.debt) ||
           action === 'withdraw' && limit === state.supplied || action === 'withdrawCollateral' && limit === state.deposited))
       }} />
     <Preview className="[&_dd]:break-all" rows={[
@@ -132,6 +132,7 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
       { label: 'Health factor', before: fmt.hf(state?.health, 6), after: fmt.hf(plan?.health, 6), changed: plan?.health != null && plan.health !== state?.health },
       ...(state?.minimum ? [{ label: 'Minimum borrowing', before: units(state.minimum) }] : []),
       ...(plan?.redeemable != null ? [{ label: 'Redeemable after deposit', before: units(plan.redeemable, true) }] : []),
+      ...(fluid && plan?.repayAll != null ? [{ label: 'Full repayment cost', before: units(plan.repayAll) }] : []),
       ...(plan?.budget ? [{ label: 'Max repayment budget', before: units(plan.budget) }] : []),
     ]} />
     <p className="text-xs text-muted-foreground">{state?.description} {plan?.note} Estimates are checked before signing. Interest and prices may change before execution.</p>
