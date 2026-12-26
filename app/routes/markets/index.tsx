@@ -5,6 +5,7 @@ import { Apy, chainName, PageHeader, TokenPair, Utilization } from '@/components
 import { columnsFor, DataTable, type Columns } from '@/components/data/DataTable'
 import { AssetSelect, ListToolbar, SearchInput, sizeThresholds, SizeToggle, type SizeThreshold } from '@/components/filters/ListToolbar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { fmt } from '@/lib/format'
 import { useMarketRows, type MarketRow } from '@/lib/morpho-api/rows'
 
@@ -92,6 +93,12 @@ export function Markets() {
         data={filtered}
         loading={isLoading}
         initialSorting={[{ id: 'supply', desc: true }]}
+        empty={size !== 'all' && rows.length > 0 ? (
+          <span className="inline-flex flex-col items-center gap-2">
+            <span>No markets above the size filter{rows.length ? ` (${rows.length} on this chain)` : ''}.</span>
+            <Button size="sm" variant="outline" onClick={() => setSize('all')}>Show all markets</Button>
+          </span>
+        ) : 'No markets on this chain.'}
         resetKey={`${search}|${loanAsset}|${size}|${chainId}`}
         rowKey={(row) => row.id}
         onRowClick={(row) => navigate(`/markets/${row.chainId}/${row.id}`)}

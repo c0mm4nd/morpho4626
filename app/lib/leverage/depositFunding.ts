@@ -4,6 +4,7 @@ import { encodeFunctionData, maxUint256, numberToHex, parseAbi, zeroHash, type H
 
 import {
   computeMinSharePriceE27,
+  requireBundler3,
   type MarketParams,
   type MorphoAuthorizationPair,
   type MorphoBundlerDepositAssetRoute,
@@ -143,9 +144,7 @@ export function encodeBundlerExecutionRequest(parameters: {
     throw new Error('Authorization signatures are required before encoding the bundler transaction.')
   }
 
-  const {
-    bundler3: { bundler3, generalAdapter1 },
-  } = getChainAddresses(parameters.chainId)
+  const { bundler3, generalAdapter1 } = requireBundler3(parameters.chainId)
 
   let value = 0n
   for (const action of parameters.actions) {

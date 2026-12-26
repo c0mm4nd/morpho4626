@@ -51,3 +51,14 @@ it('reports Bundler3 / ParaswapAdapter capabilities per chain', async () => {
   for (const id of [5042, 4663, 196]) expect(chainCapabilities(id)).toEqual({ leverage: false, swap: false })
   expect(chainCapabilities(424242)).toEqual({ leverage: false, swap: false })
 })
+
+it('refuses to encode a Bundler3 transaction where Bundler3 is not deployed', async () => {
+  await import('./chains')
+  const { encodeBundlerExecutionRequest } = await import('./leverage/depositFunding')
+  const { encodeMorphoBundlerTransactionRequest } = await import('../../sdk/morphoBundlerOfficial.js')
+  const actions = [{ type: 'erc20Transfer', args: ['0x1111111111111111111111111111111111111111', '0x2222222222222222222222222222222222222222', 1n, '0x3333333333333333333333333333333333333333', false] }] as never
+  for (const chainId of [5042, 4663, 196]) {
+    expect(() => encodeBundlerExecutionRequest({ chainId, from: '0x2222222222222222222222222222222222222222', actions })).toThrow(/not deployed/)
+    expect(() => encodeMorphoBundlerTransactionRequest({ chainId, from: '0x2222222222222222222222222222222222222222', actions })).toThrow(/not deployed/)
+  }
+})

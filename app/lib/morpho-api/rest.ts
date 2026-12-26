@@ -262,3 +262,117 @@ const curatorSchema = z.object({
 })
 export type ApiCurator = z.infer<typeof curatorSchema>
 export const fetchCurators = (signal?: AbortSignal) => getAll('/v0/curators', {}, curatorSchema, signal)
+
+// ---- History & detail endpoints ---------------------------------------------------------------
+
+/** History windows accepted by the Read API (`lookback`); resolution is hourly up to 7d, daily to 90d, weekly beyond. */
+export type HistoryLookback = 'one_day' | 'seven_days' | 'thirty_days' | 'ninety_days' | 'one_year' | 'inception'
+
+const marketStatePointSchema = z.object({
+  timestamp: z.number(),
+  total_supply_assets: bigint,
+  total_borrow_assets: bigint,
+  total_collateral_assets: optionalBigint,
+})
+const marketApyPointSchema = z.object({ timestamp: z.number(), supply_apy: z.number().nullable(), borrow_apy: z.number().nullable() })
+const history = <T extends z.ZodType>(item: T) => z.object({ data: z.array(item) })
+
+export type MarketHistoryPoint = {
+  timestamp: number
+  supplyAssets?: bigint
+  borrowAssets?: bigint
+  collateralAssets?: bigint
+  supplyApy?: number | null
+  borrowApy?: number | null
+}
+
+export async function fetchMarketHistory(chainId: number, marketId: Hex, lookback: HistoryLookback, signal?: AbortSignal): Promise<MarketHistoryPoint[]> {
+  const base = `/v0/blue/markets/${selector(chainId, marketId)}`
+  const [states, apys] = await Promise.all([
+    get(`${base}/state/history?lookback=${lookback}`, history(marketStatePointSchema), signal),
+    get(`${base}/apy/history?lookback=${lookback}`, history(marketApyPointSchema), signal),
+  ])
+  const byTime = new Map<number, MarketHistoryPoint>()
+  for (const s of states.data) {
+    byTime.set(s.timestamp, { timestamp: s.timestamp, supplyAssets: s.total_supply_assets, borrowAssets: s.total_borrow_assets, collateralAssets: s.total_collateral_assets ?? undefined })
+  }
+  for (const a of apys.data) byTime.set(a.timestamp, { ...byTime.get(a.timestamp), timestamp: a.timestamp, supplyApy: a.supply_apy, borrowApy: a.borrow_apy })
+  return [...byTime.values()].sort((a, b) => a.timestamp - b.timestamp)
+}
+
+const apyWindowsSchema = z.record(z.string(), z.number().nullable())
+const marketApyAveragesSchema = z.object({ supply_apy_averages: apyWindowsSchema, borrow_apy_averages: apyWindowsSchema })
+export const fetchMarketApyAverages = (chainId: number, marketId: Hex, signal?: AbortSignal) =>
+  get(`/v0/blue/markets/${selector(chainId, marketId)}/apy-averages`, single(marketApyAveragesSchema), signal).then((r) => r.data)
+
+const marketLiquidityDetailSchema = z.object({
+  market_liquidity: bigint,
+  reallocatable_liquidity: bigint,
+  borrow_amount_to_target_utilization: optionalBigint,
+})
+export const fetchMarketLiquidityDetail = (chainId: number, marketId: Hex, signal?: AbortSignal) =>
+  get(`/v0/blue/markets/${selector(chainId, marketId)}/liquidity`, single(marketLiquidityDetailSchema), signal).then((r) => r.data)
+
+const publicAllocatorVaultSchema = z.object({ vault_address: address }).loose()
+export const fetchPublicAllocatorVaults = (chainId: number, marketId: Hex, signal?: AbortSignal) =>
+  get(`/v0/blue/markets/${selector(chainId, marketId)}/public-allocator-vaults`, z.object({ data: z.array(publicAllocatorVaultSchema) }), signal)
+    .then((r) => r.data)
+
+const vaultStatePointSchema = z.object({
+  timestamp: z.number(),
+  total_assets: bigint,
+  withdrawable_assets: optionalBigint,
+  share_price_ray: optionalBigint,
+})
+const vaultApyPointSchema = z.object({ timestamp: z.number(), apy: z.number().nullable() })
+export type VaultHistoryPoint = { timestamp: number; totalAssets?: bigint; liquidity?: bigint; sharePrice?: bigint; apy?: number | null }
+
+export async function fetchVaultHistory(version: VaultVersion, chainId: number, vault: Address, lookback: HistoryLookback, signal?: AbortSignal): Promise<VaultHistoryPoint[]> {
+  const base = `${version === 'v1' ? '/v0/vaults-v1' : '/v0/vaults-v2'}/${selector(chainId, vault)}`
+  const [states, apys] = await Promise.all([
+    get(`${base}/state/history?lookback=${lookback}`, history(vaultStatePointSchema), signal),
+    get(`${base}/apy/history?lookback=${lookback}`, history(vaultApyPointSchema), signal),
+  ])
+  const byTime = new Map<number, VaultHistoryPoint>()
+  for (const s of states.data) {
+    byTime.set(s.timestamp, { timestamp: s.timestamp, totalAssets: s.total_assets, liquidity: s.withdrawable_assets ?? undefined, sharePrice: s.share_price_ray ?? undefined })
+  }
+  for (const a of apys.data) byTime.set(a.timestamp, { ...byTime.get(a.timestamp), timestamp: a.timestamp, apy: a.apy })
+  return [...byTime.values()].sort((a, b) => a.timestamp - b.timestamp)
+}
+
+const governanceActionSchema = z.object({
+  submitted_transaction_hash: hex.nullable().optional(),
+  action_type: z.string(),
+  executable_at_timestamp: z.number().nullable().optional(),
+  parameters: z.record(z.string(), z.unknown()).nullable().optional(),
+})
+export type GovernanceAction = z.infer<typeof governanceActionSchema>
+export const fetchPendingGovernance = (version: VaultVersion, chainId: number, vault: Address, signal?: AbortSignal) =>
+  get(`${version === 'v1' ? '/v0/vaults-v1' : '/v0/vaults-v2'}/${selector(chainId, vault)}/pending-governance-actions`, z.object({ data: z.array(governanceActionSchema) }), signal)
+    .then((r) => r.data)
+
+const withdrawalOptionsSchema = z.object({
+  liquidity_adapter_available_assets: optionalBigint,
+  idle_assets: optionalBigint,
+  adapter_penalties: z.array(z.object({
+    adapter_address: address,
+    adapter_kind: z.string(),
+    force_deallocatable_assets: bigint,
+    penalty_rate_wad: bigint,
+  })).optional(),
+})
+export type WithdrawalOptions = z.infer<typeof withdrawalOptionsSchema>
+export const fetchWithdrawalOptions = (chainId: number, vault: Address, signal?: AbortSignal) =>
+  get(`/v0/vaults-v2/${selector(chainId, vault)}/withdrawal-options`, single(withdrawalOptionsSchema), signal).then((r) => r.data)
+
+const curatorDetailsSchema = z.object({
+  curators: z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    logo_uri: z.string().nullable().optional(),
+    socials: z.array(z.object({ type: z.string(), url: z.string() })).optional(),
+  })),
+})
+export const fetchCuratorDetails = (chainId: number, curator: Address, signal?: AbortSignal) =>
+  get(`/v0/curators/${selector(chainId, curator)}/details`, single(curatorDetailsSchema), signal).then((r) => r.data.curators[0] ?? null)

@@ -15,6 +15,8 @@ export const publicRpcUrls: Partial<Record<number, string>> = {
   [optimism.id]: 'https://optimism-rpc.publicnode.com',
   [polygon.id]: 'https://polygon-bor-rpc.publicnode.com',
   [unichain.id]: 'https://unichain-rpc.publicnode.com',
+  // Monad's primary public RPC rate-limits bursts; its secondary host absorbs the overflow.
+  143: 'https://rpc1.monad.xyz',
 }
 
 const projectId = import.meta.env.VITE_WALLETCONNECT_PROJECT_ID?.trim() ?? ''

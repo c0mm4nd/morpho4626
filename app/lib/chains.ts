@@ -37,8 +37,8 @@ const hyperEvmChain: Chain = { ...hyperEvm, contracts: { ...hyperEvm.contracts, 
 const katanaChain: Chain = { ...katana, contracts: { ...katana.contracts, multicall3 } }
 
 /**
- * Chains indexed by the Morpho Read API (`GET /v0/chains`), Midnight-only data aside.
- * Order drives the chain switcher.
+ * Every chain the Morpho Read API (`GET /v0/chains`) actively indexes, i.e. with a non-null
+ * `last_indexed_block` (Alpen 29032 is listed but not indexed yet). Order drives the chain switcher.
  */
 export const chains = [
   mainnet, base, arbitrum, katanaChain, hyperEvmChain, monad, polygon, unichain, optimism, worldchain,

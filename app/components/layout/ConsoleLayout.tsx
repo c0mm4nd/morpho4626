@@ -71,9 +71,9 @@ export function ConsoleLayout() {
       <ConsoleSidebar path={path} />
       <SidebarInset className="min-w-0">
         <Topbar path={path} />
-        <main className="mx-auto w-full max-w-[1600px] p-4 lg:p-5">
+        <div className="mx-auto w-full max-w-[1600px] p-4 lg:p-5">
           <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense>
-        </main>
+        </div>
       </SidebarInset>
     </SidebarProvider>
   )

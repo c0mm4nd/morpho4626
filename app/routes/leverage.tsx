@@ -1,6 +1,6 @@
 import type { AccrualPosition } from '@morpho-org/blue-sdk'
 import { AlertTriangle, ArrowRightLeft, ChevronDown, Info, Loader2, Repeat } from 'lucide-react'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useSearchParams } from 'react-router'
 import { formatUnits, parseUnits } from 'viem'
@@ -88,12 +88,21 @@ type View = {
 }
 
 export function Leverage() {
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const walletChain = useChainId()
   const chainId = params.has('chain') ? Number(params.get('chain')) : walletChain
+  // A deep link pins the workbench to its chain until the user switches network in the top bar;
+  // then the URL follows the new chain and the old chain's market is dropped.
+  const previousWalletChain = useRef(walletChain)
+  useEffect(() => {
+    if (previousWalletChain.current === walletChain) return
+    previousWalletChain.current = walletChain
+    if (params.has('chain') && Number(params.get('chain')) !== walletChain) setParams({ chain: String(walletChain) }, { replace: true })
+  }, [walletChain, params, setParams])
   if (!isSupportedChain(chainId)) return <UnsupportedChain chainId={chainId} />
   if (!chainCapabilities(chainId).leverage) return <NoLeverage chainId={chainId} />
-  return <Workbench chainId={chainId} />
+  // Remount per chain so the form, market and engines never mix state across networks.
+  return <Workbench key={chainId} chainId={chainId} />
 }
 
 function NoLeverage({ chainId }: { chainId: number }) {

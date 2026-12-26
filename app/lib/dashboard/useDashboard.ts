@@ -77,7 +77,8 @@ async function loadMarketPositions(config: Config, queryClient: QueryClient, cha
       { chainId, address: m.oracle_address === zeroAddress ? morpho : m.oracle_address, abi: blueOracleAbi, functionName: 'price' } as const,
     ]),
   })
-  const tokenAddresses = markets.flatMap((m) => [m.loan_token, m.collateral_token])
+  // Idle markets have no collateral token; never query metadata for the zero address.
+  const tokenAddresses = markets.flatMap((m) => [m.loan_token, m.collateral_token]).filter((a) => a !== zeroAddress)
   const [tokens, prices] = await Promise.all([fetchTokens(config, chainId, tokenAddresses), fetchPrices(queryClient, chainId, tokenAddresses)])
   const now = BigInt(Math.floor(Date.now() / 1000))
   return positions.flatMap<MarketPositionRow>((p) => {

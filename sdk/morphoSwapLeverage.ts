@@ -1,10 +1,11 @@
-import { AccrualPosition, getChainAddresses, MathLib, type ChainId } from '@morpho-org/blue-sdk'
+import { AccrualPosition, MathLib } from '@morpho-org/blue-sdk'
 import type { Action } from '@morpho-org/bundler-sdk-viem'
-import { maxUint256, type Address, type Hex } from 'viem'
+import { maxUint256, zeroAddress, type Address, type Hex } from 'viem'
 
 import {
   buildMorphoAuthorizationPair,
   cloneAccrualPosition,
+  requireBundler3,
   computeMaxSharePriceE27,
   computeMinSharePriceE27,
   type MarketParams,
@@ -47,8 +48,8 @@ type CommonParameters = {
 }
 
 function addresses(chainId: number) {
-  const { bundler3 } = getChainAddresses(chainId as ChainId)
-  if (!bundler3.paraswapAdapter) throw new Error('ParaswapAdapter is not deployed on this chain.')
+  const bundler3 = requireBundler3(chainId)
+  if (!bundler3.paraswapAdapter || bundler3.paraswapAdapter === zeroAddress) throw new Error('ParaswapAdapter is not deployed on this chain.')
   return { generalAdapter1: bundler3.generalAdapter1, paraswapAdapter: bundler3.paraswapAdapter, bundler3: bundler3.bundler3 }
 }
 

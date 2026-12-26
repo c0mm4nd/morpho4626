@@ -6,7 +6,7 @@ import {
   type Action,
   type Authorization,
 } from '@morpho-org/bundler-sdk-viem'
-import { encodeAbiParameters, keccak256, maxUint256, numberToHex, type Hex } from 'viem'
+import { encodeAbiParameters, keccak256, maxUint256, numberToHex, zeroAddress, type Hex } from 'viem'
 
 const LOOP_WITHDRAW_COLLATERAL_BUFFER_BPS = 25n
 
@@ -515,11 +515,21 @@ export function buildMorphoBundlerDepositPlan(
   }
 }
 
+/** Bundler3 + GeneralAdapter1 for a chain; throws where they are not deployed (zero or missing). */
+export function requireBundler3(chainId: number) {
+  const { bundler3 } = getChainAddresses(chainId as ChainId)
+  if (!bundler3?.bundler3 || bundler3.bundler3 === zeroAddress || !bundler3.generalAdapter1 || bundler3.generalAdapter1 === zeroAddress) {
+    throw new Error(`Bundler3 is not deployed on chain ${chainId}.`)
+  }
+  return bundler3
+}
+
 export function encodeMorphoBundlerRedeemTransactionRequest(parameters: {
   chainId: number
   from: Address
   actions: Action[]
 }) {
+  requireBundler3(parameters.chainId)
   if (parameters.actions.some((action) => action.type === 'morphoSetAuthorizationWithSig' && action.args[1] == null)) {
     throw new Error('Authorization signatures are required before encoding the bundler transaction.')
   }

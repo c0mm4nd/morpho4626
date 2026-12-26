@@ -6,6 +6,7 @@ import { Apy, chainName, PageHeader, TokenIcon, TokenLabel, VersionBadge } from 
 import { columnsFor, DataTable, type Columns } from '@/components/data/DataTable'
 import { AssetSelect, ListToolbar, SearchInput, sizeThresholds, SizeToggle, type SizeThreshold } from '@/components/filters/ListToolbar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { fmt, shortAddress } from '@/lib/format'
 import { useVaultRows, type VaultRow } from '@/lib/morpho-api/rows'
@@ -102,6 +103,12 @@ export function Vaults() {
         data={filtered}
         loading={isLoading}
         initialSorting={[{ id: 'tvl', desc: true }]}
+        empty={size !== 'all' && rows.length > 0 ? (
+          <span className="inline-flex flex-col items-center gap-2">
+            <span>No vaults above the size filter{rows.length ? ` (${rows.length} on this chain)` : ''}.</span>
+            <Button size="sm" variant="outline" onClick={() => setSize('all')}>Show all vaults</Button>
+          </span>
+        ) : 'No vaults on this chain.'}
         resetKey={`${search}|${asset}|${version}|${size}|${chainId}`}
         rowKey={(row) => row.address}
         onRowClick={(row) => navigate(`/vaults/${row.chainId}/${row.address}`)}
