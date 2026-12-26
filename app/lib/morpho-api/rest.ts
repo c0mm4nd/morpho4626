@@ -297,10 +297,14 @@ export type MarketHistoryPoint = {
 
 export async function fetchMarketHistory(chainId: number, marketId: Hex, lookback: HistoryLookback, signal?: AbortSignal): Promise<MarketHistoryPoint[]> {
   const base = `/v0/blue/markets/${selector(chainId, marketId)}`
-  const [states, apys] = await Promise.all([
+  // Either series may fail independently; keep whatever arrived and only fail when both do.
+  const [statesResult, apysResult] = await Promise.allSettled([
     get(`${base}/state/history?lookback=${lookback}`, history(marketStatePointSchema), signal),
     get(`${base}/apy/history?lookback=${lookback}`, history(marketApyPointSchema), signal),
   ])
+  if (statesResult.status === 'rejected' && apysResult.status === 'rejected') throw statesResult.reason
+  const states = statesResult.status === 'fulfilled' ? statesResult.value : { data: [] }
+  const apys = apysResult.status === 'fulfilled' ? apysResult.value : { data: [] }
   const byTime = new Map<number, MarketHistoryPoint>()
   for (const s of states.data) {
     byTime.set(s.timestamp, { timestamp: s.timestamp, supplyAssets: s.total_supply_assets, borrowAssets: s.total_borrow_assets, collateralAssets: s.total_collateral_assets ?? undefined })
@@ -338,10 +342,13 @@ export type VaultHistoryPoint = { timestamp: number; totalAssets?: bigint; liqui
 
 export async function fetchVaultHistory(version: VaultVersion, chainId: number, vault: Address, lookback: HistoryLookback, signal?: AbortSignal): Promise<VaultHistoryPoint[]> {
   const base = `${version === 'v1' ? '/v0/vaults-v1' : '/v0/vaults-v2'}/${selector(chainId, vault)}`
-  const [states, apys] = await Promise.all([
+  const [statesResult, apysResult] = await Promise.allSettled([
     get(`${base}/state/history?lookback=${lookback}`, history(vaultStatePointSchema), signal),
     get(`${base}/apy/history?lookback=${lookback}`, history(vaultApyPointSchema), signal),
   ])
+  if (statesResult.status === 'rejected' && apysResult.status === 'rejected') throw statesResult.reason
+  const states = statesResult.status === 'fulfilled' ? statesResult.value : { data: [] }
+  const apys = apysResult.status === 'fulfilled' ? apysResult.value : { data: [] }
   const byTime = new Map<number, VaultHistoryPoint>()
   for (const s of states.data) {
     byTime.set(s.timestamp, { timestamp: s.timestamp, totalAssets: s.total_assets, liquidity: s.withdrawable_assets ?? undefined, sharePrice: s.share_price_ray ?? undefined })

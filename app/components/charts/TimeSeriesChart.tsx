@@ -6,6 +6,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { HistoryLookback } from '@/lib/morpho-api/rest'
+import { fmt } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
@@ -38,10 +39,29 @@ export function RangeToggle({ value, onChange }: { value: HistoryLookback; onCha
 export type Series = { key: string; label: string; slot: keyof typeof seriesColors }
 export type Point = { t: number } & Record<string, number | null | undefined>
 
-const dateFormat = (lookback: HistoryLookback) => (t: number) =>
-  new Date(t * 1000).toLocaleString(undefined, lookback === 'seven_days'
-    ? { month: 'short', day: 'numeric', hour: '2-digit' }
-    : lookback === 'one_year' || lookback === 'inception' ? { month: 'short', year: '2-digit' } : { month: 'short', day: 'numeric' })
+/** Tick labels sized to the data's actual span (a young market's "All" can cover only days). */
+function tickFormat(points: Point[] | undefined) {
+  const span = points && points.length > 1 ? points[points.length - 1]!.t - points[0]!.t : 0
+  const options: Intl.DateTimeFormatOptions = span <= 2 * 86_400 ? { hour: '2-digit', minute: '2-digit' }
+    : span <= 10 * 86_400 ? { month: 'short', day: 'numeric', hour: '2-digit' }
+    : span <= 200 * 86_400 ? { month: 'short', day: 'numeric' }
+    : { month: 'short', year: '2-digit' }
+  return (t: number) => new Date(t * 1000).toLocaleString(undefined, options)
+}
+
+/** Tooltip and table always carry the full timestamp so hourly / weekly points stay distinguishable. */
+const fullDate = (t: number) => new Date(t * 1000).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+/** Percentage axis with just enough decimals that ticks never collapse onto the same label. */
+export function percentAxis(max: number) {
+  const digits = max < 0.002 ? 3 : max < 0.02 ? 2 : max < 0.2 ? 1 : 0
+  return (v: number) => fmt.pct(v, digits)
+}
+
+export const maxOf = (points: Point[] | undefined, keys: string[]) =>
+  Math.max(0, ...(points ?? []).flatMap((p) => keys.map((k) => p[k] ?? 0)).filter((v): v is number => Number.isFinite(v)))
+
+export const tickStyle = { fill: 'var(--muted-foreground)', fontSize: 11 }
 
 /** Line (rates) or area (single magnitude) over time with a crosshair tooltip and a data-table view. */
 export function TimeSeriesChart({
@@ -64,8 +84,10 @@ export function TimeSeriesChart({
     () => Object.fromEntries(series.map((s) => [s.key, { label: s.label, theme: seriesColors[s.slot] }])),
     [series],
   )
-  const tick = dateFormat(lookback)
-  const empty = !loading && (!data || data.length === 0)
+  // Series without a single value (e.g. a failed APY request) are dropped instead of drawing empty axes.
+  const visible = useMemo(() => series.filter((s) => data?.some((p) => p[s.key] != null)), [series, data])
+  const tick = tickFormat(data)
+  const empty = !loading && (!data || data.length === 0 || visible.length === 0)
 
   return (
     <div className={cn('rounded-md border bg-card', className)}>
@@ -78,7 +100,7 @@ export function TimeSeriesChart({
       <div className={cn('p-2 transition-opacity', loading && data && 'opacity-50')}>
         {loading && !data ? <Skeleton style={{ height }} className="w-full" />
           : empty ? <div style={{ height }} className="grid place-items-center text-xs text-muted-foreground">No history for this range.</div>
-          : table ? <DataTableView data={data!} series={series} format={format} tick={tick} height={height} />
+          : table ? <DataTableView data={data!} series={visible} format={format} height={height} />
           : (
             <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
               {kind === 'area' ? (
@@ -92,20 +114,20 @@ export function TimeSeriesChart({
                     ))}
                   </defs>
                   <Axes tick={tick} format={axisFormat} />
-                  <ChartTooltip cursor content={<ChartTooltipContent indicator="line" labelFormatter={(_, p) => tick(Number(p?.[0]?.payload?.t))} formatter={tooltipFormatter(config, format)} />} />
-                  {series.map((s) => (
+                  <ChartTooltip cursor content={<ChartTooltipContent indicator="line" labelFormatter={(_, p) => fullDate(Number(p?.[0]?.payload?.t))} formatter={tooltipFormatter(config, format, visible.length === 1)} />} />
+                  {visible.map((s) => (
                     <Area key={s.key} dataKey={s.key} type="monotone" stroke={`var(--color-${s.key})`} strokeWidth={2} fill={`url(#fill-${s.key})`} dot={false} activeDot={{ r: 4 }} connectNulls isAnimationActive={false} />
                   ))}
-                  {series.length > 1 && <ChartLegend itemSorter={(item) => series.findIndex((s) => s.key === item.dataKey)} content={<ChartLegendContent />} />}
+                  {visible.length > 1 && <ChartLegend itemSorter={(item) => visible.findIndex((s) => s.key === item.dataKey)} content={<ChartLegendContent />} />}
                 </AreaChart>
               ) : (
                 <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                   <Axes tick={tick} format={axisFormat} />
-                  <ChartTooltip cursor content={<ChartTooltipContent indicator="line" labelFormatter={(_, p) => tick(Number(p?.[0]?.payload?.t))} formatter={tooltipFormatter(config, format)} />} />
-                  {series.map((s) => (
+                  <ChartTooltip cursor content={<ChartTooltipContent indicator="line" labelFormatter={(_, p) => fullDate(Number(p?.[0]?.payload?.t))} formatter={tooltipFormatter(config, format, visible.length === 1)} />} />
+                  {visible.map((s) => (
                     <Line key={s.key} dataKey={s.key} type="monotone" stroke={`var(--color-${s.key})`} strokeWidth={2} dot={false} activeDot={{ r: 4 }} connectNulls isAnimationActive={false} />
                   ))}
-                  {series.length > 1 && <ChartLegend itemSorter={(item) => series.findIndex((s) => s.key === item.dataKey)} content={<ChartLegendContent />} />}
+                  {visible.length > 1 && <ChartLegend itemSorter={(item) => visible.findIndex((s) => s.key === item.dataKey)} content={<ChartLegendContent />} />}
                 </LineChart>
               )}
             </ChartContainer>
@@ -119,33 +141,41 @@ function Axes({ tick, format }: { tick: (t: number) => string; format: (v: numbe
   return (
     <>
       <CartesianGrid vertical={false} strokeDasharray="2 4" />
-      <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']} scale="time" tickFormatter={tick} tickLine={false} axisLine={false} minTickGap={48} tickMargin={6} />
-      <YAxis tickFormatter={format} tickLine={false} axisLine={false} width={64} tickMargin={4} />
+      <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']} scale="time" tickFormatter={tick} tick={tickStyle} tickLine={false} axisLine={false} minTickGap={56} tickMargin={6} />
+      <YAxis tickFormatter={format} tick={tickStyle} tickLine={false} axisLine={false} width={64} tickMargin={4} />
     </>
   )
 }
 
-/** Values lead (strong), series names follow (muted), keyed by a short stroke. */
-function tooltipFormatter(config: ChartConfig, format: (v: number) => string) {
-  return (value: unknown, name: unknown) => (
-    <div className="flex w-full items-center justify-between gap-4">
-      <span className="text-muted-foreground">{config[String(name)]?.label ?? String(name)}</span>
-      <span className="num font-medium text-foreground">{format(Number(value))}</span>
+/**
+ * Values lead (strong), series names follow (muted), keyed by a short stroke. With a single series the
+ * shadcn tooltip nests the label into the row, so the date is rendered here instead.
+ */
+function tooltipFormatter(config: ChartConfig, format: (v: number) => string, single: boolean) {
+  return (value: unknown, name: unknown, item: { payload?: { t?: number } }) => (
+    <div className="flex w-full flex-col gap-0.5">
+      {single && item?.payload?.t != null && <span className="text-muted-foreground">{fullDate(item.payload.t)}</span>}
+      <div className="flex w-full items-center justify-between gap-4">
+        <span className="text-muted-foreground">{config[String(name)]?.label ?? String(name)}</span>
+        <span className="num font-medium text-foreground">{format(Number(value))}</span>
+      </div>
     </div>
   )
 }
 
-function DataTableView({ data, series, format, tick, height }: { data: Point[]; series: Series[]; format: (v: number) => string; tick: (t: number) => string; height: number }) {
+export function DataTableView({ data, series, format, height, xLabel = 'Date', x = fullDate }: {
+  data: Point[]; series: Series[]; format: (v: number) => string; height: number; xLabel?: string; x?: (t: number) => string
+}) {
   return (
     <div style={{ height }} className="overflow-auto">
       <table className="w-full text-xs">
         <thead className="sticky top-0 bg-card text-[11px] text-muted-foreground">
-          <tr><th className="px-2 py-1 text-left font-medium">Date</th>{series.map((s) => <th key={s.key} className="px-2 py-1 text-right font-medium">{s.label}</th>)}</tr>
+          <tr><th className="px-2 py-1 text-left font-medium">{xLabel}</th>{series.map((s) => <th key={s.key} className="px-2 py-1 text-right font-medium">{s.label}</th>)}</tr>
         </thead>
         <tbody className="num">
           {[...data].reverse().map((point) => (
             <tr key={point.t} className="border-t">
-              <td className="px-2 py-1 text-muted-foreground">{tick(point.t)}</td>
+              <td className="px-2 py-1 text-muted-foreground">{x(point.t)}</td>
               {series.map((s) => <td key={s.key} className="px-2 py-1 text-right">{point[s.key] == null ? '—' : format(point[s.key] as number)}</td>)}
             </tr>
           ))}

@@ -1,9 +1,10 @@
 import { ExternalLink } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { formatUnits, isHex, parseAbi, type Address } from 'viem'
+import { vaultV2Abi } from '@morpho-org/blue-sdk-viem'
+import { decodeAbiParameters, formatUnits, isAddress, isHex, parseAbi, toFunctionSelector, zeroAddress, type Address } from 'viem'
 import { useReadContracts } from 'wagmi'
-import { RangeToggle, TimeSeriesChart, type Point } from '@/components/charts/TimeSeriesChart'
+import { maxOf, percentAxis, RangeToggle, TimeSeriesChart, type Point } from '@/components/charts/TimeSeriesChart'
 import { Param } from '@/components/blue/MarketInsights'
 import { AddressLink, Section } from '@/components/data/display'
 import { Badge } from '@/components/ui/badge'
@@ -29,7 +30,7 @@ export function VaultHistory({ chainId, vault, version, asset }: { chainId: numb
     <Section title="History" actions={<RangeToggle value={lookback} onChange={setLookback} />}>
       <div className="grid gap-3 xl:grid-cols-2 [&>*]:min-w-0">
         <TimeSeriesChart title="Realized APY (net of fees)" data={points} lookback={lookback} loading={history.isFetching}
-          series={[{ key: 'apy', label: 'APY', slot: 1 }]} format={(v) => fmt.pct(v)} axisFormat={(v) => fmt.pct(v, 1)} />
+          series={[{ key: 'apy', label: 'APY', slot: 1 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis(maxOf(points, ['apy']))} />
         <TimeSeriesChart title={`Deposits & liquidity (${symbol})`} data={points} lookback={lookback} loading={history.isFetching}
           series={[{ key: 'tvl', label: 'Total deposits', slot: 1 }, { key: 'liquidity', label: 'Withdrawable', slot: 2 }]}
           format={(v) => fmt.num(v)} axisFormat={(v) => fmt.num(v, 1)} />
@@ -40,25 +41,68 @@ export function VaultHistory({ chainId, vault, version, asset }: { chainId: numb
 
 const metaMorphoAbi = parseAbi(['function timelock() view returns (uint256)', 'function skimRecipient() view returns (address)'])
 
-const duration = (seconds: number) => (seconds >= 86_400 ? `${(seconds / 86_400).toFixed(seconds % 86_400 ? 1 : 0)} days` : `${(seconds / 3600).toFixed(1)} hours`)
+const SECONDS_PER_YEAR = 31_536_000n
+/** Vault V2 charges its management fee per second (WAD); annualize it for display. */
+export const annualManagementFee = (perSecondWad: bigint | null | undefined) => (perSecondWad == null ? null : perSecondWad * SECONDS_PER_YEAR)
+
+/** Curator functions whose Vault V2 timelock is worth surfacing, in display order. */
+const v2TimelockedFunctions = [
+  ['Increase absolute cap', 'increaseAbsoluteCap(bytes,uint256)'],
+  ['Increase relative cap', 'increaseRelativeCap(bytes,uint256)'],
+  ['Add adapter', 'addAdapter(address)'],
+  ['Set allocator', 'setIsAllocator(address,bool)'],
+  ['Performance fee', 'setPerformanceFee(uint256)'],
+  ['Management fee', 'setManagementFee(uint256)'],
+  ['Force-deallocate penalty', 'setForceDeallocatePenalty(address,uint256)'],
+  ['Increase timelock', 'increaseTimelock(bytes4,uint256)'],
+] as const
+
+const duration = (seconds: number) => (seconds === 0 ? 'none'
+  : seconds >= 86_400 ? `${(seconds / 86_400).toFixed(seconds % 86_400 ? 1 : 0)} days`
+  : seconds >= 3600 ? `${(seconds / 3600).toFixed(1)} hours` : `${Math.round(seconds / 60)} min`)
+
+export function useVaultFees(chainId: number, vault: Address, version: VaultVersion | undefined) {
+  const reads = useReadContracts({
+    contracts: version === 'v2' ? [
+      { chainId, address: vault, abi: vaultV2Abi, functionName: 'performanceFee' },
+      { chainId, address: vault, abi: vaultV2Abi, functionName: 'managementFee' },
+      { chainId, address: vault, abi: vaultV2Abi, functionName: 'performanceFeeRecipient' },
+      { chainId, address: vault, abi: vaultV2Abi, functionName: 'managementFeeRecipient' },
+    ] : [],
+    query: { enabled: version === 'v2', staleTime: 5 * 60_000 },
+  })
+  const at = <T,>(i: number) => (reads.data?.[i]?.status === 'success' ? (reads.data[i]!.result as T) : undefined)
+  return {
+    performanceFee: at<bigint>(0),
+    managementFeeAnnual: annualManagementFee(at<bigint>(1)),
+    performanceFeeRecipient: at<Address>(2),
+    managementFeeRecipient: at<Address>(3),
+  }
+}
 
 export function VaultGovernance({ chainId, vault, meta, asset }: { chainId: number; vault: Address; meta?: ApiVault; asset?: TokenMeta }) {
   const version = meta?.version
   const curator = useCuratorDetails(chainId, meta?.curator)
   const pending = usePendingGovernance(version, chainId, vault)
-  const onchain = useReadContracts({
-    contracts: version === 'v1' ? [
-      { chainId, address: vault, abi: metaMorphoAbi, functionName: 'timelock' },
-      { chainId, address: vault, abi: metaMorphoAbi, functionName: 'skimRecipient' },
-    ] : [],
+  const fees = useVaultFees(chainId, vault, version)
+  const v1Timelock = useReadContracts({
+    contracts: version === 'v1' ? [{ chainId, address: vault, abi: metaMorphoAbi, functionName: 'timelock' } as const] : [],
     query: { enabled: version === 'v1', staleTime: 5 * 60_000 },
   })
-  const timelock = onchain.data?.[0]?.status === 'success' ? Number(onchain.data[0].result) : undefined
-  const role = (address: Address | null | undefined) => (address ? <AddressLink chainId={chainId} address={address} /> : '—')
+  const v2Timelocks = useReadContracts({
+    contracts: version === 'v2'
+      ? v2TimelockedFunctions.map(([, signature]) => ({ chainId, address: vault, abi: vaultV2Abi, functionName: 'timelock', args: [toFunctionSelector(`function ${signature}`)] } as const))
+      : [],
+    query: { enabled: version === 'v2', staleTime: 5 * 60_000 },
+  })
+  const timelocks = (version === 'v1' ? v1Timelock.data : v2Timelocks.data)?.map((r) => (r.status === 'success' ? Number(r.result) : undefined)) ?? []
+  const role = (address: Address | null | undefined) => (address && address !== zeroAddress ? <AddressLink chainId={chainId} address={address} /> : '—')
+  const performanceFee = version === 'v2' ? fees.performanceFee ?? meta?.performanceFee : meta?.performanceFee
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+    <div className="space-y-4">
       <Section title="Curator & roles">
+        <div className="grid items-start gap-2 lg:grid-cols-2 [&>*]:min-w-0">
         <div className="rounded-md border bg-card px-3 py-1">
           {curator.data && (
             <div className="flex items-center justify-between gap-3 border-b border-dashed py-2 text-xs">
@@ -78,16 +122,26 @@ export function VaultGovernance({ chainId, vault, meta, asset }: { chainId: numb
           <Param label="Owner" value={role(meta?.owner)} />
           <Param label="Curator" value={role(meta?.curator)} />
           {version === 'v1' && <Param label="Guardian" value={role(meta?.guardian)} hint="Can revoke pending timelocked changes" />}
-          <Param label="Performance fee" value={`${fmt.wadPct(meta?.performanceFee ?? 0n, 1)}`} />
-          <Param label="Fee recipient" value={role(meta?.performanceFeeRecipient)} />
-          {version === 'v2' && <Param label="Management fee" value={fmt.wadPct(meta?.managementFee ?? 0n, 2)} />}
-          {version === 'v1' && <Param label="Timelock" value={timelock == null ? '—' : duration(timelock)} hint="Delay before cap increases, market additions and role changes take effect" />}
-          {version === 'v2' && <Param label="Timelock" value="Per function (Vault V2)" />}
+          <Param label="Performance fee" value={fmt.wadPct(performanceFee ?? 0n, 1)} hint="Share of generated interest" />
+          <Param label="Performance fee recipient" value={role(version === 'v2' ? fees.performanceFeeRecipient : meta?.performanceFeeRecipient)} />
+          {version === 'v2' && <Param label="Management fee" value={`${fmt.wadPct(fees.managementFeeAnnual ?? annualManagementFee(meta?.managementFee) ?? 0n, 2)} / yr`} hint="Charged per second on total assets; shown annualized" />}
+          {version === 'v2' && <Param label="Management fee recipient" value={role(fees.managementFeeRecipient)} />}
+          {version === 'v1' && <Param label="Timelock" value={timelocks[0] == null ? '—' : duration(timelocks[0])} hint="Delay before cap increases, market additions and role changes take effect" />}
+        </div>
+        {version === 'v2' && (
+          <div className="rounded-md border bg-card px-3 py-1">
+            <p className="pt-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Timelocks</p>
+            {v2TimelockedFunctions.map(([label], i) => (
+              <Param key={label} label={label} value={timelocks[i] == null ? '—' : duration(timelocks[i]!)} />
+            ))}
+          </div>
+        )}
         </div>
       </Section>
       <Section title="Pending governance">
         <div className="overflow-hidden rounded-md border bg-card">
           {pending.isLoading ? <p className="p-3 text-xs text-muted-foreground">Loading…</p>
+            : pending.isError ? <p className="p-3 text-xs text-destructive">Could not load pending governance actions; they may exist. Retry later or check the vault on-chain.</p>
             : !pending.data?.length ? <p className="p-3 text-xs text-muted-foreground">No pending timelocked actions.</p>
             : (
               <Table className="text-xs">
@@ -100,8 +154,8 @@ export function VaultGovernance({ chainId, vault, meta, asset }: { chainId: numb
                   {pending.data.map((action, i) => (
                     <TableRow key={`${action.submitted_transaction_hash}-${i}`} className="hover:bg-transparent">
                       <TableCell className="px-3"><Badge variant="outline" className="h-5 font-mono text-[10px]">{action.action_type}</Badge></TableCell>
-                      <TableCell className="px-3"><GovernanceDetails chainId={chainId} action={action} asset={asset} /></TableCell>
-                      <TableCell className="num px-3 text-muted-foreground">{executable(action.executable_at_timestamp)}</TableCell>
+                      <TableCell className="px-3 whitespace-normal break-words"><GovernanceDetails chainId={chainId} action={action} asset={asset} /></TableCell>
+                      <TableCell className="num px-3 whitespace-nowrap text-muted-foreground">{executable(action.executable_at_timestamp)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -120,19 +174,42 @@ function executable(timestamp: number | null | undefined) {
   return `in ${duration(delta)}`
 }
 
+/** Vault V2 cap ids: abi.encode(tag, adapter-or-token[, marketParams]). */
+function decodeIdData(data: string): { tag: string; target?: Address } | null {
+  if (!isHex(data)) return null
+  try {
+    const [tag] = decodeAbiParameters([{ type: 'string' }], data)
+    const [, target] = decodeAbiParameters([{ type: 'string' }, { type: 'address' }], data)
+    return { tag, target }
+  } catch {
+    return null
+  }
+}
+
 /** Renders the parameters the Read API returns for a pending action; market ids link to the market page. */
 function GovernanceDetails({ chainId, action, asset }: { chainId: number; action: GovernanceAction; asset?: TokenMeta }) {
   const entries = Object.entries(action.parameters ?? {})
   if (entries.length === 0) return <span className="text-muted-foreground">—</span>
   return (
     <span className="flex flex-col gap-0.5">
-      {entries.slice(0, 3).map(([key, value]) => {
+      {entries.map(([key, value]) => {
         const text = String(value)
+        const label = key.replace(/_wad$/, '').replace(/_/g, ' ')
         let rendered: ReactNode = <span className="font-mono">{text.length > 24 ? `${text.slice(0, 10)}…${text.slice(-6)}` : text}</span>
-        if (key === 'market_id' && isHex(text)) rendered = <Link to={`/markets/${chainId}/${text}`} className="font-mono text-primary hover:underline">{text.slice(0, 10)}…</Link>
-        else if (/cap|assets|amount/.test(key) && /^\d+$/.test(text) && asset) rendered = <span className="num">{fmt.amount(BigInt(text), asset.decimals)} {asset.symbol}</span>
-        else if (/fee|rate/.test(key) && /^\d+$/.test(text)) rendered = <span className="num">{fmt.wadPct(BigInt(text), 2)}</span>
-        return <span key={key}><span className="text-muted-foreground">{key.replace(/_/g, ' ')}: </span>{rendered}</span>
+        if (key === 'market_id' && isHex(text)) {
+          rendered = <Link to={`/markets/${chainId}/${text}`} className="font-mono text-primary hover:underline">{text.slice(0, 10)}…</Link>
+        } else if (key === 'id_data') {
+          const id = decodeIdData(text)
+          if (id) rendered = <span>{id.tag}{id.target && <> · <AddressLink chainId={chainId} address={id.target} /></>}</span>
+        } else if (/_wad$/.test(key) && /^\d+$/.test(text)) {
+          // WAD-scaled ratios: relative caps, fees, penalties.
+          rendered = <span className="num">{fmt.wadPct(BigInt(text), 2)}</span>
+        } else if (/cap|assets|amount/.test(key) && /^\d+$/.test(text) && asset) {
+          rendered = <span className="num">{fmt.amount(BigInt(text), asset.decimals)} {asset.symbol}</span>
+        } else if (isAddress(text)) {
+          rendered = <AddressLink chainId={chainId} address={text} />
+        }
+        return <span key={key}><span className="text-muted-foreground">{label}: </span>{rendered}</span>
       })}
     </span>
   )

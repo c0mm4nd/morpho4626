@@ -7,7 +7,7 @@ import {
 } from '@/components/data/display'
 import { VaultActionPanel } from '@/components/vault/VaultActionPanel'
 import { VaultAllocations } from '@/components/vault/VaultAllocations'
-import { VaultGovernance, VaultHistory, VaultWithdrawals } from '@/components/vault/VaultInsights'
+import { useVaultFees, VaultGovernance, VaultHistory, VaultWithdrawals } from '@/components/vault/VaultInsights'
 import { Param } from '@/components/blue/MarketInsights'
 import { formatPrice } from '@/components/blue/MarketActionPanel'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -28,6 +28,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
   const vault = (isAddress(params.address ?? '') ? params.address : '0x0000000000000000000000000000000000000000') as Address
   const detail = useVaultDetail(chainId, vault)
   const { assetToken, assetPrice, meta } = detail
+  const fees = useVaultFees(chainId, vault, detail.version)
 
   if (detail.error) return <Alert variant="destructive"><AlertDescription>{detail.error.message}</AlertDescription></Alert>
 
@@ -66,8 +67,8 @@ function VaultDetailView({ chainId }: { chainId: number }) {
         <Stat label="APY 30d" value={<Apy value={detail.apy?.thirty_days} />} />
         <Stat
           label="Fees"
-          value={fmt.wadPct(meta?.performanceFee ?? 0n, 0)}
-          sub={meta?.managementFee ? `+ ${fmt.wadPct(meta.managementFee, 2)} mgmt` : 'performance'}
+          value={fmt.wadPct(fees.performanceFee ?? meta?.performanceFee ?? 0n, 0)}
+          sub={fees.managementFeeAnnual ? `+ ${fmt.wadPct(fees.managementFeeAnnual, 2)}/yr mgmt` : 'performance'}
         />
       </StatGrid>
 
@@ -85,8 +86,8 @@ function VaultDetailView({ chainId }: { chainId: number }) {
               <div className="grid gap-x-6 rounded-md border bg-card px-3 py-1 sm:grid-cols-2">
                 <Param label="Asset" value={detail.asset && <AddressLink chainId={chainId} address={detail.asset} label={assetToken?.symbol ?? undefined} />} />
                 <Param label="Share token" value={detail.symbol} />
-                <Param label="Share price" value={detail.totalSupply && detail.totalAssets != null && detail.shareDecimals != null && assetToken
-                  ? `${formatPrice(Number(formatUnits(detail.totalAssets, assetToken.decimals)) / Number(formatUnits(detail.totalSupply, detail.shareDecimals)))} ${assetToken.symbol ?? ''}`
+                <Param label="Share price" hint="convertToAssets(1 share)" value={detail.sharePrice != null && assetToken
+                  ? `${formatPrice(Number(formatUnits(detail.sharePrice, assetToken.decimals)))} ${assetToken.symbol ?? ''}`
                   : '—'} />
                 <Param label="Total shares" value={detail.totalSupply != null ? fmt.amount(detail.totalSupply, detail.shareDecimals) : '—'} />
                 <Param label="Version" value={detail.version === 'v2' ? 'Vault V2' : detail.version === 'v1' ? 'MetaMorpho V1' : 'Unlisted'} />

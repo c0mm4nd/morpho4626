@@ -1,8 +1,8 @@
 import { MarketUtils, MathLib, type Market } from '@morpho-org/blue-sdk'
 import { useMemo, useState, type ReactNode } from 'react'
-import { formatUnits, type Hex } from 'viem'
+import { formatUnits, zeroAddress, type Hex } from 'viem'
 import { IrmCurve } from '@/components/charts/IrmCurve'
-import { RangeToggle, TimeSeriesChart, type Point } from '@/components/charts/TimeSeriesChart'
+import { maxOf, percentAxis, RangeToggle, TimeSeriesChart, type Point } from '@/components/charts/TimeSeriesChart'
 import { AddressLink, Section } from '@/components/data/display'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -45,7 +45,7 @@ export function MarketHistory({ chainId, marketId, tokens }: { chainId: number; 
         <TimeSeriesChart title={`Total supply & borrow (${symbol})`} data={points} lookback={lookback} loading={history.isFetching}
           series={[{ key: 'supply', label: 'Supply', slot: 1 }, { key: 'borrow', label: 'Borrow', slot: 2 }]} format={amount} axisFormat={(v) => fmt.num(v, 1)} />
         <TimeSeriesChart title="Supply & borrow APY" data={points} lookback={lookback} loading={history.isFetching}
-          series={[{ key: 'supplyApy', label: 'Supply APY', slot: 1 }, { key: 'borrowApy', label: 'Borrow APY', slot: 2 }]} format={(v) => fmt.pct(v)} axisFormat={(v) => fmt.pct(v, 1)} />
+          series={[{ key: 'supplyApy', label: 'Supply APY', slot: 1 }, { key: 'borrowApy', label: 'Borrow APY', slot: 2 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis(maxOf(points, ['supplyApy', 'borrowApy']))} />
         <TimeSeriesChart title="Utilization" kind="area" data={points} lookback={lookback} loading={history.isFetching}
           series={[{ key: 'utilization', label: 'Utilization', slot: 1 }]} format={(v) => fmt.pct(v, 1)} axisFormat={(v) => fmt.pct(v, 0)} className="xl:col-span-2" height={160} />
       </div>
@@ -113,7 +113,7 @@ export function MarketRisk({ chainId, marketId, market, tokens }: { chainId: num
         <div className="rounded-md border bg-card px-3 py-1">
           <Param label="Available now" value={loan(liquidity.data?.market_liquidity ?? market.liquidity)} />
           <Param label="Reallocatable (public allocator)" value={loan(liquidity.data?.reallocatable_liquidity)} hint="Extra liquidity vaults can move into this market on demand" />
-          <Param label="Borrow to reach 90% target" value={loan(liquidity.data?.borrow_amount_to_target_utilization ?? undefined)} />
+          {market.params.irm !== zeroAddress && <Param label="Borrow to reach 90% target" value={loan(liquidity.data?.borrow_amount_to_target_utilization ?? undefined)} />}
           <Param label="Total supply" value={loan(market.totalSupplyAssets)} />
           <Param label="Total borrow" value={loan(market.totalBorrowAssets)} />
         </div>
@@ -130,6 +130,9 @@ export function MarketRisk({ chainId, marketId, market, tokens }: { chainId: num
 
 export function MarketOracle({ chainId, market, tokens }: { chainId: number; market: Market; tokens: Tokens }) {
   const { detail, isLoading } = useOracleDetail(chainId, market.params.oracle)
+  if (market.params.oracle === zeroAddress) {
+    return <div className="rounded-md border bg-card px-3 py-1"><Param label="Oracle" value="None (idle market: no collateral, no borrowing)" /></div>
+  }
   const now = Date.now() / 1000
   return (
     <div className="space-y-4">
@@ -166,8 +169,13 @@ export function MarketOracle({ chainId, market, tokens }: { chainId: number; mar
                 <TableRow key={vault.role} className="hover:bg-transparent">
                   <TableCell className="px-3 text-muted-foreground">{vault.role}</TableCell>
                   <TableCell className="px-3">ERC-4626 {vault.symbol ?? ''} conversion</TableCell>
-                  <TableCell className="px-3 text-right">sample {vault.sample?.toString() ?? '—'}</TableCell>
-                  <TableCell className="px-3 text-right">live</TableCell>
+                  <TableCell className="px-3 text-right" title={`convertToAssets(${vault.sample?.toString() ?? '?'})`}>
+                    {/* Raw on-chain integers: share and asset decimals can differ, so no ratio is implied. */}
+                    {vault.converted != null && vault.sample != null
+                      ? <span className="font-mono text-[11px]">{vault.sample.toString()} → {vault.converted.toString()}</span>
+                      : '—'}
+                  </TableCell>
+                  <TableCell className="px-3 text-right">on read</TableCell>
                   <TableCell className="px-3"><AddressLink chainId={chainId} address={vault.address} /></TableCell>
                 </TableRow>
               ))}
@@ -183,6 +191,9 @@ export function MarketOracle({ chainId, market, tokens }: { chainId: number; mar
 }
 
 export function MarketIrm({ chainId, market }: { chainId: number; market: Market }) {
+  if (market.params.irm === zeroAddress) {
+    return <div className="rounded-md border bg-card px-3 py-1"><Param label="IRM" value="None (idle market: supply earns no interest)" /></div>
+  }
   return (
     <div className="space-y-3">
       <div className="rounded-md border bg-card p-2"><IrmCurve market={market} /></div>

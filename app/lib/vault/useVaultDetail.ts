@@ -36,6 +36,11 @@ export function useVaultDetail(chainId: number, vault: Address) {
     query: { enabled: !!user && !!asset },
   })
   const shares = userReads.data?.[0]?.result as bigint | undefined
+  // ERC-4626 conversion of exactly one share: includes accrued-but-unminted fees, unlike totalAssets/totalSupply.
+  const oneShare = useReadContracts({
+    contracts: shareDecimals != null ? [{ chainId, address: vault, abi: erc4626Abi, functionName: 'convertToAssets', args: [10n ** BigInt(shareDecimals)] }] : [],
+    query: { enabled: shareDecimals != null, refetchInterval: 60_000 },
+  })
   const sharesToAssets = useReadContracts({
     contracts: shares != null ? [{ chainId, address: vault, abi: erc4626Abi, functionName: 'convertToAssets', args: [shares] }] : [],
     query: { enabled: shares != null },
@@ -81,6 +86,7 @@ export function useVaultDetail(chainId: number, vault: Address) {
     assetToken,
     assetPrice: lookup(prices, asset),
     shareDecimals,
+    sharePrice: oneShare.data?.[0]?.result as bigint | undefined,
     totalAssets: base.data?.[1]?.result as bigint | undefined,
     totalSupply: base.data?.[2]?.result as bigint | undefined,
     liquidity,
