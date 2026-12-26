@@ -66,7 +66,7 @@ const marketColumns: Columns<MarketPositionRow> = [
   }),
   mcol.accessor((row) => Number(row.position.ltv ?? 0n), {
     id: 'ltv', header: 'LTV', sortFn: 'basic', meta: { align: 'right' },
-    cell: ({ row }) => row.original.position.borrowShares === 0n ? '—' : fmt.wadPct(row.original.position.ltv),
+    cell: ({ row }) => row.original.position.borrowShares === 0n ? '—' : fmt.ltv(row.original.position.ltv, row.original.position.market.params.lltv),
   }),
   mcol.accessor((row) => (row.position.borrowShares === 0n ? Number.MAX_SAFE_INTEGER : Number(row.position.healthFactor ?? 0n)), {
     id: 'hf', header: 'Health', sortFn: 'basic', meta: { align: 'right' },

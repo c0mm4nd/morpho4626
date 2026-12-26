@@ -94,3 +94,24 @@ describe('repay buffer rounding', () => {
     }
   })
 })
+
+describe('preview near the liquidation line', () => {
+  it('flags the last basis points of margin as a change and shows them', async () => {
+    const { positionRows } = await import('@/components/blue/MarketActionPanel')
+    const lltv = 915000000000000000n
+    const params915 = new MarketParams({ ...params, lltv })
+    const market = new Market({
+      params: params915, price: 10n ** 36n, fee: 0n, lastUpdate: 1n,
+      totalSupplyAssets: 10_000_000n, totalSupplyShares: 10_000_000_000_000n, totalBorrowAssets: 915_000n, totalBorrowShares: 915_000_000_000n,
+    })
+    const before = new AccrualPosition({ user, collateral: 1_000_000n, borrowShares: 914_960_000_000n, supplyShares: 0n }, market)
+    const after = new AccrualPosition({ user, collateral: 1_000_000n, borrowShares: 915_000_000_000n, supplyShares: 0n }, market)
+    const detail = { loan: { address: params.loanToken, symbol: 'USDC', decimals: 6, logo_uri: undefined }, collateral: { address: params.collateralToken, symbol: 'X', decimals: 6, logo_uri: undefined } }
+    const rows = positionRows(detail as never, before, after)
+    const ltv = rows.find((r) => r.label === 'LTV / LLTV')!
+    expect(ltv.changed).toBe(true)
+    expect(ltv.before).toBe('91.496% / 91.5%')
+    expect(ltv.after).toBe('91.500% / 91.5%')
+    expect(rows.find((r) => r.label === 'Health factor')!.changed).toBe(true)
+  })
+})

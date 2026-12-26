@@ -106,5 +106,5 @@ export function useVaultRows(chainId: number) {
       curatorInfo: vault.curator ? curators.get(`${chainId}:${vault.curator.toLowerCase()}`) : undefined,
     }
   }), [chainId, listed.data, totals, apys, tokens, prices, curators])
-  return { rows, isLoading: listed.isLoading || totals.isLoading, error: listed.error, apyLoaded: apys.loaded, total: vaults.length }
+  return { rows, isLoading: listed.isLoading || totals.isLoading, error: listed.error, partialError: listed.partialError, apyLoaded: apys.loaded, total: vaults.length }
 }

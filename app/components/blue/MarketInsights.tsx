@@ -25,7 +25,7 @@ export function Param({ label, value, hint }: { label: string; value: ReactNode;
   )
 }
 
-export function MarketHistory({ chainId, marketId, tokens }: { chainId: number; marketId: Hex; tokens: Tokens }) {
+export function MarketHistory({ chainId, marketId, tokens, idle = false }: { chainId: number; marketId: Hex; tokens: Tokens; idle?: boolean }) {
   const [lookback, setLookback] = useState<HistoryLookback>('thirty_days')
   const history = useMarketHistory(chainId, marketId, lookback)
   const decimals = tokens.loan?.decimals ?? 18
@@ -43,12 +43,12 @@ export function MarketHistory({ chainId, marketId, tokens }: { chainId: number; 
   return (
     <Section title="History" actions={<RangeToggle value={lookback} onChange={setLookback} />}>
       <div className="grid gap-3 xl:grid-cols-2 [&>*]:min-w-0">
-        <TimeSeriesChart title={`Total supply & borrow (${symbol})`} data={points} lookback={lookback} loading={history.isFetching}
+        <TimeSeriesChart title={`Total supply & borrow (${symbol})`} data={points} lookback={lookback} loading={history.isFetching} error={history.stateError}
           series={[{ key: 'supply', label: 'Supply', slot: 1 }, { key: 'borrow', label: 'Borrow', slot: 2 }]} format={amount} axisFormat={(v) => fmt.num(v, 1)} />
-        <TimeSeriesChart title="Supply & borrow APY" data={points} lookback={lookback} loading={history.isFetching}
-          series={[{ key: 'supplyApy', label: 'Supply APY', slot: 1 }, { key: 'borrowApy', label: 'Borrow APY', slot: 2 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis(maxOf(points, ['supplyApy', 'borrowApy']))} />
-        <TimeSeriesChart title="Utilization" kind="area" data={points} lookback={lookback} loading={history.isFetching}
-          series={[{ key: 'utilization', label: 'Utilization', slot: 1 }]} format={(v) => fmt.pct(v, 1)} axisFormat={(v) => fmt.pct(v, 0)} className="xl:col-span-2" height={160} />
+        {!idle && <TimeSeriesChart title="Supply & borrow APY" data={points} lookback={lookback} loading={history.isFetching} error={history.apyError}
+          series={[{ key: 'supplyApy', label: 'Supply APY', slot: 1 }, { key: 'borrowApy', label: 'Borrow APY', slot: 2 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis(maxOf(points, ['supplyApy', 'borrowApy']))} />}
+        {!idle && <TimeSeriesChart title="Utilization" kind="area" data={points} lookback={lookback} loading={history.isFetching} error={history.stateError}
+          series={[{ key: 'utilization', label: 'Utilization', slot: 1 }]} format={(v) => fmt.pct(v, 1)} axisFormat={(v) => fmt.pct(v, 0)} className="xl:col-span-2" height={160} />}
       </div>
     </Section>
   )

@@ -56,7 +56,7 @@ const fullDate = (t: number) => new Date(t * 1000).toLocaleString(undefined, { y
 export function percentAxis(max: number) {
   // One significant digit more than the magnitude of the largest value, as a percentage (5.5% → 1 decimal).
   const pct = max * 100
-  const digits = pct > 0 ? Math.min(6, Math.max(1, Math.ceil(-Math.log10(pct)) + 1)) : 1
+  const digits = pct > 0 ? Math.min(12, Math.max(1, Math.ceil(-Math.log10(pct)) + 1)) : 1
   return (v: number) => fmt.pct(v, digits)
 }
 
@@ -67,7 +67,7 @@ export const tickStyle = { fill: 'var(--muted-foreground)', fontSize: 11 }
 
 /** Line (rates) or area (single magnitude) over time with a crosshair tooltip and a data-table view. */
 export function TimeSeriesChart({
-  title, data, series, format, axisFormat = format, lookback, kind = 'line', loading, className, height = 200,
+  title, data, series, format, axisFormat = format, lookback, kind = 'line', loading, error, className, height = 200,
 }: {
   title: string
   data: Point[] | undefined
@@ -78,6 +78,8 @@ export function TimeSeriesChart({
   lookback: HistoryLookback
   kind?: 'line' | 'area'
   loading?: boolean
+  /** The request behind this chart failed: say so instead of "no history". */
+  error?: boolean
   className?: string
   height?: number
 }) {
@@ -101,6 +103,7 @@ export function TimeSeriesChart({
       </div>
       <div className={cn('p-2 transition-opacity', loading && data && 'opacity-50')}>
         {loading && !data ? <Skeleton style={{ height }} className="w-full" />
+          : empty && error ? <div style={{ height }} className="grid place-items-center text-xs text-destructive">Could not load this history; it will retry shortly.</div>
           : empty ? <div style={{ height }} className="grid place-items-center text-xs text-muted-foreground">No history for this range.</div>
           : table ? <DataTableView data={data!} series={visible} format={format} height={height} />
           : (
@@ -144,7 +147,8 @@ function Axes({ tick, format }: { tick: (t: number) => string; format: (v: numbe
     <>
       <CartesianGrid vertical={false} strokeDasharray="2 4" />
       <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']} scale="time" tickFormatter={tick} tick={tickStyle} tickLine={false} axisLine={false} minTickGap={56} tickMargin={6} />
-      <YAxis tickFormatter={format} tick={tickStyle} tickLine={false} axisLine={false} width={64} tickMargin={4} />
+      {/* An all-zero series would otherwise get Recharts' default 0–4 domain (e.g. "400%"). */}
+      <YAxis tickFormatter={format} tick={tickStyle} tickLine={false} axisLine={false} width={64} tickMargin={4} domain={[0, (max: number) => (max > 0 ? max : 1)]} />
     </>
   )
 }

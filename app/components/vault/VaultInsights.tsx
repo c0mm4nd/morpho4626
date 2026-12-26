@@ -30,9 +30,9 @@ export function VaultHistory({ chainId, vault, version, asset }: { chainId: numb
   return (
     <Section title="History" actions={<RangeToggle value={lookback} onChange={setLookback} />}>
       <div className="grid gap-3 xl:grid-cols-2 [&>*]:min-w-0">
-        <TimeSeriesChart title="Realized APY (net of fees)" data={points} lookback={lookback} loading={history.isFetching}
+        <TimeSeriesChart title="Realized APY (net of fees)" data={points} lookback={lookback} loading={history.isFetching} error={history.apyError}
           series={[{ key: 'apy', label: 'APY', slot: 1 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis(maxOf(points, ['apy']))} />
-        <TimeSeriesChart title={`Deposits & liquidity (${symbol})`} data={points} lookback={lookback} loading={history.isFetching}
+        <TimeSeriesChart title={`Deposits & liquidity (${symbol})`} data={points} lookback={lookback} loading={history.isFetching} error={history.stateError}
           series={[{ key: 'tvl', label: 'Total deposits', slot: 1 }, { key: 'liquidity', label: 'Withdrawable', slot: 2 }]}
           format={(v) => fmt.num(v)} axisFormat={(v) => fmt.num(v, 1)} />
       </div>
@@ -137,17 +137,22 @@ export function VaultGovernance({ chainId, vault, meta, asset }: { chainId: numb
           <Param label="Owner" value={role(meta?.owner)} />
           <Param label="Curator" value={role(meta?.curator)} />
           {version === 'v1' && <Param label="Guardian" value={role(meta?.guardian)} hint="Can revoke pending timelocked changes" />}
-          <Param label="Performance fee" value={fmt.wadPct(performanceFee ?? 0n, 1)} hint="Share of generated interest" />
+          <Param label="Performance fee" value={performanceFee == null ? '—' : fmt.wadPct(performanceFee, 1)} hint="Share of generated interest" />
           <Param label="Performance fee recipient" value={role(fees.performanceFeeRecipient)} />
-          {version === 'v2' && <Param label="Management fee" value={`${fmt.wadPct(fees.managementFeeAnnual ?? 0n, 2)} / yr`} hint="Charged per second on total assets; shown annualized" />}
+          {version === 'v2' && <Param label="Management fee" value={fees.managementFeeAnnual == null ? '—' : `${fmt.wadPct(fees.managementFeeAnnual, 2)} / yr`} hint="Charged per second on total assets; shown annualized" />}
           {version === 'v2' && <Param label="Management fee recipient" value={role(fees.managementFeeRecipient)} />}
           {version === 'v1' && <Param label="Timelock" value={timelocks[0] == null ? '—' : duration(timelocks[0])} hint="Delay before cap increases, market additions and role changes take effect" />}
         </div>
         {version === 'v2' && (
           <div className="rounded-md border bg-card px-3 py-1">
             <p className="pt-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Timelocks</p>
-            {v2TimelockedFunctions.map(([label], i) => (
-              <Param key={label} label={label} value={timelocks[i] == null ? '—' : duration(timelocks[i]!)} />
+            {v2TimelockedFunctions.map(([label, signature], i) => (
+              <Param
+                key={label}
+                label={label}
+                // submit() times a decreaseTimelock by the *target* function's current timelock, not its own slot.
+                value={signature.startsWith('decreaseTimelock') ? 'equals the target function’s timelock' : timelocks[i] == null ? '—' : duration(timelocks[i]!)}
+              />
             ))}
           </div>
         )}

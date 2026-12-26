@@ -2,6 +2,7 @@ import type { AccrualPosition } from '@morpho-org/blue-sdk'
 import { ChartNoAxesCombined } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
+import { zeroAddress } from 'viem'
 import { HealthFactor, healthTone, toneClass } from '@/components/data/display'
 import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
 import { Preview, type PreviewRow } from '@/components/tx/Preview'
@@ -29,18 +30,21 @@ const shortLabels: Partial<Record<MarketAction, string>> = { supplyCollateral: '
 
 export function positionRows(detail: Detail, position: AccrualPosition | undefined, next: AccrualPosition | undefined): PreviewRow[] {
   const { loan, collateral } = detail
-  const row = (label: string, read: (p: AccrualPosition) => string, toneFor?: (p: AccrualPosition) => string | undefined): PreviewRow => {
+  // `raw` decides whether a row changed, so a move hidden by display rounding (e.g. LTV 91.496% → 91.500%)
+  // still renders as a change.
+  const row = (label: string, read: (p: AccrualPosition) => string, raw: (p: AccrualPosition) => bigint | null | undefined, toneFor?: (p: AccrualPosition) => string | undefined): PreviewRow => {
     const before = position ? read(position) : '—'
     const after = next ? read(next) : undefined
-    return { label, before, after, changed: after != null && after !== before, tone: next && toneFor ? toneFor(next) : undefined }
+    const changed = !!position && !!next && (after !== before || raw(position) !== raw(next))
+    return { label, before, after, changed, tone: next && toneFor ? toneFor(next) : undefined }
   }
   const hfTone = (p: AccrualPosition) => (p.borrowShares === 0n ? undefined : toneClass[healthTone(p.healthFactor)])
   return [
-    row('Supplied', (p) => `${fmt.exact(p.supplyAssets, loan?.decimals, 4)} ${loan?.symbol ?? ''}`),
-    row('Collateral', (p) => `${fmt.exact(p.collateral, collateral?.decimals, 4)} ${collateral?.symbol ?? ''}`),
-    row('Borrowed', (p) => `${fmt.exact(p.borrowAssets, loan?.decimals, 4)} ${loan?.symbol ?? ''}`),
-    row('LTV / LLTV', (p) => `${fmt.wadPct(p.ltv ?? 0n)} / ${fmt.wadPct(p.market.params.lltv, 1)}`),
-    row('Health factor', (p) => (p.borrowShares === 0n ? '∞' : fmt.wad(p.healthFactor)), hfTone),
+    row('Supplied', (p) => `${fmt.exact(p.supplyAssets, loan?.decimals, 4)} ${loan?.symbol ?? ''}`, (p) => p.supplyAssets),
+    row('Collateral', (p) => `${fmt.exact(p.collateral, collateral?.decimals, 4)} ${collateral?.symbol ?? ''}`, (p) => p.collateral),
+    row('Borrowed', (p) => `${fmt.exact(p.borrowAssets, loan?.decimals, 4)} ${loan?.symbol ?? ''}`, (p) => p.borrowAssets),
+    row('LTV / LLTV', (p) => `${p.borrowShares === 0n ? '0.00%' : fmt.ltv(p.ltv, p.market.params.lltv)} / ${fmt.wadPct(p.market.params.lltv, 1)}`, (p) => p.ltv),
+    row('Health factor', (p) => (p.borrowShares === 0n ? '∞' : fmt.hf(p.healthFactor)), (p) => (p.borrowShares === 0n ? undefined : p.healthFactor), hfTone),
   ]
 }
 
@@ -96,7 +100,8 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
         <Tabs value={mode} onValueChange={(v) => selectMode(v as Mode)}>
           <TabsList className="h-8 w-full">
             <TabsTrigger value="lend" className="text-xs">Lend</TabsTrigger>
-            <TabsTrigger value="borrow" className="text-xs">Borrow</TabsTrigger>
+            {/* Idle markets (no collateral token) can only be supplied to. */}
+            {position?.market.params.collateralToken !== zeroAddress && <TabsTrigger value="borrow" className="text-xs">Borrow</TabsTrigger>}
           </TabsList>
         </Tabs>
       </CardHeader>

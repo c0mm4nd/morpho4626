@@ -114,7 +114,8 @@ export function useVaultDetail(chainId: number, vault: Address) {
     vault,
     meta: resolvedMeta,
     listed: !!meta,
-    listingError: listed.isError,
+    /** listed | checking (requests or retries in flight) | unavailable (a listing failed) | unlisted */
+    listing: meta ? 'listed' as const : listed.isPending ? 'checking' as const : listed.failed.length ? 'unavailable' as const : 'unlisted' as const,
     rolesLoading: roles.isLoading,
     version,
     curator: resolvedMeta?.curator ? curators.get(`${chainId}:${resolvedMeta.curator.toLowerCase()}`) : undefined,

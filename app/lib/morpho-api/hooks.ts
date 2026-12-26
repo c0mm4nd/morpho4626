@@ -3,7 +3,7 @@ import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query
 import { useCallback, useMemo } from 'react'
 import type { Address, Hex } from 'viem'
 import {
-  fetchCurators, fetchListedMarkets, fetchListedVaults, fetchMarketsById, fetchMarketState, fetchToken, fetchTokenPrice,
+  fetchCurators, fetchListedMarkets, fetchListedVaultsByVersion, fetchMarketsById, fetchMarketState, fetchToken, fetchTokenPrice,
   fetchUserBluePositions, fetchUserVaultPositions, fetchVaultAllocations, fetchVaultApy, fetchVaultState,
   type ApiCurator, type ApiMarket, type ApiMarketState, type ApiToken, type ApiVault, type VaultVersion,
 } from './rest'
@@ -116,12 +116,36 @@ export function useTokenPrices(chainId: number, addresses: (Address | undefined)
 
 export const lookup = <T,>(map: Map<string, T>, address: string | undefined) => (address ? map.get(key(address)) : undefined)
 
+/**
+ * V1 and V2 listings as independent queries. `partialError` names a version whose listing failed while the
+ * other loaded, so callers can say the list is incomplete instead of silently dropping vaults.
+ */
 export function useListedVaults(chainId: number) {
-  return useQuery({
-    queryKey: ['morpho-api', 'vaults', chainId],
-    queryFn: ({ signal }) => fetchListedVaults(chainId, signal),
+  const v1 = useQuery({
+    queryKey: ['morpho-api', 'vaults', chainId, 'v1'],
+    queryFn: ({ signal }) => fetchListedVaultsByVersion('v1', chainId, signal),
     staleTime: 10 * minute,
   })
+  const v2 = useQuery({
+    queryKey: ['morpho-api', 'vaults', chainId, 'v2'],
+    queryFn: ({ signal }) => fetchListedVaultsByVersion('v2', chainId, signal),
+    staleTime: 10 * minute,
+  })
+  const data = useMemo(
+    () => (v1.data || v2.data ? [...(v1.data ?? []), ...(v2.data ?? [])] : undefined),
+    [v1.data, v2.data],
+  )
+  const failed = [v1.isError && 'V1', v2.isError && 'V2'].filter(Boolean) as string[]
+  return {
+    data,
+    isLoading: v1.isLoading || v2.isLoading,
+    /** Still resolving (first load or retries) — a vault missing from `data` may yet appear. */
+    isPending: v1.isPending || v2.isPending,
+    isError: v1.isError && v2.isError,
+    error: v1.isError && v2.isError ? v1.error : null,
+    partialError: failed.length === 1 ? `${failed[0]} vault listing is unavailable; the list may be incomplete.` : null,
+    failed,
+  }
 }
 
 export function useVaultApys(chainId: number, vaults: Pick<ApiVault, 'address' | 'version'>[] | undefined) {

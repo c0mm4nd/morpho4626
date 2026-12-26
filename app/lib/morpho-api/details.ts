@@ -26,11 +26,16 @@ export function useMarketHistory(chainId: number, marketId: Hex, lookback: Histo
     staleTime: 5 * minute,
     placeholderData: (previous) => previous,
   })
+  // Placeholder (previous-range) data is only shown while *both* sides are placeholders, so a fresh state
+  // series is never merged with a stale APY series from another range.
+  const mixed = states.isPlaceholderData !== apys.isPlaceholderData
+  const stateData = mixed && states.isPlaceholderData ? undefined : states.data
+  const apyData = mixed && apys.isPlaceholderData ? undefined : apys.data
   const data = useMemo(
-    () => (states.data || apys.data ? mergeMarketHistory(states.data, apys.data) : undefined),
-    [states.data, apys.data],
+    () => (stateData || apyData ? mergeMarketHistory(stateData, apyData) : undefined),
+    [stateData, apyData],
   )
-  return { data, isFetching: states.isFetching || apys.isFetching, isError: states.isError && apys.isError }
+  return { data, isFetching: states.isFetching || apys.isFetching, stateError: states.isError, apyError: apys.isError }
 }
 
 export const useMarketApyAverages = (chainId: number, marketId: Hex) => useQuery({
@@ -66,11 +71,16 @@ export function useVaultHistory(version: VaultVersion | undefined, chainId: numb
     staleTime: 5 * minute,
     placeholderData: (previous) => previous,
   })
+  // Placeholder (previous-range) data is only shown while *both* sides are placeholders, so a fresh state
+  // series is never merged with a stale APY series from another range.
+  const mixed = states.isPlaceholderData !== apys.isPlaceholderData
+  const stateData = mixed && states.isPlaceholderData ? undefined : states.data
+  const apyData = mixed && apys.isPlaceholderData ? undefined : apys.data
   const data = useMemo(
-    () => (states.data || apys.data ? mergeVaultHistory(states.data, apys.data) : undefined),
-    [states.data, apys.data],
+    () => (stateData || apyData ? mergeVaultHistory(stateData, apyData) : undefined),
+    [stateData, apyData],
   )
-  return { data, isFetching: states.isFetching || apys.isFetching, isError: states.isError && apys.isError }
+  return { data, isFetching: states.isFetching || apys.isFetching, stateError: states.isError, apyError: apys.isError }
 }
 
 export const usePendingGovernance = (version: VaultVersion | undefined, chainId: number, vault: Address) => useQuery({

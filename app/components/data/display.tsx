@@ -105,7 +105,7 @@ export function HealthFactor({ value, className }: { value: bigint | null | unde
   const infinite = value != null && value > 10n ** 30n
   return (
     <span className={cn('num font-medium', toneClass[healthTone(value)], className)}>
-      {value == null ? '—' : infinite ? '∞' : fmt.wad(value)}
+      {value == null ? '—' : infinite ? '∞' : fmt.hf(value)}
     </span>
   )
 }

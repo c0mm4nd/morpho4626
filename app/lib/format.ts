@@ -16,11 +16,29 @@ export const fmt = {
     value == null || decimals == null ? dash : format.commas.digits(digits).of(value, decimals),
   /** Ratio given as a JS number (0.05 → 5.00%). */
   // Percentages round half-up (0.19999% → 0.20%) rather than truncate.
-  pct: (value: number | null | undefined, digits = 2) =>
-    value == null || !Number.isFinite(value) ? dash : `${(value * 100).toFixed(digits)}%`,
-  /** Ratio given as a WAD bigint. */
-  wadPct: (value: bigint | null | undefined, digits = 2) =>
-    value == null ? dash : `${Number(formatUnits(value, 16)).toFixed(digits)}%`,
+  pct: (value: number | null | undefined, digits = 2) => {
+    if (value == null || !Number.isFinite(value)) return dash
+    const pct = value * 100
+    // Tiny non-zero rates keep two significant digits instead of collapsing to 0.00%.
+    if (pct !== 0 && Math.abs(pct) < 10 ** -digits) return `${pct.toPrecision(2)}%`
+    return `${pct.toFixed(digits)}%`
+  },
+  /** Ratio given as a WAD bigint, rounded half-up exactly in integer arithmetic (no binary-float midpoints). */
+  wadPct: (value: bigint | null | undefined, digits = 2) => (value == null ? dash : `${roundWad(value, 16, digits, 'half-up')}%`),
+  /**
+   * Loan-to-value: rounded **up**, so a position is never shown safer than it is. Pass `lltv` to get an
+   * extra decimal within one percentage point of liquidation, where the last basis points matter.
+   */
+  ltv: (value: bigint | null | undefined, lltv?: bigint) => {
+    if (value == null) return dash
+    const near = lltv != null && lltv - value < 10_000_000_000_000_000n
+    return `${roundWad(value, 16, near ? 3 : 2, 'up')}%`
+  },
+  /** Health factor: rounded **down**, with an extra decimal close to the 1.0 liquidation line. */
+  hf: (value: bigint | null | undefined) => {
+    if (value == null) return dash
+    return roundWad(value, 18, value < 1_100_000_000_000_000_000n ? 3 : 2, 'down')
+  },
   wad: (value: bigint | null | undefined, digits = 2) =>
     value == null ? dash : format.number.digits(digits).of(Number(formatUnits(value, 18))),
 }
@@ -33,3 +51,16 @@ export const shortAddress = (address: string) => `${address.slice(0, 6)}…${add
 /** Morpho oracle prices are scaled by 1e36 and expressed in loan base units per collateral base unit. */
 export const oraclePrice = (price: bigint | null | undefined, loanDecimals: number | undefined, collateralDecimals: number | undefined) =>
   price == null || loanDecimals == null || collateralDecimals == null ? null : Number(formatUnits(price, 36 + loanDecimals - collateralDecimals))
+
+/** Rounds `value / 10^scale` to `digits` decimals in exact integer arithmetic. */
+export function roundWad(value: bigint, scale: number, digits: number, mode: 'half-up' | 'up' | 'down') {
+  const negative = value < 0n
+  const abs = negative ? -value : value
+  const unit = 10n ** BigInt(Math.max(0, scale - digits))
+  let q = abs / unit
+  const r = abs % unit
+  if (mode === 'half-up' ? r * 2n >= unit : mode === 'up' ? r > 0n && !negative : r > 0n && negative) q += 1n
+  const text = q.toString().padStart(digits + 1, '0')
+  const out = digits > 0 ? `${text.slice(0, -digits)}.${text.slice(-digits)}` : text
+  return negative && q > 0n ? `-${out}` : out
+}

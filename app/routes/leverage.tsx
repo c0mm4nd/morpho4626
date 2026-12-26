@@ -41,22 +41,23 @@ function leverageOf(position: AccrualPosition | undefined) {
 }
 
 function positionCompare(before: AccrualPosition | undefined, after: AccrualPosition | undefined, loan: Token, collateral: Token): PreviewRow[] {
-  const row = (label: string, read: (p: AccrualPosition) => string, tone?: (p: AccrualPosition) => string | undefined): PreviewRow => {
+  // `raw` detects changes that display rounding would hide.
+  const row = (label: string, read: (p: AccrualPosition) => string, raw: (p: AccrualPosition) => bigint | number | null | undefined, tone?: (p: AccrualPosition) => string | undefined): PreviewRow => {
     const b = before ? read(before) : '—'
     const a = after ? read(after) : undefined
-    return { label, before: b, after: a, changed: a != null && a !== b, tone: after && tone ? tone(after) : undefined }
+    return { label, before: b, after: a, changed: a != null && (a !== b || (!!before && raw(before) !== raw(after!))), tone: after && tone ? tone(after) : undefined }
   }
   return [
-    row('Collateral', (p) => `${fmt.exact(p.collateral, collateral.decimals, 4)} ${collateral.symbol}`),
-    row('Debt', (p) => `${fmt.exact(p.borrowAssets, loan.decimals, 4)} ${loan.symbol}`),
+    row('Collateral', (p) => `${fmt.exact(p.collateral, collateral.decimals, 4)} ${collateral.symbol}`, (p) => p.collateral),
+    row('Debt', (p) => `${fmt.exact(p.borrowAssets, loan.decimals, 4)} ${loan.symbol}`, (p) => p.borrowAssets),
     row('Leverage', (p) => {
       const l = leverageOf(p)
       return l == null ? '—' : `${l.toFixed(2)}×`
-    }),
-    row('LTV / LLTV', (p) => `${fmt.wadPct(p.ltv ?? 0n)} / ${fmt.wadPct(p.market.params.lltv, 1)}`),
-    row('Health factor', (p) => (p.borrowShares === 0n ? '∞' : fmt.wad(p.healthFactor)), (p) => (p.borrowShares === 0n ? undefined : toneClass[healthTone(p.healthFactor)])),
-    row('Liquidation price', (p) => (p.borrowShares === 0n ? '—' : formatPrice(oraclePrice(p.liquidationPrice, loan.decimals, collateral.decimals)))),
-    row('Borrow APY', (p) => fmt.pct(p.market.borrowApy)),
+    }, (p) => leverageOf(p)),
+    row('LTV / LLTV', (p) => `${p.borrowShares === 0n ? '0.00%' : fmt.ltv(p.ltv, p.market.params.lltv)} / ${fmt.wadPct(p.market.params.lltv, 1)}`, (p) => p.ltv),
+    row('Health factor', (p) => (p.borrowShares === 0n ? '∞' : fmt.hf(p.healthFactor)), (p) => (p.borrowShares === 0n ? undefined : p.healthFactor), (p) => (p.borrowShares === 0n ? undefined : toneClass[healthTone(p.healthFactor)])),
+    row('Liquidation price', (p) => (p.borrowShares === 0n ? '—' : formatPrice(oraclePrice(p.liquidationPrice, loan.decimals, collateral.decimals))), (p) => p.liquidationPrice),
+    row('Borrow APY', (p) => fmt.pct(p.market.borrowApy), (p) => p.market.borrowApy),
   ]
 }
 

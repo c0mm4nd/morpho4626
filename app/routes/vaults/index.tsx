@@ -63,7 +63,7 @@ const columns: Columns<VaultRow> = [
 export function Vaults() {
   const chainId = useChainId()
   const navigate = useNavigate()
-  const { rows, isLoading, error, apyLoaded, total } = useVaultRows(chainId)
+  const { rows, isLoading, error, partialError, apyLoaded, total } = useVaultRows(chainId)
   const [search, setSearch] = useState('')
   const [asset, setAsset] = useState('all')
   const [version, setVersion] = useState<'all' | 'v1' | 'v2'>('all')
@@ -88,6 +88,7 @@ export function Vaults() {
     <div className="space-y-4">
       <PageHeader title="Vaults" description={`Listed MetaMorpho (V1) and Vault V2 on ${chainName(chainId)}. Deposit to earn curated yield.`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load vaults: {String(error.message)}</AlertDescription></Alert>}
+      {!error && partialError && <Alert><AlertDescription>{partialError}</AlertDescription></Alert>}
       <ListToolbar status={isLoading ? 'Loading…' : apyLoaded < total ? `${filtered.length} vaults · APY ${apyLoaded}/${total}` : `${filtered.length} vaults`}>
         <SearchInput value={search} onChange={setSearch} placeholder="Search vault, curator or asset" />
         <AssetSelect value={asset} onChange={setAsset} options={assetOptions} />

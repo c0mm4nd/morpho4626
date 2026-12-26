@@ -67,7 +67,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
         <Stat label="APY 30d" value={<Apy value={detail.apy?.thirty_days} />} />
         <Stat
           label="Fees"
-          value={fmt.wadPct(fees.performanceFee ?? 0n, 1)}
+          value={fees.performanceFee == null ? '—' : fmt.wadPct(fees.performanceFee, 1)}
           sub={fees.managementFeeAnnual ? `+ ${fmt.wadPct(fees.managementFeeAnnual, 2)}/yr mgmt` : 'performance'}
         />
       </StatGrid>
@@ -90,7 +90,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
                   ? `${formatPrice(Number(formatUnits(detail.sharePrice, assetToken.decimals)))} ${assetToken.symbol ?? ''}`
                   : '—'} />
                 <Param label="Total shares" value={detail.totalSupply != null ? fmt.amount(detail.totalSupply, detail.shareDecimals) : '—'} />
-                <Param label="Version" value={`${detail.version === 'v2' ? 'Vault V2' : detail.version === 'v1' ? 'MetaMorpho V1' : '—'}${detail.listed ? '' : detail.listingError ? ' · listing unavailable' : ' · unlisted'}`} />
+                <Param label="Version" value={`${detail.version === 'v2' ? 'Vault V2' : detail.version === 'v1' ? 'MetaMorpho V1' : '—'}${{ listed: '', checking: ' · checking listing…', unavailable: ' · listing unavailable', unlisted: ' · unlisted' }[detail.listing]}`} />
                 <Param label="Created" value={meta?.createdAt ? new Date(meta.createdAt * 1000).toLocaleDateString() : '—'} />
               </div>
             </Section>

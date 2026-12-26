@@ -123,17 +123,23 @@ export type ApiVault = {
   createdAt: number
 }
 
-export async function fetchListedVaults(chainId: number, signal?: AbortSignal): Promise<ApiVault[]> {
+/** Listed vaults of one version. The list routes ignore `chain_id` when `listed=true`, so filter client-side. */
+export async function fetchListedVaultsByVersion(version: VaultVersion, chainId: number, signal?: AbortSignal): Promise<ApiVault[]> {
   const params = { chain_id: String(chainId), listed: 'true' }
-  const [v1, v2] = await Promise.all([
-    getAll('/v0/vaults-v1', params, vaultV1Schema, signal),
-    getAll('/v0/vaults-v2', params, vaultV2Schema, signal),
+  const vaults = version === 'v1'
+    ? (await getAll('/v0/vaults-v1', params, vaultV1Schema, signal)).map((vault) => toVault('v1', vault))
+    : (await getAll('/v0/vaults-v2', params, vaultV2Schema, signal)).map((vault) => toVault('v2', { ...vault, guardian: null }))
+  return vaults.filter((vault) => vault.chainId === chainId)
+}
+
+/** Both versions; one failing side does not discard the other (only both failing throws). */
+export async function fetchListedVaults(chainId: number, signal?: AbortSignal): Promise<ApiVault[]> {
+  const results = await Promise.allSettled([
+    fetchListedVaultsByVersion('v1', chainId, signal),
+    fetchListedVaultsByVersion('v2', chainId, signal),
   ])
-  // The vault list routes ignore `chain_id` when `listed=true`, so filter client-side.
-  return [
-    ...v1.map((vault) => toVault('v1', vault)),
-    ...v2.map((vault) => toVault('v2', { ...vault, guardian: null })),
-  ].filter((vault) => vault.chainId === chainId)
+  if (results.every((r) => r.status === 'rejected')) throw (results[0] as PromiseRejectedResult).reason
+  return results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
 }
 
 function toVault(version: VaultVersion, vault: z.infer<typeof vaultV1Schema> & { management_fee_wad?: bigint | null; management_fee_recipient?: Address | null }): ApiVault {

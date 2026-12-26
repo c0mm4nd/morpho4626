@@ -5,7 +5,7 @@ import { isSupportedChain } from '@/lib/wagmi'
 import { isHex, zeroAddress, type Hex } from 'viem'
 import { formatPrice, MarketActionPanel, positionRows } from '@/components/blue/MarketActionPanel'
 import {
-  AddressLink, Apy, chainName, PageHeader, Section, Stat, StatGrid, TokenPair, Utilization,
+  AddressLink, Apy, chainName, PageHeader, Section, Stat, StatGrid, TokenLabel, TokenPair, Utilization,
 } from '@/components/data/display'
 import { MarketApyAverages, MarketHistory, MarketIrm, MarketOracle, MarketRisk, Param } from '@/components/blue/MarketInsights'
 import { Preview } from '@/components/tx/Preview'
@@ -47,7 +47,9 @@ function MarketDetailView({ chainId }: { chainId: number }) {
   return (
     <div className="space-y-4">
       <PageHeader
-        title={<TokenPair collateral={collateral} loan={loan} />}
+        title={market && market.params.collateralToken === zeroAddress
+          ? <TokenLabel token={loan} sub="Idle market · supply only, no collateral or borrowing" />
+          : <TokenPair collateral={collateral} loan={loan} />}
         meta={
           <>
             <Badge variant="secondary" className="h-5 text-[11px]">{chainName(chainId)}</Badge>
@@ -85,7 +87,7 @@ function MarketDetailView({ chainId }: { chainId: number }) {
                 </CardContent>
               </Card>
             </Section>
-            <MarketHistory chainId={chainId} marketId={marketId} tokens={tokens} />
+            <MarketHistory chainId={chainId} marketId={marketId} tokens={tokens} idle={market?.params.collateralToken === zeroAddress} />
             <MarketApyAverages chainId={chainId} marketId={marketId} />
             <Section title="Market parameters">
               <Card className="py-0">
@@ -94,7 +96,7 @@ function MarketDetailView({ chainId }: { chainId: number }) {
                   <Param label="Collateral token" value={market && (market.params.collateralToken === zeroAddress ? 'None (idle market)' : <AddressLink chainId={chainId} address={market.params.collateralToken} label={collateral?.symbol ?? undefined} />)} />
                   <Param label="Oracle" value={market && (market.params.oracle === zeroAddress ? 'None' : <AddressLink chainId={chainId} address={market.params.oracle} />)} />
                   <Param label="Oracle price" value={price == null ? '—' : `${formatPrice(price)} ${loan?.symbol ?? ''} per ${collateral?.symbol ?? ''}`} />
-                  <Param label="IRM" value={market && (
+                  <Param label="IRM" value={market && (market.params.irm === zeroAddress ? 'None' :
                     <span className="inline-flex items-center gap-1.5">
                       <AddressLink chainId={chainId} address={market.params.irm} />
                       {market.params.irm === adaptiveIrm && <Badge variant="outline" className="h-4 px-1 text-[10px]">AdaptiveCurve</Badge>}
