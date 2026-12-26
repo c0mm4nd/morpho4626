@@ -15,3 +15,13 @@ describe('remembered Merkl claims', () => {
     expect(rememberedClaims()[key]).toBe('250')
   })
 })
+
+describe('merging remembered claims across tabs', () => {
+  it('keeps the per-key maximum and never drops keys', async () => {
+    const { mergeClaims } = await import('./claimed')
+    const tab1 = { a: '100', b: '5' }
+    const tab2 = { a: '40', c: '7' }
+    expect(mergeClaims(tab1, tab2)).toEqual({ a: '100', b: '5', c: '7' })
+    expect(mergeClaims(tab2, tab1)).toEqual({ a: '100', b: '5', c: '7' })
+  })
+})
