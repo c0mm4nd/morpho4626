@@ -21,7 +21,7 @@ export const fmt = {
     const pct = value * 100
     // Tiny non-zero rates keep two significant digits instead of collapsing to 0.00%.
     if (pct !== 0 && Math.abs(pct) < 10 ** -digits) return `${pct.toPrecision(2)}%`
-    return `${pct.toFixed(digits)}%`
+    return `${decimalRound(pct, digits)}%`
   },
   /** Ratio given as a WAD bigint, rounded half-up exactly in integer arithmetic (no binary-float midpoints). */
   wadPct: (value: bigint | null | undefined, digits = 2) => (value == null ? dash : `${roundWad(value, 16, digits, 'half-up')}%`),
@@ -29,15 +29,16 @@ export const fmt = {
    * Loan-to-value: rounded **up**, so a position is never shown safer than it is. Pass `lltv` to get an
    * extra decimal within one percentage point of liquidation, where the last basis points matter.
    */
-  ltv: (value: bigint | null | undefined, lltv?: bigint) => {
+  ltv: (value: bigint | null | undefined, lltv?: bigint, digits?: number) => {
     if (value == null) return dash
     const near = lltv != null && lltv - value < 10_000_000_000_000_000n
-    return `${roundWad(value, 16, near ? 3 : 2, 'up')}%`
+    return `${roundWad(value, 16, digits ?? (near ? 3 : 2), 'up')}%`
   },
   /** Health factor: rounded **down**, with an extra decimal close to the 1.0 liquidation line. */
-  hf: (value: bigint | null | undefined) => {
+  hf: (value: bigint | null | undefined, digits?: number) => {
     if (value == null) return dash
-    return roundWad(value, 18, value < 1_100_000_000_000_000_000n ? 3 : 2, 'down')
+    if (value > INFINITE_HEALTH) return '∞'
+    return roundWad(value, 18, digits ?? (value < 1_100_000_000_000_000_000n ? 3 : 2), 'down')
   },
   wad: (value: bigint | null | undefined, digits = 2) =>
     value == null ? dash : format.number.digits(digits).of(Number(formatUnits(value, 18))),
@@ -63,4 +64,21 @@ export function roundWad(value: bigint, scale: number, digits: number, mode: 'ha
   const text = q.toString().padStart(digits + 1, '0')
   const out = digits > 0 ? `${text.slice(0, -digits)}.${text.slice(-digits)}` : text
   return negative && q > 0n ? `-${out}` : out
+}
+
+/** Health factors above this are effectively debt-free (e.g. dust debt) and render as ∞ everywhere. */
+export const INFINITE_HEALTH = 10n ** 30n
+
+const decimalFormats = new Map<number, Intl.NumberFormat>()
+/**
+ * Rounds half-up on the decimal representation (1.005 → 1.01), not on the binary double (which would give
+ * 1.00). `toPrecision(15)` recovers the intended decimal; Intl then rounds that string exactly.
+ */
+export function decimalRound(value: number, digits: number) {
+  let formatter = decimalFormats.get(digits)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false, roundingMode: 'halfExpand' } as Intl.NumberFormatOptions)
+    decimalFormats.set(digits, formatter)
+  }
+  return formatter.format(value.toPrecision(15) as unknown as number)
 }

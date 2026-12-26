@@ -28,23 +28,35 @@ const modeActions: Record<Mode, MarketAction[]> = {
 }
 const shortLabels: Partial<Record<MarketAction, string>> = { supplyCollateral: 'Collateral +', withdrawCollateral: 'Collateral −' }
 
+/** Shared risk cells: LTV rounds up, health floors, an extra decimal near the line (see fmt.ltv / fmt.hf). */
+export const ltvText = (p: AccrualPosition, digits?: number) =>
+  `${p.borrowShares === 0n ? '0.00%' : fmt.ltv(p.ltv, p.market.params.lltv, digits)} / ${fmt.wadPct(p.market.params.lltv, 1)}`
+export const hfText = (p: AccrualPosition, digits?: number) => (p.borrowShares === 0n ? '∞' : fmt.hf(p.healthFactor, digits))
+
 export function positionRows(detail: Detail, position: AccrualPosition | undefined, next: AccrualPosition | undefined): PreviewRow[] {
   const { loan, collateral } = detail
   // `raw` decides whether a row changed, so a move hidden by display rounding (e.g. LTV 91.496% → 91.500%)
   // still renders as a change.
-  const row = (label: string, read: (p: AccrualPosition) => string, raw: (p: AccrualPosition) => bigint | null | undefined, toneFor?: (p: AccrualPosition) => string | undefined): PreviewRow => {
+  const row = (label: string, read: (p: AccrualPosition) => string, raw: (p: AccrualPosition) => bigint | null | undefined, toneFor?: (p: AccrualPosition) => string | undefined, precise?: (p: AccrualPosition) => string): PreviewRow => {
     const before = position ? read(position) : '—'
     const after = next ? read(next) : undefined
     const changed = !!position && !!next && (after !== before || raw(position) !== raw(next))
+    // A real change that still renders identically gets two more decimals so the difference is visible.
+    if (changed && after === before && precise && position && next) {
+      return { label, before: precise(position), after: precise(next), changed, tone: toneFor ? toneFor(next) : undefined }
+    }
     return { label, before, after, changed, tone: next && toneFor ? toneFor(next) : undefined }
   }
   const hfTone = (p: AccrualPosition) => (p.borrowShares === 0n ? undefined : toneClass[healthTone(p.healthFactor)])
+  const supplied = row('Supplied', (p) => `${fmt.exact(p.supplyAssets, loan?.decimals, 4)} ${loan?.symbol ?? ''}`, (p) => p.supplyAssets)
+  // Idle markets have no collateral or borrowing: only the supply row is meaningful.
+  if ((position ?? next)?.market.params.collateralToken === zeroAddress) return [supplied]
   return [
-    row('Supplied', (p) => `${fmt.exact(p.supplyAssets, loan?.decimals, 4)} ${loan?.symbol ?? ''}`, (p) => p.supplyAssets),
+    supplied,
     row('Collateral', (p) => `${fmt.exact(p.collateral, collateral?.decimals, 4)} ${collateral?.symbol ?? ''}`, (p) => p.collateral),
     row('Borrowed', (p) => `${fmt.exact(p.borrowAssets, loan?.decimals, 4)} ${loan?.symbol ?? ''}`, (p) => p.borrowAssets),
-    row('LTV / LLTV', (p) => `${p.borrowShares === 0n ? '0.00%' : fmt.ltv(p.ltv, p.market.params.lltv)} / ${fmt.wadPct(p.market.params.lltv, 1)}`, (p) => p.ltv),
-    row('Health factor', (p) => (p.borrowShares === 0n ? '∞' : fmt.hf(p.healthFactor)), (p) => (p.borrowShares === 0n ? undefined : p.healthFactor), hfTone),
+    row('LTV / LLTV', (p) => ltvText(p), (p) => p.ltv, undefined, (p) => ltvText(p, 5)),
+    row('Health factor', (p) => hfText(p), (p) => (p.borrowShares === 0n ? undefined : p.healthFactor), hfTone, (p) => hfText(p, 5)),
   ]
 }
 
@@ -168,7 +180,7 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
         )}
         <p className="text-[11px] leading-relaxed text-muted-foreground">
           Direct calls to Morpho Blue. Approvals use exact amounts (full repay adds at most 0.1% for interest accrued until inclusion); every call is simulated before your wallet is asked to sign.
-          {position && <> Current health: <HealthFactor value={position.borrowShares === 0n ? undefined : position.healthFactor} className="text-[11px]" /></>}
+          {position && position.market.params.collateralToken !== zeroAddress && <> Current health: <HealthFactor value={position.borrowShares === 0n ? undefined : position.healthFactor} className="text-[11px]" /></>}
         </p>
       </CardContent>
     </Card>

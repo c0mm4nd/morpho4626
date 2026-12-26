@@ -88,10 +88,10 @@ export function AddressLink({ chainId, address, label, className }: { chainId: n
 
 export type Tone = 'success' | 'warning' | 'destructive' | 'muted'
 
+/** Thresholds compare the exact WAD value, so 1.4999… (shown floored as 1.49) is never coloured safe. */
 export function healthTone(healthFactor: bigint | null | undefined): Tone {
   if (healthFactor == null) return 'muted'
-  const value = Number(formatUnits(healthFactor, 18))
-  return value >= 1.5 ? 'success' : value >= 1.1 ? 'warning' : 'destructive'
+  return healthFactor >= 1_500_000_000_000_000_000n ? 'success' : healthFactor >= 1_100_000_000_000_000_000n ? 'warning' : 'destructive'
 }
 
 export const toneClass: Record<Tone, string> = {
@@ -102,10 +102,9 @@ export const toneClass: Record<Tone, string> = {
 }
 
 export function HealthFactor({ value, className }: { value: bigint | null | undefined; className?: string }) {
-  const infinite = value != null && value > 10n ** 30n
   return (
     <span className={cn('num font-medium', toneClass[healthTone(value)], className)}>
-      {value == null ? '—' : infinite ? '∞' : fmt.hf(value)}
+      {fmt.hf(value)}
     </span>
   )
 }

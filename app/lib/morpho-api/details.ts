@@ -9,6 +9,21 @@ import {
 
 const minute = 60_000
 
+type Ranged<T> = { lookback: HistoryLookback; rows: T[] }
+
+/**
+ * Merges state and APY history only when both payloads belong to the same range. Placeholder data keeps
+ * the previous range on screen while a new one loads, but two placeholders can come from different ranges
+ * after quick switches; prefer the side matching the requested range, else keep a single consistent side.
+ */
+export function mergeSameRange<S, A, P>(states: Ranged<S> | undefined, apys: Ranged<A> | undefined, lookback: HistoryLookback, merge: (s?: S[], a?: A[]) => P[]) {
+  if (!states && !apys) return undefined
+  if (states && apys && states.lookback === apys.lookback) return merge(states.rows, apys.rows)
+  if (states && (!apys || states.lookback === lookback)) return merge(states.rows, undefined)
+  if (apys && (!states || apys.lookback === lookback)) return merge(undefined, apys.rows)
+  return merge(states!.rows, undefined)
+}
+
 /**
  * State and APY history are separate queries: a failure on one side keeps the other chart, and is cached
  * as an error (retried later) rather than as an empty success.
@@ -16,26 +31,30 @@ const minute = 60_000
 export function useMarketHistory(chainId: number, marketId: Hex, lookback: HistoryLookback) {
   const states = useQuery({
     queryKey: ['morpho-api', 'market-state-history', chainId, marketId, lookback],
-    queryFn: ({ signal }) => fetchMarketStateHistory(chainId, marketId, lookback, signal),
+    queryFn: async ({ signal }) => ({ lookback, rows: await fetchMarketStateHistory(chainId, marketId, lookback, signal) }),
     staleTime: 5 * minute,
     placeholderData: (previous) => previous,
   })
   const apys = useQuery({
     queryKey: ['morpho-api', 'market-apy-history', chainId, marketId, lookback],
-    queryFn: ({ signal }) => fetchMarketApyHistory(chainId, marketId, lookback, signal),
+    queryFn: async ({ signal }) => ({ lookback, rows: await fetchMarketApyHistory(chainId, marketId, lookback, signal) }),
     staleTime: 5 * minute,
     placeholderData: (previous) => previous,
   })
-  // Placeholder (previous-range) data is only shown while *both* sides are placeholders, so a fresh state
-  // series is never merged with a stale APY series from another range.
-  const mixed = states.isPlaceholderData !== apys.isPlaceholderData
-  const stateData = mixed && states.isPlaceholderData ? undefined : states.data
-  const apyData = mixed && apys.isPlaceholderData ? undefined : apys.data
   const data = useMemo(
-    () => (stateData || apyData ? mergeMarketHistory(stateData, apyData) : undefined),
-    [stateData, apyData],
+    () => mergeSameRange(states.data, apys.data, lookback, mergeMarketHistory),
+    [states.data, apys.data, lookback],
   )
-  return { data, isFetching: states.isFetching || apys.isFetching, stateError: states.isError, apyError: apys.isError }
+  return {
+    data,
+    isFetching: states.isFetching || apys.isFetching,
+    stateError: states.isError,
+    apyError: apys.isError,
+    retry: () => {
+      if (states.isError) void states.refetch()
+      if (apys.isError) void apys.refetch()
+    },
+  }
 }
 
 export const useMarketApyAverages = (chainId: number, marketId: Hex) => useQuery({
@@ -59,28 +78,32 @@ export const usePublicAllocatorVaults = (chainId: number, marketId: Hex) => useQ
 export function useVaultHistory(version: VaultVersion | undefined, chainId: number, vault: Address, lookback: HistoryLookback) {
   const states = useQuery({
     queryKey: ['morpho-api', 'vault-state-history', chainId, vault, lookback],
-    queryFn: ({ signal }) => fetchVaultStateHistory(version!, chainId, vault, lookback, signal),
+    queryFn: async ({ signal }) => ({ lookback, rows: await fetchVaultStateHistory(version!, chainId, vault, lookback, signal) }),
     enabled: !!version,
     staleTime: 5 * minute,
     placeholderData: (previous) => previous,
   })
   const apys = useQuery({
     queryKey: ['morpho-api', 'vault-apy-history', chainId, vault, lookback],
-    queryFn: ({ signal }) => fetchVaultApyHistory(version!, chainId, vault, lookback, signal),
+    queryFn: async ({ signal }) => ({ lookback, rows: await fetchVaultApyHistory(version!, chainId, vault, lookback, signal) }),
     enabled: !!version,
     staleTime: 5 * minute,
     placeholderData: (previous) => previous,
   })
-  // Placeholder (previous-range) data is only shown while *both* sides are placeholders, so a fresh state
-  // series is never merged with a stale APY series from another range.
-  const mixed = states.isPlaceholderData !== apys.isPlaceholderData
-  const stateData = mixed && states.isPlaceholderData ? undefined : states.data
-  const apyData = mixed && apys.isPlaceholderData ? undefined : apys.data
   const data = useMemo(
-    () => (stateData || apyData ? mergeVaultHistory(stateData, apyData) : undefined),
-    [stateData, apyData],
+    () => mergeSameRange(states.data, apys.data, lookback, mergeVaultHistory),
+    [states.data, apys.data, lookback],
   )
-  return { data, isFetching: states.isFetching || apys.isFetching, stateError: states.isError, apyError: apys.isError }
+  return {
+    data,
+    isFetching: states.isFetching || apys.isFetching,
+    stateError: states.isError,
+    apyError: apys.isError,
+    retry: () => {
+      if (states.isError) void states.refetch()
+      if (apys.isError) void apys.refetch()
+    },
+  }
 }
 
 export const usePendingGovernance = (version: VaultVersion | undefined, chainId: number, vault: Address) => useQuery({

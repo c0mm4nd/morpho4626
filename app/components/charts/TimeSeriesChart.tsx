@@ -67,7 +67,7 @@ export const tickStyle = { fill: 'var(--muted-foreground)', fontSize: 11 }
 
 /** Line (rates) or area (single magnitude) over time with a crosshair tooltip and a data-table view. */
 export function TimeSeriesChart({
-  title, data, series, format, axisFormat = format, lookback, kind = 'line', loading, error, className, height = 200,
+  title, data, series, format, axisFormat = format, lookback, kind = 'line', loading, error, onRetry, className, height = 200,
 }: {
   title: string
   data: Point[] | undefined
@@ -80,6 +80,7 @@ export function TimeSeriesChart({
   loading?: boolean
   /** The request behind this chart failed: say so instead of "no history". */
   error?: boolean
+  onRetry?: () => void
   className?: string
   height?: number
 }) {
@@ -91,6 +92,13 @@ export function TimeSeriesChart({
   // Series without a single value (e.g. a failed APY request) are dropped instead of drawing empty axes.
   const visible = useMemo(() => series.filter((s) => data?.some((p) => p[s.key] != null)), [series, data])
   const tick = tickFormat(data)
+  // Size the y-axis to its widest label so long low-rate ticks (e.g. 0.000000062%) are never clipped.
+  const axisWidth = useMemo(() => {
+    const values = (data ?? []).flatMap((p) => visible.map((s) => p[s.key])).filter((v): v is number => v != null && Number.isFinite(v))
+    const extremes = values.length ? [Math.min(...values), Math.max(...values)] : [0]
+    const longest = Math.max(...extremes.map((v) => axisFormat(v).length))
+    return Math.min(140, Math.max(40, Math.round(longest * 6.6 + 10)))
+  }, [data, visible, axisFormat])
   const empty = !loading && (!data || data.length === 0 || visible.length === 0)
 
   return (
@@ -103,7 +111,12 @@ export function TimeSeriesChart({
       </div>
       <div className={cn('p-2 transition-opacity', loading && data && 'opacity-50')}>
         {loading && !data ? <Skeleton style={{ height }} className="w-full" />
-          : empty && error ? <div style={{ height }} className="grid place-items-center text-xs text-destructive">Could not load this history; it will retry shortly.</div>
+          : empty && error ? (
+            <div style={{ height }} className="flex flex-col items-center justify-center gap-2 text-xs">
+              <span className="text-destructive">Could not load this history.</span>
+              {onRetry && <button type="button" onClick={onRetry} className="rounded border px-2 py-0.5 text-muted-foreground hover:text-foreground">Retry</button>}
+            </div>
+          )
           : empty ? <div style={{ height }} className="grid place-items-center text-xs text-muted-foreground">No history for this range.</div>
           : table ? <DataTableView data={data!} series={visible} format={format} height={height} />
           : (
@@ -118,7 +131,7 @@ export function TimeSeriesChart({
                       </linearGradient>
                     ))}
                   </defs>
-                  <Axes tick={tick} format={axisFormat} />
+                  <Axes tick={tick} format={axisFormat} width={axisWidth} />
                   <ChartTooltip cursor content={<ChartTooltipContent indicator="line" labelFormatter={(_, p) => fullDate(Number(p?.[0]?.payload?.t))} formatter={tooltipFormatter(config, format, visible.length === 1)} />} />
                   {visible.map((s) => (
                     <Area key={s.key} dataKey={s.key} type="monotone" stroke={`var(--color-${s.key})`} strokeWidth={2} fill={`url(#fill-${s.key})`} dot={false} activeDot={{ r: 4 }} connectNulls isAnimationActive={false} />
@@ -127,7 +140,7 @@ export function TimeSeriesChart({
                 </AreaChart>
               ) : (
                 <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-                  <Axes tick={tick} format={axisFormat} />
+                  <Axes tick={tick} format={axisFormat} width={axisWidth} />
                   <ChartTooltip cursor content={<ChartTooltipContent indicator="line" labelFormatter={(_, p) => fullDate(Number(p?.[0]?.payload?.t))} formatter={tooltipFormatter(config, format, visible.length === 1)} />} />
                   {visible.map((s) => (
                     <Line key={s.key} dataKey={s.key} type="monotone" stroke={`var(--color-${s.key})`} strokeWidth={2} dot={false} activeDot={{ r: 4 }} connectNulls isAnimationActive={false} />
@@ -142,13 +155,17 @@ export function TimeSeriesChart({
   )
 }
 
-function Axes({ tick, format }: { tick: (t: number) => string; format: (v: number) => string }) {
+function Axes({ tick, format, width }: { tick: (t: number) => string; format: (v: number) => string; width: number }) {
   return (
     <>
       <CartesianGrid vertical={false} strokeDasharray="2 4" />
       <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']} scale="time" tickFormatter={tick} tick={tickStyle} tickLine={false} axisLine={false} minTickGap={56} tickMargin={6} />
-      {/* An all-zero series would otherwise get Recharts' default 0–4 domain (e.g. "400%"). */}
-      <YAxis tickFormatter={format} tick={tickStyle} tickLine={false} axisLine={false} width={64} tickMargin={4} domain={[0, (max: number) => (max > 0 ? max : 1)]} />
+      {/* Anchor at zero, follow negative values down, and give an all-zero series a [0, 1] domain instead of
+          Recharts' default 0–4 (e.g. "400%"). */}
+      <YAxis
+        tickFormatter={format} tick={tickStyle} tickLine={false} axisLine={false} width={width} tickMargin={4}
+        domain={[(min: number) => Math.min(0, min), (max: number) => (max > 0 ? max : max < 0 ? 0 : 1)]}
+      />
     </>
   )
 }

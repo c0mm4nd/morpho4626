@@ -30,9 +30,9 @@ export function VaultHistory({ chainId, vault, version, asset }: { chainId: numb
   return (
     <Section title="History" actions={<RangeToggle value={lookback} onChange={setLookback} />}>
       <div className="grid gap-3 xl:grid-cols-2 [&>*]:min-w-0">
-        <TimeSeriesChart title="Realized APY (net of fees)" data={points} lookback={lookback} loading={history.isFetching} error={history.apyError}
+        <TimeSeriesChart title="Realized APY (net of fees)" data={points} lookback={lookback} loading={history.isFetching} error={history.apyError} onRetry={history.retry}
           series={[{ key: 'apy', label: 'APY', slot: 1 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis(maxOf(points, ['apy']))} />
-        <TimeSeriesChart title={`Deposits & liquidity (${symbol})`} data={points} lookback={lookback} loading={history.isFetching} error={history.stateError}
+        <TimeSeriesChart title={`Deposits & liquidity (${symbol})`} data={points} lookback={lookback} loading={history.isFetching} error={history.stateError} onRetry={history.retry}
           series={[{ key: 'tvl', label: 'Total deposits', slot: 1 }, { key: 'liquidity', label: 'Withdrawable', slot: 2 }]}
           format={(v) => fmt.num(v)} axisFormat={(v) => fmt.num(v, 1)} />
       </div>

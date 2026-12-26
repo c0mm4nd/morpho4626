@@ -66,7 +66,7 @@ function MarketDetailView({ chainId }: { chainId: number }) {
           <Stat label="Liquidity" value={usd(market.liquidity)} sub={amount(market.liquidity)} />
           <Stat label="Utilization" value={<Utilization value={market.utilization} />} />
           <Stat label="Supply APY" value={<Apy value={market.supplyApy} className="text-success" />} hint="Instantaneous rate, compounded, net of market fee" />
-          <Stat label="Borrow APY" value={<Apy value={market.borrowApy} />} hint="Instantaneous adaptive-curve IRM rate, compounded" />
+          <Stat label="Borrow APY" value={<Apy value={market.borrowApy} />} hint={market.params.irm === zeroAddress ? 'No interest rate model (idle market: no borrowing)' : 'Instantaneous rate from the market IRM, compounded'} />
         </StatGrid>
       )}
 

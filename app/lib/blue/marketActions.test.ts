@@ -115,3 +115,31 @@ describe('preview near the liquidation line', () => {
     expect(rows.find((r) => r.label === 'Health factor')!.changed).toBe(true)
   })
 })
+
+describe('health tone thresholds', () => {
+  it('uses exact WAD comparisons', async () => {
+    const { healthTone } = await import('@/components/data/display')
+    expect(healthTone(1_499_999_999_999_999_999n)).toBe('warning')
+    expect(healthTone(1_500_000_000_000_000_000n)).toBe('success')
+    expect(healthTone(1_099_999_999_999_999_999n)).toBe('destructive')
+  })
+})
+
+describe('changes hidden by rounding', () => {
+  it('shows extra decimals when a real change would otherwise render identically', async () => {
+    const { positionRows } = await import('@/components/blue/MarketActionPanel')
+    const params915 = new MarketParams({ ...params, lltv: 915000000000000000n })
+    const market = new Market({
+      params: params915, price: 10n ** 36n, fee: 0n, lastUpdate: 1n,
+      totalSupplyAssets: 100_000_000n, totalSupplyShares: 100_000_000_000_000n, totalBorrowAssets: 9_150_000n, totalBorrowShares: 9_150_000_000_000n,
+    })
+    const before = new AccrualPosition({ user, collateral: 10_000_000n, borrowShares: 9_149_990_000_000n, supplyShares: 0n }, market) // 91.4999%
+    const after = new AccrualPosition({ user, collateral: 10_000_000n, borrowShares: 9_150_000_000_000n, supplyShares: 0n }, market) // 91.5000%
+    const detail = { loan: { symbol: 'USDC', decimals: 6 }, collateral: { symbol: 'X', decimals: 6 } }
+    const ltv = positionRows(detail as never, before, after).find((r) => r.label === 'LTV / LLTV')!
+    expect(ltv.changed).toBe(true)
+    expect(ltv.before).not.toBe(ltv.after)
+    expect(ltv.before).toBe('91.49990% / 91.5%')
+    expect(ltv.after).toBe('91.50000% / 91.5%')
+  })
+})

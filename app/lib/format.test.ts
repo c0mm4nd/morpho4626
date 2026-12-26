@@ -28,3 +28,15 @@ describe('risk-aware formatting', () => {
     expect(roundWad(10n ** 18n, 18, 2, 'down')).toBe('1.00')
   })
 })
+
+describe('round-13 formatting', () => {
+  it('rounds plain-number percentages half-up on the decimal value', () => {
+    expect(fmt.pct(0.01005)).toBe('1.01%')
+    expect(fmt.pct(0.02675)).toBe('2.68%')
+  })
+  it('treats effectively infinite health as ∞ everywhere and floors the rest', () => {
+    expect(fmt.hf(10n ** 31n)).toBe('∞')
+    expect(fmt.hf(1_499_999_999_999_999_999n)).toBe('1.49')
+    expect(fmt.hf(1_499_999_999_999_999_999n, 5)).toBe('1.49999')
+  })
+})
