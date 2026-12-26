@@ -5,6 +5,7 @@ import { erc20Abi, formatUnits, zeroAddress, type Address, type Hex } from 'viem
 import { useConfig } from 'wagmi'
 import { readContracts } from 'wagmi/actions'
 import { toUsd } from '@/lib/format'
+import { summarizeDashboard } from './summary'
 import { toMarketParams, useUserPositions } from '@/lib/morpho-api/hooks'
 import {
   fetchListedVaults, fetchMarketsById, fetchTokenPrice, fetchVaultApy,
@@ -208,8 +209,6 @@ export function useDashboard(user: Address | undefined) {
 
   const marketList = markets.data ?? []
   const vaultList = vaultRows.data ?? []
-  const sum = (values: (number | null)[]) => values.reduce<number>((acc, v) => acc + (v ?? 0), 0)
-
   // Positions the API reports that we could not value (market metadata or state unreadable, or the whole
   // load failed). They count as positions, and any with debt makes the lowest health unknown.
   const read = new Set(marketList.map((m) => `${m.chainId}:${m.marketId.toLowerCase()}`))
@@ -225,48 +224,9 @@ export function useDashboard(user: Address | undefined) {
     ? vaults.data.filter((p) => supported.has(p.chain_id) && p.shares > 0n && !readVaults.has(`${p.chain_id}:${p.vault_address.toLowerCase()}`)).length
     : 0
 
-  const borrowing = marketList.filter((row) => row.position.borrowShares > 0n)
-  const lowestHf = borrowing.filter((row) => row.riskKnown).reduce<bigint | undefined>((min, row) => {
-    const hf = row.position.healthFactor
-    return hf != null && (min == null || hf < min) ? hf : min
-  }, undefined)
-  // USD totals only take positions whose every side is priced: half a position (collateral without its
-  // debt, or the reverse) would swing net worth by the whole unpriced side.
-  const priced = marketList.filter((m) => m.fullyPriced && m.accrued)
-  const vaultUsd = sum(vaultList.map((v) => v.usd))
-  const supplyUsd = sum(priced.map((m) => m.supplyUsd))
-  const collateralUsd = sum(priced.map((m) => m.collateralUsd))
-  const borrowUsd = sum(priced.map((m) => m.borrowUsd))
-  // Average APY only over positions whose value and rate are both known; what was left out is reported.
-  const earning = vaultList.map((v) => ({ usd: v.usd, apy: v.apy }))
-    .concat(priced.filter((m) => m.position.supplyShares > 0n).map((m) => ({ usd: m.supplyUsd, apy: m.apyKnown ? m.position.market.supplyApy : null })))
-  const rated = earning.filter((e): e is { usd: number; apy: number } => e.usd != null && e.apy != null)
-  const ratedUsd = rated.reduce((acc, e) => acc + e.usd, 0)
-  const earningUsd = sum(earning.map((e) => e.usd))
-
-  // Anything that makes a total or the risk summary incomplete, so the page never presents it as final.
-  const unaccrued = marketList.filter((m) => !m.accrued).length
-  const unaccruedDebt = marketList.filter((m) => !m.accrued && m.position.borrowShares > 0n).length
-  const unpricedMarkets = marketList.filter((m) => m.accrued && !m.fullyPriced).length
-  const unpriced = vaultList.filter((v) => v.assets > 0n && v.usd == null).length + unpricedMarkets
-  const gaps = {
-    /** Position lists that could not be fetched: totals and the table may be missing an unknown number. */
-    discoveryFailed,
-    /** Positions with an unknown rate: amounts not accrued to now, left out of USD totals. */
-    unaccrued,
-    /** Of those, positions with debt: the shown debt is understated. */
-    unaccruedDebt,
-    /** Positions found by the API that could not be read on-chain (not shown in the table). */
-    missingMarkets: missing.length,
-    /** Vault positions found by the API that could not be loaded (left out of the table and totals). */
-    missingVaults,
-    unpriced,
-    apyUnknown: vaultList.filter((v) => v.apyFailed).length + marketList.filter((m) => !m.apyKnown).length,
-    /** Borrowing positions whose health cannot be trusted (oracle/rate/state unreadable): the real lowest may be lower. */
-    healthUnknown: borrowing.filter((row) => !row.riskKnown).length + missing.filter((p) => p.borrow_shares > 0n).length,
-    /** Market positions could not be discovered, so debts may exist that we cannot see at all. */
-    debtsUnknown: blue.isError,
-  }
+  const { gaps, summary } = summarizeDashboard({
+    markets: marketList, vaults: vaultList, missingMarkets: missing, missingVaults, discoveryFailed, debtsUnknown: blue.isError,
+  })
 
   return {
     markets: marketList,
@@ -274,22 +234,6 @@ export function useDashboard(user: Address | undefined) {
     isLoading: blue.isLoading || vaults.isLoading || markets.isLoading || vaultRows.isLoading,
     error: blue.error ?? vaults.error ?? markets.error ?? vaultRows.error,
     gaps,
-    summary: {
-      netUsd: vaultUsd + supplyUsd + collateralUsd - borrowUsd,
-      /** Net worth, collateral and debt leave out unpriced or unread positions. */
-      partial: gaps.unpriced > 0 || gaps.unaccrued > 0 || gaps.missingMarkets > 0 || gaps.missingVaults > 0 || discoveryFailed.length > 0,
-      /** Collateral and debt are only affected by market positions. */
-      marketsPartial: unpricedMarkets > 0 || unaccrued > 0 || gaps.missingMarkets > 0 || blue.isError,
-      /** Debt specifically may be understated or missing. */
-      debtPartial: unaccruedDebt > 0 || gaps.missingMarkets > 0 || blue.isError
-        || marketList.some((m) => m.accrued && m.position.borrowAssets > 0n && m.borrowUsd == null),
-      earningUsd,
-      avgEarnApy: ratedUsd > 0 ? rated.reduce((acc, e) => acc + e.usd * e.apy, 0) / ratedUsd : null,
-      avgApyPartial: rated.length < earning.length,
-      collateralUsd,
-      borrowUsd,
-      lowestHf,
-      lowestHfValue: lowestHf != null ? Number(formatUnits(lowestHf, 18)) : null,
-    },
+    summary,
   }
 }

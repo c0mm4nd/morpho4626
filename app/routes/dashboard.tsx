@@ -142,8 +142,11 @@ export function Dashboard() {
       <StatGrid>
         <Stat label="Net worth" value={loadingValue ?? fmt.usd(summary.netUsd)} sub={!isLoading && summary.partial ? 'Partial: see notice' : undefined} hint="Vault deposits + market supply + collateral − debt" />
         <Stat label="Earning" value={loadingValue ?? fmt.usd(summary.earningUsd)}
-          sub={isLoading ? undefined : summary.avgEarnApy != null ? `${fmt.pct(summary.avgEarnApy)} avg APY${summary.avgApyPartial ? ' (known rates only)' : ''}` : summary.earningUsd > 0 ? 'Avg APY unknown' : undefined} />
-        <Stat label="Collateral" value={loadingValue ?? fmt.usd(summary.collateralUsd)} sub={!isLoading && summary.marketsPartial ? 'Partial' : undefined} />
+          sub={isLoading ? undefined : [
+            summary.earningPartial && 'Partial',
+            summary.avgEarnApy != null ? `${fmt.pct(summary.avgEarnApy)} avg APY${summary.avgApyPartial ? ' (known rates only)' : ''}` : summary.earningUsd > 0 ? 'Avg APY unknown' : null,
+          ].filter(Boolean).join(' · ') || undefined} />
+        <Stat label="Collateral" value={loadingValue ?? fmt.usd(summary.collateralUsd)} sub={!isLoading && summary.collateralPartial ? 'Partial' : undefined} />
         <Stat label="Debt" value={loadingValue ?? fmt.usd(summary.borrowUsd)} sub={!isLoading && summary.debtPartial ? 'Partial' : undefined} />
         <Stat label="Lowest health" hint="Health factor below 1.0 is liquidatable"
           value={loadingValue ?? (gaps.healthUnknown > 0 || gaps.debtsUnknown ? <span className="text-destructive">Unknown</span> : <HealthFactor value={summary.lowestHf} />)}
