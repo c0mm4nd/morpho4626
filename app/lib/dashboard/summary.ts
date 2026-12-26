@@ -44,12 +44,17 @@ const sum = (values: (number | null)[]) => values.reduce<number>((acc, v) => acc
  * - Lowest health is over trustworthy positions; any untrusted or unreadable debt makes it unknown.
  */
 export function summarizeDashboard({ markets, vaults, missingMarkets, missingVaults, discoveryFailed, debtsUnknown }: SummaryInput) {
+  // Re-derive from the values too, so an inconsistent flag can never put a half-valued position in a total.
   const counted = (m: SummaryMarketRow) => m.fullyPriced && m.accrued
+    && (m.position.supplyAssets === 0n || m.supplyUsd != null)
+    && (m.position.collateral === 0n || m.collateralUsd != null)
+    && (m.position.borrowAssets === 0n || m.borrowUsd != null)
+  const trusted = (m: SummaryMarketRow) => m.riskKnown && m.position.healthFactor != null
   const priced = markets.filter(counted)
   const excluded = markets.filter((m) => !counted(m))
   const borrowing = markets.filter((m) => m.position.borrowShares > 0n)
 
-  const lowestHf = borrowing.filter((m) => m.riskKnown).reduce<bigint | undefined>((min, m) => {
+  const lowestHf = borrowing.filter(trusted).reduce<bigint | undefined>((min, m) => {
     const hf = m.position.healthFactor
     return hf != null && (min == null || hf < min) ? hf : min
   }, undefined)
@@ -73,10 +78,10 @@ export function summarizeDashboard({ markets, vaults, missingMarkets, missingVau
     missingMarkets: missingMarkets.length,
     missingVaults,
     /** Positions left out of USD totals for lack of a price on some side (accrued ones; un-accrued are counted above). */
-    unpriced: vaults.filter((v) => v.assets > 0n && v.usd == null).length + markets.filter((m) => m.accrued && !m.fullyPriced).length,
+    unpriced: vaults.filter((v) => v.assets > 0n && v.usd == null).length + markets.filter((m) => m.accrued && !counted(m)).length,
     apyUnknown: vaults.filter((v) => v.apyFailed).length + markets.filter((m) => !m.apyKnown).length,
     /** Borrowing positions whose health cannot be trusted, loaded or not. */
-    healthUnknown: borrowing.filter((m) => !m.riskKnown).length + missingMarkets.filter((p) => p.borrow_shares > 0n).length,
+    healthUnknown: borrowing.filter((m) => !trusted(m)).length + missingMarkets.filter((p) => p.borrow_shares > 0n).length,
     debtsUnknown,
   }
 
@@ -90,7 +95,8 @@ export function summarizeDashboard({ markets, vaults, missingMarkets, missingVau
       earningPartial: excluded.some((m) => m.position.supplyShares > 0n) || vaults.some((v) => v.assets > 0n && v.usd == null)
         || missingMarkets.some((p) => p.supply_shares > 0n) || vaultsIncomplete || debtsUnknown,
       avgEarnApy: ratedUsd > 0 ? rated.reduce((acc, e) => acc + e.usd * e.apy, 0) / ratedUsd : null,
-      avgApyPartial: rated.length < earning.length,
+      /** Some supplied value is missing from the average (unknown rate, unpriced, or left out of totals). */
+      avgApyPartial: rated.length < earning.length || excluded.some((m) => m.position.supplyShares > 0n),
       collateralUsd,
       collateralPartial: excluded.some((m) => m.position.collateral > 0n) || missingMarkets.some((p) => p.collateral_assets > 0n) || debtsUnknown,
       borrowUsd,

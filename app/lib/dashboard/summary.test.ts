@@ -64,4 +64,28 @@ describe('dashboard summary completeness', () => {
     expect(summary.avgEarnApy).toBeCloseTo(0.1)
     expect(summary.avgApyPartial).toBe(true)
   })
+  it('an inconsistent fullyPriced flag cannot hide a missing debt value', () => {
+    const { summary } = run({ markets: [borrow(WAD, { borrowUsd: null })] })
+    expect(summary.debtPartial).toBe(true)
+  })
+  it('a "trusted" borrow without a health factor still makes health unknown', () => {
+    const r = borrow(2n * WAD)
+    const { gaps, summary } = run({ markets: [{ ...r, position: { ...r.position, healthFactor: undefined } }, borrow(3n * WAD)] })
+    expect(gaps.healthUnknown).toBe(1)
+    expect(summary.lowestHf).toBe(3n * WAD)
+  })
+  it('one of two borrows unpriced on the debt side', () => {
+    const { summary } = run({ markets: [borrow(WAD, { fullyPriced: false, borrowUsd: null }), borrow(2n * WAD, { borrowUsd: 24_400 })] })
+    expect(summary.borrowUsd).toBe(24_400)
+    expect(summary.debtPartial).toBe(true)
+  })
+  it('weights the average APY by value', () => {
+    const { summary } = run({ vaults: [{ assets: 1n, usd: 300, apy: 0.1, apyFailed: false }, { assets: 1n, usd: 100, apy: 0.02, apyFailed: false }] })
+    expect(summary.avgEarnApy).toBeCloseTo(0.08)
+    expect(summary.avgApyPartial).toBe(false)
+  })
+  it('failed vault discovery marks net worth and earning partial, not debt', () => {
+    const { summary } = run({ discoveryFailed: ['Vault V2 positions'] })
+    expect([summary.partial, summary.earningPartial, summary.debtPartial]).toEqual([true, true, false])
+  })
 })

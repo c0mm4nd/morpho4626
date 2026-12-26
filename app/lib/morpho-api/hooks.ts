@@ -284,6 +284,8 @@ export function useUserPositions(user: Address | undefined) {
     error: v1.error ?? v2.error,
     failedVersions,
     dataUpdatedAt: Math.max(v1.dataUpdatedAt, v2.dataUpdatedAt),
+    /** A version's request is paused waiting for the network. */
+    paused: v1.fetchStatus === 'paused' || v2.fetchStatus === 'paused',
     refetch,
   }
   return { blue, vaults }

@@ -231,7 +231,11 @@ export function useDashboard(user: Address | undefined) {
   return {
     markets: marketList,
     vaults: vaultList,
-    isLoading: blue.isLoading || vaults.isLoading || markets.isLoading || vaultRows.isLoading,
+    // isPending, not isLoading: a query paused while offline is pending but not "loading", and treating it as
+    // settled would render discovered positions (debts included) as an empty, zero-valued account.
+    isLoading: !!user && (blue.isPending || vaults.isPending || (!!blue.data && markets.isPending) || (!!vaults.data && vaultRows.isPending)),
+    /** Some request is waiting for the network to come back. */
+    offline: [blue, markets, vaultRows].some((q) => q.fetchStatus === 'paused') || vaults.paused,
     error: blue.error ?? vaults.error ?? markets.error ?? vaultRows.error,
     gaps,
     summary,
