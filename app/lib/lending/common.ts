@@ -1,6 +1,6 @@
 import { erc20Abi, getAddress, isAddressEqual, maxUint256, type Address, type PublicClient } from 'viem'
 import type { MarketAction } from '../blue/marketActions'
-import { min, WAD, WARNING } from '../pool/math'
+import { min } from '../pool/math'
 import type { TokenRef } from '../protocols/types'
 import type { ActionPlan } from '../tx/guarded'
 import { debtLimit } from '../tx/outcomes'
@@ -20,10 +20,7 @@ export type MarketState = {
 }
 export const deny = (error: string): Plan => ({ steps: [], error })
 export const unleveraged = maxUint256
-export function risk(plan: Plan): Plan {
-  if (plan.health == null || plan.health < WAD) return { ...plan, ...deny('Health factor below 1.0 or unavailable.') }
-  return { ...plan, warning: plan.health < WARNING }
-}
+export { risk } from '../tx/health'
 
 export async function readToken(client: PublicClient, blockNumber: bigint, user: Address, address: Address, spender: Address, listed?: TokenRef): Promise<Token> {
   if (/^0x(e{40}|0{40})$/i.test(address)) throw new Error('Only wrapped ERC-20 assets are supported.')
@@ -40,9 +37,15 @@ export function repaymentBudget(debt: bigint, balance: bigint, confirmed?: Plan)
   return min(min(debtLimit(debt), balance), confirmed?.budget ?? maxUint256)
 }
 
+export function revokeRemaining(token: Address, spender: Address): TxStep {
+  // Non-exact approvals skip any allowance >= amount, including positive dust.
+  return { kind: 'approve', token, spender, amount: 0n, exact: true, label: 'Revoke remaining allowance' }
+}
+
 export function approve(token: Token, amount: bigint): TxStep {
+  if (!amount) return revokeRemaining(token.address, token.spender)
   return { kind: 'approve', token: token.address, spender: token.spender, amount,
-    label: amount ? 'Approve ' + token.symbol : 'Revoke remaining allowance' }
+    label: 'Approve ' + token.symbol }
 }
 
 export function reportFill(steps: TxStep[], token: Token, user: Address, input: Input) {

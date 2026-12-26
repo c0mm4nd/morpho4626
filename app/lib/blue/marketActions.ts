@@ -2,6 +2,8 @@ import { MathLib, type AccrualPosition, type MarketParams } from '@morpho-org/bl
 import { blueAbi } from '@morpho-org/blue-sdk-viem'
 import type { Abi, Address } from 'viem'
 import type { ActionPlan } from '../tx/guarded'
+import { revokeRemaining } from '../lending/common'
+import { risk } from '../tx/health'
 import { borrowOutcome } from '../tx/outcomes'
 import type { TxStep } from '@/lib/tx/useTxFlow'
 import { cloneAccrualPosition } from '../../../sdk/morphoBundlerOfficial.js'
@@ -43,6 +45,7 @@ export type MarketActionInput = {
 }
 
 export type MarketActionPlan = ActionPlan & {
+  warning?: boolean
   next?: AccrualPosition
 }
 
@@ -112,16 +115,19 @@ export function planMarketAction(input: MarketActionInput): MarketActionPlan {
         if (amount > position.collateral) return { steps: [], error: 'Exceeds deposited collateral' }
         const next = position.withdrawCollateral(amount)
         if (next.isHealthy === false) return { steps: [], next, error: 'Position would become liquidatable' }
-        return { next, steps: [call('withdrawCollateral', [params, amount, user, user], 'Remove collateral')] }
+        return risk({
+          next, health: next.healthFactor,
+          steps: [call('withdrawCollateral', [params, amount, user, user], 'Remove collateral')],
+        })
       }
       case 'borrow': {
         if (amount > market.liquidity) return { steps: [], error: 'Exceeds available market liquidity' }
         const next = position.borrow(amount, 0n).position
         if (next.isHealthy === false) return { steps: [], next, error: 'Exceeds borrow capacity (LLTV)' }
-        return {
+        return risk({
           next, health: next.healthFactor, assetsReceived: amount, ...blueBorrow(position, amount, next.borrowAssets),
           steps: [call('borrow', [params, amount, 0n, user, user], 'Borrow')],
-        }
+        })
       }
       case 'repay': {
         const fullRepay = isMax && amount >= position.borrowAssets
@@ -141,6 +147,7 @@ export function planMarketAction(input: MarketActionInput): MarketActionPlan {
             fullRepay
               ? call('repay', [params, 0n, position.borrowShares, user, '0x'], 'Repay all')
               : call('repay', [params, amount, 0n, user, '0x'], 'Repay'),
+            ...(fullRepay ? [revokeRemaining(market.params.loanToken, morpho)] : []),
           ],
         }
       }

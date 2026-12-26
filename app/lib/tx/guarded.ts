@@ -1,6 +1,7 @@
 import { onlineManager, useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 import { encodeFunctionData, type PublicClient } from 'viem'
+import { healthAccepted } from './health'
 import { checkOutcomes, type Outcomes } from './outcomes'
 import type { TxStep } from './useTxFlow'
 
@@ -54,8 +55,8 @@ export function checkPlan(preview: ActionPlan, fresh: ActionPlan) {
 
 // The first check precedes even a chain switch. Recheck after simulations, including after
 // a possibly slow approval. A post-settlement revoke must work after the position disappears.
-export function guardedSteps(preview: ActionPlan, rebuild: () => Promise<ActionPlan>): TxStep[] {
-  if (preview.error || !preview.steps.length) return []
+export function guardedSteps(preview: ActionPlan, rebuild: () => Promise<ActionPlan>, accepted?: bigint): TxStep[] {
+  if (preview.error || !preview.steps.length || (preview.health != null && !healthAccepted(preview.health, accepted))) return []
   const check = async () => {
     if (!online()) throw new Error('Offline. Reconnect and retry.')
     const start = Date.now()

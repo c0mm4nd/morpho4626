@@ -1,5 +1,6 @@
 import { getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
 import { blueBorrow } from '../blue/marketActions'
+import { healthAccepted } from '../tx/health'
 import { checkOutcomes } from '../tx/outcomes'
 import { isFirstLoad } from '@/lib/query'
 import { useOnline } from '@/hooks/use-online'
@@ -332,7 +333,11 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
    * Rebuild the plan from fresh on-chain state and quotes, and re-check redeemability and the user's risk
    * limits. Runs before the first wallet request (the ERC-20 approval) and again right before signing.
    */
-  async function freshPlan({ checkAllowance = true, confirmed }: { checkAllowance?: boolean; confirmed?: { walletAssets: bigint; debt: ReturnType<typeof blueBorrow> } } = {}) {
+  async function freshPlan({ health, checkAllowance = true, confirmed }: {
+    health: bigint
+    checkAllowance?: boolean
+    confirmed?: { walletAssets: bigint; debt: ReturnType<typeof blueBorrow> }
+  }) {
     if (!address || !params) throw new Error('Not ready')
     if (!onlineManager.isOnline()) throw new Error('You are offline; reconnect and retry.')
     if (form.mode === 'redeem' && morphoAddress) {
@@ -357,7 +362,9 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
       depositFinalBorrowAmount: form.finalBorrow, redeemSlippageBps: form.redeemSlippageBps,
       depositSlippageBps: form.depositSlippageBps, autoRevoke: form.autoRevoke,
     })
-    // Re-check the user's risk limits against the plan rebuilt from fresh state.
+    const finalPosition = 'summary' in plan ? plan.summary.finalPosition : plan.loop.finalPosition
+    checkOutcomes({ health }, { health: finalPosition.healthFactor })
+    // The user's own limits may be stricter than the shared health thresholds.
     if (form.mode === 'deposit' && 'summary' in plan && plan.summary.finalPosition) {
       const limits = {
         maxLtvAfter: parseOptionalPercentWad(form.maxLtvAfter, 'Max LTV after'),
@@ -382,8 +389,11 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
    * the first step does that rebuild and only then appends the exact approval (sized from the fresh plan,
    * not the preview) and the signing step, which rebuilds and re-checks once more right before signing.
    */
-  function buildSteps(): TxStep[] {
-    if (!address || !snapshot || !params) return []
+  const preview = gatedDraft.executionPreview
+  const after = preview?.kind === 'deposit' ? preview.finalPosition : preview?.afterWithdrawPosition ?? undefined
+  function buildSteps(accepted?: bigint): TxStep[] {
+    const health = after?.healthFactor
+    if (!address || !snapshot || !params || pending || !risk.ok || health == null || !healthAccepted(health, accepted)) return []
     // What the user is looking at when they click: every rebuild is held to these amounts.
     const summary = strategy.result?.solvedPlan.summary
     const confirmed = debounced.mode === 'deposit' && activeSizing && summary
@@ -394,7 +404,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
       label: 'Refresh state and sign Morpho authorization',
       wallet: true,
       run: async () => {
-        const { plan } = await freshPlan({ confirmed })
+        const { plan } = await freshPlan({ health, confirmed })
         for (const action of plan.actions as BundlerExecutionAction[]) {
           if (!isMorphoAuthorizationAction(action) || action.type !== 'morphoSetAuthorizationWithSig' || action.args[1] != null) continue
           action.args[1] = await signTypedData(config, { account: address, ...getAuthorizationTypedData(action.args[0], chainId) })
@@ -407,7 +417,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
       kind: 'task',
       label: 'Check fresh state and risk limits',
       run: async () => {
-        const { walletAssets } = await freshPlan({ checkAllowance: false, confirmed })
+        const { walletAssets } = await freshPlan({ health, checkAllowance: false, confirmed })
         return [
           ...(walletAssets > 0n ? [{ kind: 'approve' as const, label: `Approve ${snapshot.loanTokenSymbol} to GeneralAdapter1`, token: params.loanToken, spender: snapshot.generalAdapter1, amount: walletAssets }] : []),
           sign,
@@ -431,6 +441,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     constraints,
     redeemSizing,
     draft: gatedDraft,
+    after,
     risk,
     pending,
     /** Preview is built from paused / placeholder / offline data: do not show its numbers as current. */

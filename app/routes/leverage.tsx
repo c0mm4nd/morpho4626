@@ -11,6 +11,7 @@ import { chainName, HealthFactor, healthTone, PageHeader, Section, toneClass } f
 import { WalletButton } from '@/components/layout/WalletButton'
 import { ChoiceField, SwitchField, TextField } from '@/components/leverage/fields'
 import { MarketPicker } from '@/components/leverage/MarketPicker'
+import { HealthConfirmation, useHealthConfirmation } from '@/components/tx/HealthConfirmation'
 import { Preview, type PreviewRow } from '@/components/tx/Preview'
 import { RevokeAllowance } from '@/components/tx/RevokeAllowance'
 import { TxSteps } from '@/components/tx/TxSteps'
@@ -94,7 +95,7 @@ type View = {
   routeLabel: string | null
   walletBalance?: bigint
   flashLiquidity?: bigint
-  buildSteps: () => TxStep[]
+  buildSteps: (accepted?: bigint) => TxStep[]
   account?: string
 }
 
@@ -232,7 +233,7 @@ function Workbench({ chainId }: { chainId: number }) {
     return {
       loan, collateral,
       before: snapshot?.accrualPosition,
-      after: preview?.kind === 'deposit' ? preview.finalPosition : preview?.kind === 'redeem' ? preview.afterWithdrawPosition ?? preview.afterRepayPosition : undefined,
+      after: engine.after,
       actions: draft.plan?.actions as BundlerExecutionAction[] | undefined,
       rawDetails: draft.plan && { actions: draft.plan.actions, authorization: draft.plan.authorization },
       rows,
@@ -280,9 +281,12 @@ function Workbench({ chainId }: { chainId: number }) {
     form.setValue('finalBorrow', '')
   }
 
-  const canExecute = !!view.account && view.ready && !view.pending && !flow.running
+  const risk = useHealthConfirmation(view.after?.healthFactor, [view.account, values])
+  const canExecute = !!view.account && view.ready && risk.ready && !view.pending && !flow.running
   const execute = async () => {
-    const steps = view.buildSteps()
+    if (!canExecute) return
+    const steps = view.buildSteps(risk.accepted)
+    risk.onChange(false)
     if (steps.length) await flow.run(steps, { successMessage: values.mode === 'deposit' ? 'Leverage executed' : 'Deleverage executed' })
   }
   const amountAction = (label: string, onClick: () => void) => (
@@ -458,6 +462,8 @@ function Workbench({ chainId }: { chainId: number }) {
                   <RevokeAllowance chainId={chainId} flow={flow} token={swap.detail.loanToken}
                     spender={getChainAddresses(chainId).bundler3.generalAdapter1} decimals={swap.detail.loan?.decimals}
                     label={`${swap.detail.loan?.symbol ?? 'Loan'} → GeneralAdapter1`} />
+                  {view.ready && !view.pending && risk.error && <p className="text-xs text-destructive">{risk.error}</p>}
+                  {view.ready && !view.pending && <HealthConfirmation risk={risk} disabled={flow.running} />}
                   <TxSteps steps={flow.steps} chainId={chainId} />
                   {view.account ? (
                     <Button className="h-9 w-full" disabled={!canExecute} onClick={execute}>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { WAD, WARNING } from '../pool/math'
+import { healthAccepted } from './health'
 import { borrowOutcome, checkOutcomes } from './outcomes'
 
 describe('confirmed outcomes in base units', () => {
@@ -34,6 +35,14 @@ describe('confirmed outcomes in base units', () => {
     for (const n of [999999999999n, 1000000000001n]) {
       expect(() => checkOutcomes(preview, loan(10000n, n))).toThrow(/principal/)
     }
+  })
+
+  it('requires explicit consent from 1.0 inclusive to 1.05 exclusive', () => {
+    expect(healthAccepted(WARNING)).toBe(true)
+    expect(healthAccepted(WARNING - 1n)).toBe(false)
+    expect(healthAccepted(WAD)).toBe(false)
+    expect(healthAccepted(WAD, WAD)).toBe(true)
+    expect(healthAccepted(WAD - 1n, WAD - 1n)).toBe(false)
   })
 
   it('enforces relative HF and both absolute thresholds independently', () => {

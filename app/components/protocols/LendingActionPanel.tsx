@@ -3,6 +3,7 @@ import { erc4626Abi, formatUnits, getAddress, type Address } from 'viem'
 import { useAccount, usePublicClient, useReadContract } from 'wagmi'
 import { WalletButton } from '@/components/layout/WalletButton'
 import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
+import { HealthConfirmation, useHealthConfirmation } from '@/components/tx/HealthConfirmation'
 import { Preview } from '@/components/tx/Preview'
 import { RevokeAllowance } from '@/components/tx/RevokeAllowance'
 import { TxSteps } from '@/components/tx/TxSteps'
@@ -51,7 +52,6 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
   const [action, setAction] = useState<MarketAction>('supplyCollateral')
   const [value, setValue] = useState('')
   const [full, setFull] = useState(false)
-  const [accepted, setAccepted] = useState<bigint>()
   const euler = protocol === 'euler', fluid = protocol === 'fluid'
   const vault = row.key.split(':')[2]!
   // Revocation is independent of the health, price, lockdown and position reads.
@@ -72,13 +72,13 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
   const plan = amount ? quote.data : undefined
   const blocked = live.blocked ?? quote.blocked
   const limit = state && (state.max[action] ?? (action === 'repay' ? min(state.debt, state.loan.balance) : token?.balance))
-  const ready = !!plan?.steps.length && !flow.running && !blocked &&
-    (!plan.warning || accepted != null && plan.health! >= accepted)
-  const reset = () => { setValue(''); setFull(false); setAccepted(undefined) }
+  const risk = useHealthConfirmation(plan?.health, [...target, action, value, full])
+  const ready = !!plan?.steps.length && !flow.running && !blocked && risk.ready
+  const reset = () => { setValue(''); setFull(false) }
   const change = () => { reset(); flow.reset() }
   const submit = async () => {
     if (!ready || !plan) return
-    const steps = guardedSteps(plan, async () => (await load()).quote(input, plan))
+    const steps = guardedSteps(plan, async () => (await load()).quote(input, plan), risk.accepted)
     if (await flow.run(steps)) {
       reset()
       if (fluid && nft === '0') {
@@ -121,7 +121,6 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
       balance={token?.balance} balanceLabel="Wallet" max={limit} error={value && amount == null ? 'Invalid amount' : plan?.error}
       onChange={(v, max) => {
         setValue(v)
-        setAccepted(undefined)
         setFull(max && !!state && !!limit && (action === 'repay' && limit === (state.max.repay ?? state.debt) ||
           action === 'withdraw' && limit === state.supplied || action === 'withdrawCollateral' && limit === state.deposited))
       }} />
@@ -140,10 +139,7 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
     {full && <p className="text-xs">Max settles the entire position on this side. The amount can change with interest and rounding.</p>}
     {action === 'repay' && <p className="text-xs text-muted-foreground">Max allows up to 0.1% interest. Confirm the final revoke to clear any unused approval.</p>}
     {blocked && <p className="break-words text-xs text-destructive">{blocked} <button className="underline" onClick={() => live.blocked ? live.retry() : quote.retry()}>Refresh</button></p>}
-    {plan?.warning && <label className="block text-xs text-destructive">
-      <input type="checkbox" disabled={flow.running} checked={accepted != null && plan.health! >= accepted}
-        onChange={e => setAccepted(e.target.checked ? plan.health : undefined)} /> Health below 1.05. I accept the liquidation risk.
-    </label>}
+    <HealthConfirmation risk={risk} disabled={flow.running} />
     <TxSteps steps={flow.steps} chainId={chainId} />
     <Button className="w-full" disabled={!ready} onClick={submit}>{flow.running ? 'Confirm in wallet…' : marketActionLabels[action]}</Button>
     <RevokeAllowance chainId={chainId} flow={flow} spender={spender}

@@ -2,6 +2,10 @@ import { AccrualPosition, Market, MarketParams } from '@morpho-org/blue-sdk'
 import type { Address } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { planVaultAction } from '@/lib/vault/vaultActions'
+import { fmt } from '../format'
+import { satisfiesDepositRiskConstraints } from '../leverage/risk'
+import { guardedSteps } from '../tx/guarded'
+import { healthAccepted } from '../tx/health'
 import { checkOutcomes } from '../tx/outcomes'
 import { blueBorrow, maxAmount, planMarketAction } from './marketActions'
 
@@ -69,6 +73,65 @@ describe('market actions', () => {
     planMarketAction({ ...base, action: 'supplyCollateral', position: live, amount: 500n })
     planMarketAction({ ...base, action: 'supplyCollateral', position: live, amount: 500n })
     expect(live.collateral).toBe(0n)
+  })
+})
+
+describe('Blue USDC / aguaUSDCgc on the Osaka fork at Ethereum block 26716021', () => {
+  // Accrued market and position after the 1 USDC wallet + 2 USDC flash loan scenario.
+  const position = new AccrualPosition({
+    user, collateral: 2853134287204186919n, borrowShares: 1949706959292n, supplyShares: 488344412934n,
+  }, {
+    params: {
+      loanToken: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', collateralToken: '0xa98b4A70E17e55045CDE4972B95Bc2E8CEC22a0F',
+      oracle: '0x47c1699bcef8944DA8B6a687c0FC22dD49b143A3', irm: '0x870aC11D48B15DB9a138Cf899d20F13F79Ba00BC',
+      lltv: 915000000000000000n,
+    },
+    totalSupplyAssets: 6278138893665n, totalSupplyShares: 6131787954522539714n,
+    totalBorrowAssets: 5614385626954n, totalBorrowShares: 5472882919605598518n,
+    lastUpdate: 1798327782n, fee: 0n, price: 1051536640000000000000000n,
+  })
+
+  it.each([['borrow', 650000n], ['withdrawCollateral', 700000000000000000n]] as const)(
+    'requires consent before %s and rechecks health immediately before signing', async (action, amount) => {
+      expect(position.market.id).toBe('0x167f1d100200e7b7348a82f81e556f4f6c0271d79532073e57630ad9781a9ec8')
+      const plan = planMarketAction({ ...base, position, action, amount })
+      expect(fmt.hf(position.healthFactor)).toBe('1.37')
+      expect(fmt.hf(plan.health)).toBe('1.035')
+      expect(plan.warning).toBe(true)
+      let fresh = plan
+      const rebuild = async () => fresh
+      expect(guardedSteps(plan, rebuild)).toEqual([])
+      expect(guardedSteps(plan, rebuild, plan.health! + 1n)).toEqual([])
+      const [task] = guardedSteps(plan, rebuild, plan.health)
+      if (task?.kind !== 'task') throw Error('Missing refresh')
+      const [step] = await task.run() || []
+      if (step?.kind !== 'call' || !step.beforeSign) throw Error('Missing signing guard')
+      await step.beforeSign()
+      fresh = { ...plan, health: plan.health! - plan.health! / 10000n - 1n }
+      await expect(step.beforeSign()).rejects.toThrow(/Health/)
+      const unsafe = planMarketAction({ ...base, position, action, amount: action === 'borrow' ? 800000n : 800000000000000000n })
+      expect(unsafe.steps).toEqual([])
+      expect(unsafe.error).toBeDefined()
+    })
+
+  it('keeps leverage limits independent of liquidation risk consent', () => {
+    const next = position.borrow(650000n, 0n).position
+    const health = next.healthFactor!
+    expect(satisfiesDepositRiskConstraints(next, { minHealthAfter: 10n ** 18n })).toBe(true)
+    expect(healthAccepted(health)).toBe(false)
+    expect(healthAccepted(health, health)).toBe(true)
+    expect(satisfiesDepositRiskConstraints(next, { minHealthAfter: health + 1n })).toBe(false)
+  })
+
+  it('appends one exact revoke for buffered Max repayment only', () => {
+    const input = { ...base, position, action: 'repay' as const, loanBalance: 3000000n }
+    const max = planMarketAction({ ...input, amount: position.borrowAssets, isMax: true })
+    expect(max.steps).toMatchObject([
+      { kind: 'approve', amount: 2002118n },
+      { kind: 'call', call: { functionName: 'repay', args: [expect.anything(), 0n, position.borrowShares, user, '0x'] } },
+      { kind: 'approve', exact: true, amount: 0n, token: position.market.params.loanToken, spender: morpho },
+    ])
+    expect(planMarketAction({ ...input, amount: 1000000n }).steps).toHaveLength(2)
   })
 })
 

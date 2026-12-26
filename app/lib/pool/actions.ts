@@ -1,9 +1,10 @@
 import { maxUint256, parseAbi, type Address } from 'viem'
 import type { ActionPlan } from '@/lib/tx/guarded'
 import { borrowOutcome, debtLimit } from '@/lib/tx/outcomes'
+import { healthRisk } from '@/lib/tx/health'
 import { poolSettlement } from '@/lib/tx/settlement'
 import type { TxStep } from '@/lib/tx/useTxFlow'
-import { accountData, balance, min, scaled, WAD, WARNING, type Position, type reserveConfig } from './math'
+import { accountData, balance, min, scaled, WAD, type Position, type reserveConfig } from './math'
 
 export const poolWrites = parseAbi([
   'function supply(address,uint256,address,uint16)',
@@ -87,7 +88,8 @@ export function planPool(s: PoolState, input: PoolInput, confirmedLimit?: bigint
   }
   const { next, health, delta, debt, collateral, ltv } = project(s, { ...input, amount, full: full || (action === 'repay' && amount >= r.debt) })
   if (!toggle && !delta) return fail('Amount too small after index rounding')
-  if (health < WAD) return { ...fail('Health factor would fall below 1.0'), health, next }
+  const limits = healthRisk(health)
+  if (limits.error) return { ...fail(limits.error), health, next }
   if ((action === 'withdraw' || action === 'disable') && r.collateral && debt && r.ltv && s.others.some(p => p.collateral && !p.ltv)) {
     return fail('Remove zero-LTV collateral first.')
   }
@@ -140,7 +142,7 @@ export function planPool(s: PoolState, input: PoolInput, confirmedLimit?: bigint
   else if (action === 'borrow') call('borrow', [asset, amount, 2n, 0, user], 'Borrow')
   else call('setUserUseReserveAsCollateral', [asset, next.collateral], next.collateral ? 'Enable collateral' : 'Disable collateral')
   return {
-    steps, health, next, notice, approvalLimit, warning: health < WARNING,
+    steps, health, next, notice, approvalLimit, warning: limits.warning,
     confirmedAmount: toggle || full ? undefined : amount,
     sharesReceived: action === 'supply' ? delta : undefined,
     sharesSpent: action === 'withdraw' ? delta : undefined,

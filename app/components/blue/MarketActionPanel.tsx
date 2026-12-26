@@ -8,6 +8,7 @@ import { Link } from 'react-router'
 import { zeroAddress } from 'viem'
 import { HealthFactor, healthTone, toneClass } from '@/components/data/display'
 import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
+import { HealthConfirmation, useHealthConfirmation } from '@/components/tx/HealthConfirmation'
 import { Preview, type PreviewRow } from '@/components/tx/Preview'
 import { RevokeAllowance } from '@/components/tx/RevokeAllowance'
 import { TxSteps } from '@/components/tx/TxSteps'
@@ -112,16 +113,19 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
     flow.reset()
   }
 
+  const guarded = action === 'borrow' || action === 'withdrawCollateral'
+  const risk = useHealthConfirmation(plan?.health, [chainId, position?.market.id, user, action, value, isMax])
+  const ready = !!plan?.steps.length && !flow.running && (!guarded || risk.ready)
   const submit = async () => {
-    if (!plan?.steps.length || !position || !user || !client || !amount) return
-    const steps = action === 'borrow' ? guardedSteps(plan, async () => {
+    if (!ready || !plan || !position || !user || !client || !amount) return
+    const steps = guarded ? guardedSteps(plan, async () => {
       const blockNumber = await latestBlock(client)
       const [fresh, block] = await Promise.all([
         fetchAccrualPosition(user, position.market.id, client, { chainId, blockNumber }),
         client.getBlock({ blockNumber }),
       ])
       return planMarketAction({ action, position: fresh.accrueInterest(block.timestamp), user, morpho, amount, isMax })
-    }) : plan.steps
+    }, risk.accepted) : plan.steps
     const ok = await flow.run(steps, { successMessage: `${marketActionLabels[action]} complete` })
     if (ok) {
       setValue('')
@@ -190,10 +194,11 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
           decimals={loan?.decimals} label={`${loan?.symbol ?? 'Loan'} → Morpho`} />
         <RevokeAllowance chainId={chainId} flow={flow} token={detail.collateralToken} spender={morpho}
           decimals={collateral?.decimals} label={`${collateral?.symbol ?? 'Collateral'} → Morpho`} />
+        <HealthConfirmation risk={risk} disabled={flow.running} />
         <TxSteps steps={flow.steps} chainId={chainId} />
 
         {user ? (
-          <Button className="h-9 w-full" disabled={!plan?.steps.length || flow.running} onClick={submit}>
+          <Button className="h-9 w-full" disabled={!ready} onClick={submit}>
             {flow.running ? 'Confirm in wallet…' : marketActionLabels[action]}
           </Button>
         ) : <div className="[&>button]:h-9 [&>button]:w-full"><WalletButton /></div>}
@@ -206,7 +211,7 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
           </Button>
         )}
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Direct calls to Morpho Blue. Approvals use exact amounts (full repay adds at most 0.1% for interest accrued until inclusion); every call is simulated before your wallet is asked to sign.
+          Direct calls to Morpho Blue. Approvals use exact amounts (full repay adds at most 0.1% for interest accrued until inclusion). Confirm the final revoke to clear any remaining approval. Every call is simulated before your wallet is asked to sign.
           {position && position.market.params.collateralToken !== zeroAddress && <> Current health: <HealthFactor value={position.borrowShares === 0n ? undefined : position.healthFactor} className="text-[11px]" /></>}
         </p>
       </CardContent>

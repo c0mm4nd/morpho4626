@@ -1,4 +1,5 @@
-import { encodeFunctionData, erc20Abi, parseAbi, type Address } from 'viem'
+import { toast } from 'sonner'
+import { RpcRequestError, encodeFunctionData, erc20Abi, parseAbi, type Address } from 'viem'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { useTxFlow, type TxStep } from './useTxFlow'
 
@@ -125,8 +126,35 @@ it('checks every recovery entry and preserves positive and unreadable allowances
   expect(left[0]!.label).toContain('spender ' + token)
 })
 
-it('does not treat a transient preflight error as an unsupported RPC method', async () => {
-  actions.simulateCalls.mockRejectedValueOnce(Error('Temporary RPC outage'))
-  expect(await render().run([approval, operation])).toBe(false)
-  expect(actions.sendTransaction).not.toHaveBeenCalled()
+it.each([
+  [-32601, 'Method not found', true],
+  [-32601, 'Unknown RPC', true],
+  [-32603, 'The method eth_simulateV1 does not exist', true],
+  [-32603, 'upstream timeout', false],
+  [-32603, 'eth_simulateV1 temporarily unavailable', false],
+  [-32004, 'eth_simulateV1 not available right now', false],
+  [4200, 'rate limited', false],
+  [429, 'Too many requests', false],
+] as const)('handles eth_simulateV1 error %i %s before approval', async (code, message, fallback) => {
+  actions.simulateCalls.mockRejectedValueOnce(new RpcRequestError({
+    url: 'https://rpc.example', body: { method: 'eth_simulateV1' }, error: { code, message },
+  }))
+  actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+  expect(await render().run([approval, operation])).toBe(fallback)
+  expect(actions.sendTransaction).toHaveBeenCalledTimes(fallback ? 1 : 0)
+  expect(actions.simulateContract).toHaveBeenCalledTimes(fallback ? 1 : 0)
+  expect(actions.writeContract).toHaveBeenCalledTimes(fallback ? 1 : 0)
+  if (!fallback) expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/No approval.*retry/))
+})
+
+it('keeps a refused final revoke independently retryable after successful repayment', async () => {
+  const revoke = { ...approval, amount: 0n }
+  actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+    .mockResolvedValueOnce(12n).mockResolvedValueOnce(12n)
+  actions.sendTransaction.mockResolvedValueOnce('0x01').mockRejectedValueOnce(Error('Declined cleanup'))
+  expect(await render().run([approval, operation, revoke])).toBe(false)
+  expect(await render().steps.find(step => step.revoke)?.revoke?.()).toBe(true)
+  expect(actions.writeContract).toHaveBeenCalledTimes(1)
+  expect(actions.sendTransaction).toHaveBeenCalledTimes(3)
+  expect(render().steps.some(step => step.revoke)).toBe(false)
 })

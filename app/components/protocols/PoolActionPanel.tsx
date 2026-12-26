@@ -3,6 +3,7 @@ import { getAddress } from 'viem'
 import { useAccount, usePublicClient } from 'wagmi'
 import { WalletButton } from '@/components/layout/WalletButton'
 import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
+import { HealthConfirmation, useHealthConfirmation } from '@/components/tx/HealthConfirmation'
 import { Preview } from '@/components/tx/Preview'
 import { RevokeAllowance } from '@/components/tx/RevokeAllowance'
 import { TxSteps } from '@/components/tx/TxSteps'
@@ -43,7 +44,6 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
   const [tab, setTab] = useState<'supply' | 'withdraw' | 'borrow' | 'repay' | 'collateral'>('supply')
   const [value, setValue] = useState('')
   const [full, setFull] = useState(false)
-  const [accepted, setAccepted] = useState<bigint>()
   const toggle = tab === 'collateral'
   const action: PoolAction = toggle ? r?.collateral ? 'disable' : 'enable' : tab
   const amount = parseAmount(value, decimals)
@@ -51,12 +51,12 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
   const plan = state && planPool(state, input)
   const max = state && poolMax(state, action)
   const next = plan?.next
-  const ready = !!plan?.steps.length && !query.blocked && !flow.running &&
-    (!plan.warning || (accepted != null && plan.health != null && plan.health >= accepted))
-  const reset = () => { setValue(''); setFull(false); setAccepted(undefined) }
+  const risk = useHealthConfirmation(plan?.health, [row.key, action, value, full])
+  const ready = !!plan?.steps.length && !flow.running && !query.blocked && risk.ready
+  const reset = () => { setValue(''); setFull(false) }
   const submit = async () => {
     if (!ready || !plan) return
-    const steps = guardedSteps(plan, async () => planPool(await readPool(client!, target), input, plan.approvalLimit))
+    const steps = guardedSteps(plan, async () => planPool(await readPool(client!, target), input, plan.approvalLimit), risk.accepted)
     if (await flow.run(steps, { successMessage: `${labels[action]} complete` })) reset()
   }
   const units = (n?: bigint) => fmt.exact(n, decimals, 6)
@@ -78,7 +78,6 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
             setValue(v)
             const entered = fromMax ? max : parseAmount(v, decimals)
             setFull(fromMax && !!r && !!entered && ((action === 'withdraw' && entered === r.supplied) || (action === 'repay' && entered === r.debt)))
-            setAccepted(undefined)
           }}
           balance={action === 'withdraw' ? r?.supplied : action === 'borrow' ? max : state?.wallet}
           balanceLabel={action === 'withdraw' ? 'Supplied' : action === 'borrow' ? 'Available' : 'Wallet'}
@@ -95,11 +94,7 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
         {full && <p className="text-xs">Max {action === 'repay' ? 'repays all variable debt' : 'withdraws the entire supply'}. The amount changes with interest.</p>}
         <p className="text-xs text-muted-foreground">Debt and health are estimates checked before signing. Interest and prices can change before execution.</p>
         {query.blocked && <p className="break-words text-xs text-muted-foreground">{query.blocked} <button className="underline" onClick={() => query.retry()}>Refresh</button></p>}
-        {plan?.warning && <label className="flex items-start gap-2 rounded border border-destructive p-2 text-xs font-semibold text-destructive">
-          <input type="checkbox" disabled={flow.running} checked={accepted != null && plan.health! >= accepted}
-            onChange={e => setAccepted(e.target.checked ? plan.health : undefined)} />
-          Health below 1.05. A small price change could trigger liquidation. I accept this risk.
-        </label>}
+        <HealthConfirmation risk={risk} disabled={flow.running} />
         <TxSteps steps={flow.steps} chainId={chainId} />
         <Button className="h-9 w-full" disabled={!ready} onClick={submit}>
           {flow.running ? 'Confirm in wallet…' : labels[action]}

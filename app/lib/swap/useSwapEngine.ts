@@ -1,5 +1,6 @@
 import { getChainAddresses, type MarketId } from '@morpho-org/blue-sdk'
 import { blueBorrow } from '../blue/marketActions'
+import { healthAccepted } from '../tx/health'
 import { checkOutcomes } from '../tx/outcomes'
 import { accrualTimestamp } from '@/lib/blue/accrual'
 import { blueAbi, fetchAccrualPosition, getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
@@ -115,9 +116,12 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, quote.data, nonce, isAuthorized, position, form])
 
-  function buildSteps(): TxStep[] {
+  function buildSteps(accepted?: bigint): TxStep[] {
+    const health = plan.result?.finalPosition.healthFactor
+    if (health == null || !healthAccepted(health, accepted)) return []
     if (!user || !market || !quoteRequest || !addresses || !generalAdapter1) return []
-    const checkBorrow = (current: NonNullable<typeof position>, fresh: SwapPlan) => {
+    const checkBundle = (current: NonNullable<typeof position>, fresh: SwapPlan) => {
+      checkOutcomes({ health }, { health: fresh.finalPosition.healthFactor })
       if (!leverage) return
       if (!position || !plan.result) throw new Error('Review the new borrow preview.')
       checkOutcomes(blueBorrow(position, plan.result.flashAssets, plan.result.finalPosition.borrowAssets),
@@ -149,7 +153,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
         // A full exit sells the collateral that exists now, not the amount shown in the earlier preview.
         const swap = await fetchSellQuote(fullExit ? { ...quoteRequest, amount: freshPosition.collateral } : quoteRequest)
         const fresh = build(swap, freshNonce as bigint, freshAuthorized as boolean, freshPosition, fullExit ? freshPosition.collateral : undefined)
-        checkBorrow(freshPosition, fresh)
+        checkBundle(freshPosition, fresh)
         if (fullExit && (fresh.finalPosition.collateral !== 0n || fresh.finalPosition.borrowShares !== 0n)) {
           throw new Error('The position changed and this exit would not close it fully; review the preview and retry.')
         }
@@ -171,7 +175,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
         const freshPosition = raw.accrueInterest(accrualTimestamp(raw.market.lastUpdate))
         const fullExit = !leverage && form.withdrawAll
         const swap = await fetchSellQuote(fullExit ? { ...quoteRequest, amount: freshPosition.collateral } : quoteRequest)
-        checkBorrow(freshPosition, build(swap, nonce ?? 0n, isAuthorized ?? false, freshPosition, fullExit ? freshPosition.collateral : undefined))
+        checkBundle(freshPosition, build(swap, nonce ?? 0n, isAuthorized ?? false, freshPosition, fullExit ? freshPosition.collateral : undefined))
         return [...approve, sign]
       },
     }]
