@@ -1,5 +1,5 @@
 import { parseAbi, type Address, type ContractFunctionReturnType } from 'viem'
-import { readContract } from 'wagmi/actions'
+import { getBlockNumber, readContract } from 'wagmi/actions'
 import { z } from 'zod'
 import type { Balance, Discovery } from '@/lib/dashboard/other'
 import { fetchFluidVaults, FLUID_API, fluidHealth, fluidSide } from '../fluid'
@@ -27,19 +27,31 @@ const fluidResolverAbi = parseAbi([
 ])
 type Position = ContractFunctionReturnType<typeof fluidResolverAbi, 'view', 'positionByNftId'>
 
+const oracleAbi = parseAbi(['function getExchangeRateLiquidate() view returns (uint256)'])
+
+// VaultResolver falls back to the operate rate when the liquidation call reverts.
+export function verifiedLiquidationRate(resolved: bigint, direct?: bigint) {
+  return direct === resolved ? resolved : 0n
+}
+
 export async function fluidPositions(ctx: Context) {
   const { chainId, config, user, client } = ctx
   const abi = fluidResolverAbi
   const address = resolver[chainId]!
-  const ids = await readContract(config, { chainId, address, abi, functionName: 'positionsNftIdOfUser', args: [user] })
+  const blockNumber = await getBlockNumber(config, { chainId, cacheTime: 0 })
+  const ids = await readContract(config, { chainId, blockNumber, address, abi, functionName: 'positionsNftIdOfUser', args: [user] })
   const result: Discovery = { holdings: [] }
   if (!ids.length) return result
   const [positions, vaults] = await Promise.all([
-    batch<Position>(ctx, ids.map((id) => ({ address, abi, functionName: 'positionByNftId', args: [id] }))),
+    batch<Position>(ctx, ids.map((id) => ({ address, abi, functionName: 'positionByNftId', args: [id] })), blockNumber),
     client.fetchQuery({
       queryKey: ['fluid', 'vaults', chainId], queryFn: ({ signal }) => fetchFluidVaults(chainId, signal), staleTime: 60_000,
     }).catch(() => undefined),
   ])
+  const oracles = [...new Set(positions.flatMap((p) => p?.[0].borrow ? [p[1].configs.oracle] : []))]
+  const prices = await batch<bigint>(ctx, oracles.map((address) => ({
+    address, abi: oracleAbi, functionName: 'getExchangeRateLiquidate',
+  })), blockNumber)
   ids.forEach((id, i) => {
     const entry = positions[i]
     if (!entry || entry[0].nftId !== id || entry[0].owner.toLowerCase() !== user.toLowerCase()) {
@@ -63,11 +75,11 @@ export async function fluidPositions(ctx: Context) {
     }
     add('Collateral', p.supply)
     add('Borrowed', p.borrow)
-    const price = configs.oraclePriceLiquidate
+    const price = verifiedLiquidationRate(configs.oraclePriceLiquidate, prices[oracles.indexOf(configs.oracle)])
     const health = fluidHealth(p.supply, p.borrow, price, configs.liquidationThreshold)
     result.holdings.push({
       label: `Vault #${v?.id ?? '?'} · NFT #${id}${p.isLiquidated ? ' · Partially liquidated（已被部分清算）' : ''}`, balances, health,
-      reason: !v ? 'Vault metadata unavailable' : p.borrow && !price ? 'Liquidation price unavailable' : undefined,
+      reason: !v ? 'Vault metadata unavailable' : p.borrow && !price ? 'Liquidation price unavailable or inconsistent' : undefined,
     })
   })
   return result

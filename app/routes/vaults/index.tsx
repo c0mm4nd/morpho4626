@@ -75,7 +75,7 @@ const columns: Columns<EarnRow> = [
   }),
   col.accessor((row) => row.fee ?? -1, {
     id: 'fee', header: 'Perf. fee', sortFn: 'basic', meta: { align: 'right' },
-    cell: ({ row }) => (row.original.fee == null ? <span className="text-muted-foreground">—</span> : fmt.pct(row.original.fee, 0)),
+    cell: ({ row }) => (row.original.fee == null ? <span className="text-muted-foreground">—</span> : fmt.limit(row.original.fee)),
   }),
   col.accessor((row) => row.apy ?? -1, {
     id: 'apy', header: 'APY', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },

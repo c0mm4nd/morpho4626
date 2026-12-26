@@ -1,3 +1,4 @@
+import { verifiedLiquidationRate } from './positions/fluid'
 import { zeroAddress } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
 import { fetchFluidVaults, fluidHealth } from './fluid'
@@ -31,4 +32,11 @@ it('skips a malformed Fluid vault without discarding adjacent rates and reward t
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('rejects a resolver fallback, zero or a failed liquidation read', () => {
+  expect(verifiedLiquidationRate(42n, 42n)).toBe(42n)
+  expect(verifiedLiquidationRate(42n, 43n)).toBe(0n)
+  expect(verifiedLiquidationRate(42n)).toBe(0n)
+  expect(verifiedLiquidationRate(0n, 0n)).toBe(0n)
 })

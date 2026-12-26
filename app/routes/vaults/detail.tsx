@@ -72,7 +72,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
         <Stat label="APY 30d" value={<Apy value={detail.apy?.thirty_days} />} />
         <Stat
           label="Fees"
-          value={fees.performanceFee == null ? '—' : fmt.wadPct(fees.performanceFee, 1)}
+          value={fees.performanceFee == null ? '—' : fmt.limit(fees.performanceFee)}
           sub={fees.managementFeeAnnual ? `+ ${fmt.wadPct(fees.managementFeeAnnual, 2)}/yr mgmt` : 'performance'}
         />
       </StatGrid>

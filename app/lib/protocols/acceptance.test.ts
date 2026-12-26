@@ -11,7 +11,8 @@ import { batch, type Context } from './positions/shared'
 import { healthNotice } from '@/lib/dashboard/other'
 
 vi.mock('wagmi/actions', () => ({
-  readContract: async () => [20460n],
+  getBlockNumber: async () => 26716916n,
+  readContract: vi.fn(async () => [20460n]),
   readContracts: vi.fn(),
 }))
 afterEach(() => vi.clearAllMocks())
@@ -29,13 +30,16 @@ const vault: FluidVault = {
 }
 
 describe('Fluid resolver and smart rates', () => {
-  async function liquidated(supply: bigint, borrow: bigint, price = 10n ** 27n) {
+  async function liquidated(supply: bigint, borrow: bigint, price = 10n ** 27n, direct: bigint | null = price) {
     const { readContracts } = await import('wagmi/actions')
     const result = [
       { nftId: 20460n, owner: zeroAddress, isLiquidated: true, supply, borrow, beforeSupply: 100n },
-      { vault: zeroAddress, configs: { oraclePriceLiquidate: price, liquidationThreshold: 9000 } },
+      { vault: zeroAddress, configs: { oracle: zeroAddress, oraclePriceLiquidate: price, liquidationThreshold: 9000 } },
     ]
     vi.mocked(readContracts).mockResolvedValueOnce([{ status: 'success', result }])
+    if (borrow) vi.mocked(readContracts).mockResolvedValueOnce([direct == null
+      ? { status: 'failure', error: new Error('Oracle reverted') }
+      : { status: 'success', result: direct }])
     const client = { fetchQuery: async () => ({ rows: [vault] }) }
     return fluidPositions({ chainId: 1, user: zeroAddress, client } as unknown as Context)
   }
@@ -46,6 +50,18 @@ describe('Fluid resolver and smart rates', () => {
     expect(holdings[0]?.balances.map((b) => b.amount)).toEqual([4n, 3n])
     expect(holdings[0]?.health).toBe(1200000000000000000n)
     expect((await liquidated(4n, 3n, 0n)).holdings[0]?.health).toBeUndefined()
+  })
+
+  it.each([null, 43n])('keeps balances but reports unknown HF on a resolver fallback (%s)', async (direct) => {
+    const { readContract, readContracts } = await import('wagmi/actions')
+    const { holdings } = await liquidated(4n, 3n, 42n, direct)
+    expect(holdings[0]?.health).toBeUndefined()
+    expect(holdings[0]?.balances).toHaveLength(2)
+    expect(readContract).toHaveBeenCalledWith(undefined, expect.objectContaining({ blockNumber: 26716916n }))
+    expect(readContracts).toHaveBeenNthCalledWith(1, undefined, expect.objectContaining({ blockNumber: 26716916n }))
+    expect(readContracts).toHaveBeenNthCalledWith(2, undefined, expect.objectContaining({
+      blockNumber: 26716916n, contracts: [expect.objectContaining({ functionName: 'getExchangeRateLiquidate' })],
+    }))
   })
 
   it('hides only positions with neither collateral nor debt', async () => {

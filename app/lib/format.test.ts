@@ -44,6 +44,8 @@ describe('round-13 formatting', () => {
 it('keeps exact risk limits including Euler 9999 bp and sub-bp WADs', () => {
   expect(fmt.limit(9999 / 10000)).toBe('99.99%')
   expect(fmt.limit(0.999999)).toBe('99.9999%')
+  expect(fmt.limit(0.075)).toBe('7.5%')
+  expect(fmt.limit(0.225)).toBe('22.5%')
   expect(fmt.limit(0.915)).toBe('91.5%')
   expect(fmt.limit(999999999999999999n)).toBe('99.9999999999999999%')
   expect(fmt.limit(1n)).toBe('0.0000000000000001%')

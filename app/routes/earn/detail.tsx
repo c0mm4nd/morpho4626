@@ -56,7 +56,7 @@ export function EarnDetail() {
       <StatGrid>
         <Stat label={bridged ? 'Bridged value' : 'Total deposits'} value={fmt.usd(row.tvlUsd)} sub={row.totalAssets != null ? `${fmt.amount(row.totalAssets, row.asset?.decimals)} ${row.asset?.symbol ?? ''}` : undefined} />
         <Stat label="APY" value={<Apy value={row.apy} className="text-success" />} />
-        <Stat label="Performance fee" value={row.fee == null ? '—' : fmt.pct(row.fee, 0)} />
+        <Stat label="Performance fee" value={row.fee == null ? '—' : fmt.limit(row.fee)} />
         <Stat label="Curator" value={row.curator?.name ?? '—'} />
       </StatGrid>
       <Section title="Parameters">
