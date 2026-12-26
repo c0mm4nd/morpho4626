@@ -85,7 +85,9 @@ export function useMerklRewards() {
     staleTime: 10 * minute,
     retry: 1,
   })
-  const index = useMemo(() => indexOpportunities(query.data ?? []), [query.data])
+  // A failed refresh hides cached campaigns too: the page then says rewards are unavailable, and never shows
+  // an outdated APR next to that notice.
+  const index = useMemo(() => indexOpportunities(query.isError ? [] : query.data ?? []), [query.data, query.isError])
   const isLoading = query.isPending && query.fetchStatus !== 'idle'
   const { error } = query
   // Stable identity per data version so row memos downstream do not recompute every render.

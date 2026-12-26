@@ -112,7 +112,7 @@ function PageError({ error, resetErrorBoundary }: FallbackProps) {
   return (
     <Alert variant="destructive">
       <AlertDescription className="space-y-2">
-        <p>This page hit an unexpected error and stopped rendering. Your funds are not affected; nothing was sent.</p>
+        <p>This page hit an unexpected error and stopped rendering. If a transaction was in progress it may already have been sent: check your wallet's activity and your position before retrying anything.</p>
         <p className="font-mono text-[11px] opacity-80">{error instanceof Error ? error.message : String(error)}</p>
         <Button size="sm" variant="outline" className="h-7 text-xs" onClick={resetErrorBoundary}>Reload this page</Button>
       </AlertDescription>
