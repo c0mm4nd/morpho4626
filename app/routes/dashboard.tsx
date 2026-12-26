@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
 import { useDashboard, type MarketPositionRow, type VaultPositionRow } from '@/lib/dashboard/useDashboard'
 import { fmt } from '@/lib/format'
 
@@ -66,11 +67,15 @@ const marketColumns: Columns<MarketPositionRow> = [
   }),
   mcol.accessor((row) => Number(row.position.ltv ?? 0n), {
     id: 'ltv', header: 'LTV', sortFn: 'basic', meta: { align: 'right' },
-    cell: ({ row }) => row.original.position.borrowShares === 0n ? '—' : fmt.ltv(row.original.position.ltv, row.original.position.market.params.lltv),
+    cell: ({ row }) => row.original.position.borrowShares === 0n ? '—'
+      : !row.original.riskKnown ? <span className="text-destructive" title="Oracle price or interest rate could not be read">Unknown</span>
+      : fmt.ltv(row.original.position.ltv, row.original.position.market.params.lltv),
   }),
-  mcol.accessor((row) => (row.position.borrowShares === 0n ? Number.MAX_SAFE_INTEGER : Number(row.position.healthFactor ?? 0n)), {
+  mcol.accessor((row) => (row.position.borrowShares === 0n ? Number.MAX_SAFE_INTEGER : !row.riskKnown ? -1 : Number(row.position.healthFactor ?? 0n)), {
     id: 'hf', header: 'Health', sortFn: 'basic', meta: { align: 'right' },
-    cell: ({ row }) => row.original.position.borrowShares === 0n ? <span className="text-muted-foreground">—</span> : <HealthFactor value={row.original.position.healthFactor} />,
+    cell: ({ row }) => row.original.position.borrowShares === 0n ? <span className="text-muted-foreground">—</span>
+      : !row.original.riskKnown ? <span className="text-destructive" title="Oracle price or interest rate could not be read">Unknown</span>
+      : <HealthFactor value={row.original.position.healthFactor} />,
   }),
   mcol.accessor((row) => row.position.market.borrowApy, {
     id: 'rate', header: 'Supply / Borrow APY', sortFn: 'basic', meta: { align: 'right' },
@@ -90,6 +95,7 @@ export function Dashboard() {
   const user = (watched && isAddress(watched) ? watched : connected) as Address | undefined
   const [draft, setDraft] = useState('')
   const { markets, vaults, summary, gaps, isLoading, error } = useDashboard(user)
+  const loadingValue = isLoading ? <Skeleton className="h-6 w-20" /> : undefined
 
   const watch = (
     <form
@@ -125,16 +131,20 @@ export function Dashboard() {
         meta={<>{watched && <Badge variant="outline" className="h-5 gap-1 text-[11px]"><Eye className="size-3" /> Watching</Badge>}<AddressLink chainId={1} address={user} /></>}
         actions={watch}
       />
-      {error && <Alert variant="destructive"><AlertDescription>{error.message}</AlertDescription></Alert>}
+      {/* API errors carry the full request URL (with every market id); the path is enough here. */}
+      {error && <Alert variant="destructive"><AlertDescription>Some position data could not be loaded: {error.message.split('?')[0]}</AlertDescription></Alert>}
       {!isLoading && <DashboardGaps gaps={gaps} />}
       <StatGrid>
-        <Stat label="Net worth" value={fmt.usd(summary.netUsd)} sub={summary.partial ? 'Partial: see notice' : undefined} hint="Vault deposits + market supply + collateral − debt" />
-        <Stat label="Earning" value={fmt.usd(summary.earningUsd)}
-          sub={summary.avgEarnApy != null ? `${fmt.pct(summary.avgEarnApy)} avg APY${summary.avgApyPartial ? ' (known rates only)' : ''}` : summary.earningUsd > 0 ? 'Avg APY unknown' : undefined} />
-        <Stat label="Collateral" value={fmt.usd(summary.collateralUsd)} sub={summary.marketsPartial ? 'Partial' : undefined} />
-        <Stat label="Debt" value={fmt.usd(summary.borrowUsd)} sub={summary.marketsPartial ? 'Partial' : undefined} />
-        <Stat label="Lowest health" value={<HealthFactor value={summary.lowestHf} />} sub={gaps.healthUnknown ? `${gaps.healthUnknown} position${gaps.healthUnknown === 1 ? '' : 's'} unknown` : undefined} hint="Health factor below 1.0 is liquidatable" />
-        <Stat label="Positions" value={vaults.length + markets.length + gaps.missingMarkets} sub={`${vaults.length} vaults · ${markets.length + gaps.missingMarkets} markets${gaps.missingMarkets ? ` (${gaps.missingMarkets} unreadable)` : ''}`} />
+        <Stat label="Net worth" value={loadingValue ?? fmt.usd(summary.netUsd)} sub={!isLoading && summary.partial ? 'Partial: see notice' : undefined} hint="Vault deposits + market supply + collateral − debt" />
+        <Stat label="Earning" value={loadingValue ?? fmt.usd(summary.earningUsd)}
+          sub={isLoading ? undefined : summary.avgEarnApy != null ? `${fmt.pct(summary.avgEarnApy)} avg APY${summary.avgApyPartial ? ' (known rates only)' : ''}` : summary.earningUsd > 0 ? 'Avg APY unknown' : undefined} />
+        <Stat label="Collateral" value={loadingValue ?? fmt.usd(summary.collateralUsd)} sub={!isLoading && summary.marketsPartial ? 'Partial' : undefined} />
+        <Stat label="Debt" value={loadingValue ?? fmt.usd(summary.borrowUsd)} sub={!isLoading && summary.marketsPartial ? 'Partial' : undefined} />
+        <Stat label="Lowest health" hint="Health factor below 1.0 is liquidatable"
+          value={loadingValue ?? (gaps.healthUnknown > 0 ? <span className="text-destructive">Unknown</span> : <HealthFactor value={summary.lowestHf} />)}
+          sub={!isLoading && gaps.healthUnknown > 0 ? `${gaps.healthUnknown} unknown${summary.lowestHf != null ? ` · lowest known ${fmt.hf(summary.lowestHf)}` : ''}` : undefined} />
+        <Stat label="Positions" value={loadingValue ?? vaults.length + markets.length + gaps.missingMarkets + gaps.missingVaults}
+          sub={isLoading ? undefined : `${vaults.length + gaps.missingVaults} vaults · ${markets.length + gaps.missingMarkets} markets${gaps.missingMarkets + gaps.missingVaults ? ` (${gaps.missingMarkets + gaps.missingVaults} unreadable)` : ''}`} />
       </StatGrid>
       <Section title="Market positions">
         <DataTable
@@ -143,7 +153,7 @@ export function Dashboard() {
           loading={isLoading}
           initialSorting={[{ id: 'hf', desc: false }]}
           rowKey={(row) => `${row.chainId}:${row.marketId}`}
-          empty="No market positions."
+          empty={gaps.missingMarkets ? `${gaps.missingMarkets} market position${gaps.missingMarkets === 1 ? '' : 's'} could not be loaded.` : 'No market positions.'}
           onRowClick={(row) => navigate(`/markets/${row.chainId}/${row.marketId}`)}
         />
       </Section>
@@ -154,7 +164,7 @@ export function Dashboard() {
           loading={isLoading}
           initialSorting={[{ id: 'value', desc: true }]}
           rowKey={(row) => `${row.chainId}:${row.vault}`}
-          empty="No vault deposits."
+          empty={gaps.missingVaults ? `${gaps.missingVaults} vault position${gaps.missingVaults === 1 ? '' : 's'} could not be loaded.` : 'No vault deposits.'}
           onRowClick={(row) => navigate(`/vaults/${row.chainId}/${row.vault}`)}
         />
       </Section>
@@ -168,9 +178,10 @@ function DashboardGaps({ gaps }: { gaps: ReturnType<typeof useDashboard>['gaps']
   const have = (n: number) => (n === 1 ? 'has' : 'have')
   const are = (n: number) => (n === 1 ? 'is' : 'are')
   const lines = [
-    gaps.healthUnknown > 0 && `${plural(gaps.healthUnknown, 'borrowing position')} without a health factor (oracle read failed): the real lowest health may be lower.`,
-    gaps.missingMarkets > 0 && `${plural(gaps.missingMarkets, 'market position')} could not be read on-chain and ${are(gaps.missingMarkets)} left out of the table and totals.`,
-    gaps.unpriced > 0 && `${plural(gaps.unpriced, 'position')} ${have(gaps.unpriced)} no USD price and ${are(gaps.unpriced)} left out of the USD totals.`,
+    gaps.healthUnknown > 0 && `${plural(gaps.healthUnknown, 'borrowing position')} without a reliable health factor (position, oracle price or interest rate unreadable): check ${gaps.healthUnknown === 1 ? 'it' : 'them'} before relying on the lowest health.`,
+    gaps.missingMarkets > 0 && `${plural(gaps.missingMarkets, 'market position')} could not be loaded and ${are(gaps.missingMarkets)} left out of the table and totals.`,
+    gaps.missingVaults > 0 && `${plural(gaps.missingVaults, 'vault position')} could not be loaded and ${are(gaps.missingVaults)} left out of the table and totals.`,
+    gaps.unpriced > 0 && `${plural(gaps.unpriced, 'position')} ${have(gaps.unpriced)} a side without a USD price and ${are(gaps.unpriced)} left out of the USD totals entirely.`,
     gaps.apyUnknown > 0 && `${plural(gaps.apyUnknown, 'position')} ${have(gaps.apyUnknown)} an unknown APY and ${are(gaps.apyUnknown)} left out of the average.`,
   ].filter(Boolean) as string[]
   if (!lines.length) return null

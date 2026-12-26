@@ -24,6 +24,13 @@ export type MarketPositionRow = {
   collateralUsd: number | null
   /** False when the market uses the Adaptive Curve IRM but `rateAtTarget()` failed: its APYs are unknown, not 0. */
   apyKnown: boolean
+  /**
+   * LTV / health can be trusted: the oracle price is known and, for a debt, interest could be accrued (an
+   * unknown rate leaves the debt un-accrued, which overstates health right at the liquidation line).
+   */
+  riskKnown: boolean
+  /** Every non-zero side (supply, collateral, debt) has a USD value, so the position can enter USD totals. */
+  fullyPriced: boolean
 }
 
 export type VaultPositionRow = {
@@ -89,15 +96,12 @@ async function loadMarketPositions(config: Config, queryClient: QueryClient, cha
   const tokenAddresses = markets.flatMap((m) => [m.loan_token, m.collateral_token]).filter((a) => a !== zeroAddress)
   const [tokens, prices] = await Promise.all([fetchTokens(config, chainId, tokenAddresses), fetchPrices(queryClient, chainId, tokenAddresses)])
   const now = BigInt(Math.floor(Date.now() / 1000))
-  let missing = 0
-  const rows = positions.flatMap<MarketPositionRow>((p) => {
+  return positions.flatMap<MarketPositionRow>((p) => {
     const index = markets.findIndex((m) => m.market_id.toLowerCase() === p.market_id.toLowerCase())
     const api = markets[index]
     const state = reads[index * 3]
-    if (!api || state?.status !== 'success') {
-      missing++
-      return []
-    }
+    // Unreadable positions are reconciled against the API's list by the caller (counted, risk unknown).
+    if (!api || state?.status !== 'success') return []
     const [totalSupplyAssets, totalSupplyShares, totalBorrowAssets, totalBorrowShares, lastUpdate, fee] = state.result as readonly bigint[]
     const rate = reads[index * 3 + 1]
     const price = reads[index * 3 + 2]
@@ -116,15 +120,16 @@ async function loadMarketPositions(config: Config, queryClient: QueryClient, cha
     const loan = tokens.get(api.loan_token.toLowerCase())
     const collateral = tokens.get(api.collateral_token.toLowerCase())
     const loanPrice = prices.get(api.loan_token.toLowerCase())
+    const supplyUsd = toUsd(position.supplyAssets, loan?.decimals, loanPrice)
+    const borrowUsd = toUsd(position.borrowAssets, loan?.decimals, loanPrice)
+    const collateralUsd = toUsd(position.collateral, collateral?.decimals, prices.get(api.collateral_token.toLowerCase()))
+    const apyKnown = api.irm_address !== adaptiveCurveIrm || rate?.status === 'success'
     return [{
-      chainId, marketId: api.market_id, position, loan, collateral,
-      supplyUsd: toUsd(position.supplyAssets, loan?.decimals, loanPrice),
-      borrowUsd: toUsd(position.borrowAssets, loan?.decimals, loanPrice),
-      collateralUsd: toUsd(position.collateral, collateral?.decimals, prices.get(api.collateral_token.toLowerCase())),
-      apyKnown: api.irm_address !== adaptiveCurveIrm || rate?.status === 'success',
+      chainId, marketId: api.market_id, position, loan, collateral, supplyUsd, borrowUsd, collateralUsd, apyKnown,
+      riskKnown: position.borrowShares === 0n || (apyKnown && position.healthFactor != null),
+      fullyPriced: (position.supplyAssets === 0n || supplyUsd != null) && (position.collateral === 0n || collateralUsd != null) && (position.borrowAssets === 0n || borrowUsd != null),
     }]
   })
-  return { rows, missing }
 }
 
 async function loadVaultPositions(config: Config, queryClient: QueryClient, chainId: number, positions: ApiVaultPosition[]) {
@@ -178,8 +183,10 @@ export function useDashboard(user: Address | undefined) {
     queryFn: async () => {
       const active = (blue.data ?? []).filter((p) => p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n)
       const groups = groupByChain(active)
-      const results = await Promise.all([...groups].map(([chainId, list]) => loadMarketPositions(config, queryClient, chainId, list)))
-      return { rows: results.flatMap((r) => r.rows), missing: results.reduce((n, r) => n + r.missing, 0) }
+      // Chains load independently: one chain's failure (RPC, market metadata) must not blank the others.
+      const results = await Promise.allSettled([...groups].map(([chainId, list]) => loadMarketPositions(config, queryClient, chainId, list)))
+      if (results.length > 0 && results.every((r) => r.status === 'rejected')) throw (results[0] as PromiseRejectedResult).reason
+      return results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
     },
   })
   const vaultRows = useQuery({
@@ -187,41 +194,60 @@ export function useDashboard(user: Address | undefined) {
     enabled: !!vaults.data,
     queryFn: async () => {
       const groups = groupByChain((vaults.data ?? []).filter((p) => p.shares > 0n))
-      return (await Promise.all([...groups].map(([chainId, list]) => loadVaultPositions(config, queryClient, chainId, list)))).flat()
+      const results = await Promise.allSettled([...groups].map(([chainId, list]) => loadVaultPositions(config, queryClient, chainId, list)))
+      if (results.length > 0 && results.every((r) => r.status === 'rejected')) throw (results[0] as PromiseRejectedResult).reason
+      return results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
     },
   })
 
-  const marketList = markets.data?.rows ?? []
+  const marketList = markets.data ?? []
   const vaultList = vaultRows.data ?? []
   const sum = (values: (number | null)[]) => values.reduce<number>((acc, v) => acc + (v ?? 0), 0)
+
+  // Positions the API reports that we could not value (market metadata or state unreadable, or the whole
+  // load failed). They count as positions, and any with debt makes the lowest health unknown.
+  const read = new Set(marketList.map((m) => `${m.chainId}:${m.marketId.toLowerCase()}`))
+  const unreadable = (blue.data ?? [])
+    .filter((p) => supported.has(p.chain_id) && (p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n))
+    .filter((p) => !read.has(`${p.chain_id}:${p.market_id.toLowerCase()}`))
+  const marketsSettled = !!blue.data && !markets.isPending
+  const missing = marketsSettled ? unreadable : []
+  const readVaults = new Set(vaultList.map((v) => `${v.chainId}:${v.vault.toLowerCase()}`))
+  const missingVaults = vaults.data && !vaultRows.isPending
+    ? vaults.data.filter((p) => supported.has(p.chain_id) && p.shares > 0n && !readVaults.has(`${p.chain_id}:${p.vault_address.toLowerCase()}`)).length
+    : 0
+
   const borrowing = marketList.filter((row) => row.position.borrowShares > 0n)
-  const lowestHf = borrowing.reduce<bigint | undefined>((min, row) => {
+  const lowestHf = borrowing.filter((row) => row.riskKnown).reduce<bigint | undefined>((min, row) => {
     const hf = row.position.healthFactor
     return hf != null && (min == null || hf < min) ? hf : min
   }, undefined)
+  // USD totals only take positions whose every side is priced: half a position (collateral without its
+  // debt, or the reverse) would swing net worth by the whole unpriced side.
+  const priced = marketList.filter((m) => m.fullyPriced)
   const vaultUsd = sum(vaultList.map((v) => v.usd))
-  const supplyUsd = sum(marketList.map((m) => m.supplyUsd))
-  const collateralUsd = sum(marketList.map((m) => m.collateralUsd))
-  const borrowUsd = sum(marketList.map((m) => m.borrowUsd))
+  const supplyUsd = sum(priced.map((m) => m.supplyUsd))
+  const collateralUsd = sum(priced.map((m) => m.collateralUsd))
+  const borrowUsd = sum(priced.map((m) => m.borrowUsd))
   // Average APY only over positions whose value and rate are both known; what was left out is reported.
   const earning = vaultList.map((v) => ({ usd: v.usd, apy: v.apy }))
-    .concat(marketList.filter((m) => m.position.supplyShares > 0n).map((m) => ({ usd: m.supplyUsd, apy: m.apyKnown ? m.position.market.supplyApy : null })))
+    .concat(priced.filter((m) => m.position.supplyShares > 0n).map((m) => ({ usd: m.supplyUsd, apy: m.apyKnown ? m.position.market.supplyApy : null })))
   const rated = earning.filter((e): e is { usd: number; apy: number } => e.usd != null && e.apy != null)
   const ratedUsd = rated.reduce((acc, e) => acc + e.usd, 0)
   const earningUsd = sum(earning.map((e) => e.usd))
 
   // Anything that makes a total or the risk summary incomplete, so the page never presents it as final.
-  const unpricedMarkets = marketList.filter((m) => (m.position.supplyAssets > 0n && m.supplyUsd == null)
-      || (m.position.collateral > 0n && m.collateralUsd == null)
-      || (m.position.borrowAssets > 0n && m.borrowUsd == null)).length
+  const unpricedMarkets = marketList.length - priced.length
   const unpriced = vaultList.filter((v) => v.assets > 0n && v.usd == null).length + unpricedMarkets
   const gaps = {
-    /** Positions found by the API whose on-chain market state could not be read (not shown in the table). */
-    missingMarkets: markets.data?.missing ?? 0,
+    /** Positions found by the API that could not be read on-chain (not shown in the table). */
+    missingMarkets: missing.length,
+    /** Vault positions found by the API that could not be loaded (left out of the table and totals). */
+    missingVaults,
     unpriced,
     apyUnknown: vaultList.filter((v) => v.apyFailed).length + marketList.filter((m) => !m.apyKnown).length,
-    /** Borrowing positions without a health factor (oracle read failed): the lowest health may be lower. */
-    healthUnknown: borrowing.filter((row) => row.position.healthFactor == null).length,
+    /** Borrowing positions whose health cannot be trusted (oracle/rate/state unreadable): the real lowest may be lower. */
+    healthUnknown: borrowing.filter((row) => !row.riskKnown).length + missing.filter((p) => p.borrow_shares > 0n).length,
   }
 
   return {
@@ -233,7 +259,7 @@ export function useDashboard(user: Address | undefined) {
     summary: {
       netUsd: vaultUsd + supplyUsd + collateralUsd - borrowUsd,
       /** Net worth, collateral and debt leave out unpriced or unread positions. */
-      partial: gaps.unpriced > 0 || gaps.missingMarkets > 0,
+      partial: gaps.unpriced > 0 || gaps.missingMarkets > 0 || gaps.missingVaults > 0,
       /** Collateral and debt are only affected by market positions. */
       marketsPartial: unpricedMarkets > 0 || gaps.missingMarkets > 0,
       earningUsd,
