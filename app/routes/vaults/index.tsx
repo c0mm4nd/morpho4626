@@ -10,6 +10,8 @@ import { RangeChips, RangeFilters, type RangeField } from '@/components/filters/
 import { Switch } from '@/components/ui/switch'
 import { useUrlFilters } from '@/hooks/use-url-filters'
 import { useUserPositions } from '@/lib/morpho-api/hooks'
+import { chainKey } from '@/lib/morpho-api/onchain'
+import { ChainBadge, NetworkSelect, resolveNetwork } from '@/components/filters/NetworkSelect'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { fmt, shortAddress } from '@/lib/format'
@@ -17,6 +19,11 @@ import { useVaultRows, type VaultRow } from '@/lib/morpho-api/rows'
 import { AmountCell } from '@/routes/markets'
 
 const col = columnsFor<VaultRow>()
+
+const chainColumn = col.accessor((row) => chainName(row.chainId), {
+  id: 'chain', header: 'Chain', sortFn: 'text',
+  cell: ({ row }) => <ChainBadge chainId={row.original.chainId} />,
+})
 
 const columns: Columns<VaultRow> = [
   col.accessor('name', {
@@ -72,25 +79,29 @@ const rangeFields: RangeField[] = [
   { key: 'maxFee', label: 'Performance fee', unit: 'pct', bound: 'max' },
 ]
 const filterKeys = {
-  text: ['q'] as const,
-  lists: ['asset', 'curator', 'version'] as const,
+  text: ['q', 'network'] as const,
+  sticky: ['network'] as const,
+  lists: ['chain', 'asset', 'curator', 'version'] as const,
   numbers: ['minTvl', 'minApy', 'maxFee'] as const,
   flags: ['mine', 'small'] as const,
 }
 type FilterKey = (typeof filterKeys)[keyof typeof filterKeys][number]
 
-const curatorKey = (row: VaultRow) => row.curatorInfo?.curator_id ?? (row.curator && row.curator !== zeroAddress ? row.curator.toLowerCase() : 'none')
+const curatorKey = (row: VaultRow) => row.curatorInfo?.curator_id ?? (row.curator && row.curator !== zeroAddress ? chainKey(row.chainId, row.curator) : 'none')
 
 export function Vaults() {
   const chainId = useChainId()
   const navigate = useNavigate()
   const { address } = useAccount()
-  const { rows, isLoading, error, partialError, apyLoaded, total } = useVaultRows(chainId)
   const filters = useUrlFilters<FilterKey>(filterKeys)
+  const chainIds = useMemo(() => resolveNetwork(filters.text.network, chainId), [filters.text.network, chainId])
+  const allChains = chainIds.length > 1
+  const { rows, isLoading, error, partialError, apyLoaded, total } = useVaultRows(chainIds)
   const { vaults: positions } = useUserPositions(address)
   const mine = useMemo(() => new Set((positions.data ?? [])
-    .filter((p) => p.chain_id === chainId && p.shares > 0n)
-    .map((p) => p.vault_address.toLowerCase())), [positions.data, chainId])
+    .filter((p) => p.shares > 0n)
+    .map((p) => chainKey(p.chain_id, p.vault_address))), [positions.data])
+  const tableColumns = useMemo(() => (allChains ? [columns[0]!, chainColumn, ...columns.slice(1)] : columns), [allChains])
 
 
   const { lists, numbers, flags, text } = filters
@@ -101,10 +112,11 @@ export function Vaults() {
     const atLeast = (value: number | null | undefined, min: number | undefined) => min == null || (value != null && value >= min)
     const atMost = (value: number | null | undefined, max: number | undefined) => max == null || (value != null && value <= max)
     return (row: (typeof rows)[number], skip?: string) =>
+      (skip === 'chain' || inList(lists.chain, String(row.chainId))) &&
       (skip === 'asset' || inList(lists.asset, row.asset)) &&
       (skip === 'curator' || inList(lists.curator, curatorKey(row))) &&
       (skip === 'version' || inList(lists.version, row.version)) &&
-      (!flags.mine || mine.has(row.address.toLowerCase())) &&
+      (!flags.mine || mine.has(chainKey(row.chainId, row.address))) &&
       (flags.small || flags.mine || row.tvlUsd == null || row.tvlUsd >= SMALL_VAULT_USD) &&
       atLeast(row.tvlUsd, numbers.minTvl) &&
       atLeast(row.apy, numbers.minApy) &&
@@ -113,6 +125,7 @@ export function Vaults() {
   }, [lists, numbers, flags, text, mine])
   const filtered = useMemo(() => rows.filter((row) => matches(row)), [rows, matches])
   const facets = useMemo(() => ({
+    chain: facetOptions(rows, rows.filter((r) => matches(r, 'chain')), (r) => String(r.chainId), (r) => chainName(r.chainId), undefined, lists.chain),
     asset: facetOptions(rows, rows.filter((r) => matches(r, 'asset')), (r) => r.asset, (r) => r.assetToken?.symbol ?? r.asset.slice(0, 8), (r) => <TokenIcon token={r.assetToken} className="size-4" />, lists.asset),
     curator: facetOptions(rows, rows.filter((r) => matches(r, 'curator')), curatorKey, (r) => r.curatorInfo?.name ?? (r.curator && r.curator !== zeroAddress ? shortAddress(r.curator) : 'No curator'), (r) => (r.curatorInfo?.image_url ? <img src={r.curatorInfo.image_url} alt="" className="size-4 rounded-full" /> : undefined), lists.curator),
     version: facetOptions(rows, rows.filter((r) => matches(r, 'version')), (r) => r.version, (r) => (r.version === 'v1' ? 'MetaMorpho V1' : 'Vault V2'), undefined, lists.version),
@@ -121,12 +134,14 @@ export function Vaults() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Vaults" description={`Listed MetaMorpho (V1) and Vault V2 on ${chainName(chainId)}. Deposit to earn curated yield.`} />
+      <PageHeader title="Vaults" description={`Listed MetaMorpho (V1) and Vault V2 on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Deposit to earn curated yield.`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load vaults: {String(error.message)}</AlertDescription></Alert>}
       {!error && partialError && <Alert><AlertDescription>{partialError}</AlertDescription></Alert>}
       <div className="space-y-2">
         <ListToolbar status={isLoading ? 'Loading…' : `${filtered.length} of ${rows.length} vaults${apyLoaded < total ? ` · APY ${apyLoaded}/${total}` : ''}`}>
+          <NetworkSelect value={text.network} fallback={chainId} onChange={(network) => filters.update({ network, chain: undefined })} />
           <SearchInput value={text.q} onChange={(q) => filters.update({ q })} placeholder="Vault, curator, asset or address" />
+          {allChains && <FacetedFilter title="Chain" options={facets.chain} selected={lists.chain} onChange={(chain) => filters.update({ chain })} />}
           <FacetedFilter title="Asset" options={facets.asset} selected={lists.asset} onChange={(asset) => filters.update({ asset })} />
           <FacetedFilter title="Curator" options={facets.curator} selected={lists.curator} onChange={(curator) => filters.update({ curator })} />
           <FacetedFilter title="Version" options={facets.version} selected={lists.version} onChange={(version) => filters.update({ version })} />
@@ -144,21 +159,21 @@ export function Vaults() {
         <RangeChips fields={rangeFields} values={numbers} onRemove={(key) => filters.update({ [key]: undefined })} />
       </div>
       <DataTable
-        columns={columns}
+        columns={tableColumns}
         data={filtered}
         loading={isLoading}
         initialSorting={[{ id: 'tvl', desc: true }]}
         empty={rows.length > 0 ? (
           <span className="inline-flex flex-col items-center gap-2">
-            <span>No vaults match these filters ({rows.length} on this chain{hiddenSmall ? `, ${hiddenSmall} small ones hidden` : ''}).</span>
+            <span>No vaults match these filters ({rows.length} {allChains ? 'in total' : 'on this chain'}{hiddenSmall ? `, ${hiddenSmall} small ones hidden` : ''}).</span>
             <span className="flex gap-2">
               {hiddenSmall > 0 && <Button size="sm" variant="outline" onClick={() => filters.update({ small: true })}>Show small vaults</Button>}
               {filters.active && <Button size="sm" variant="outline" onClick={filters.reset}>Reset filters</Button>}
             </span>
           </span>
-        ) : 'No vaults on this chain.'}
-        resetKey={`${filters.key}|${chainId}`}
-        rowKey={(row) => row.address}
+        ) : allChains ? 'No vaults.' : 'No vaults on this chain.'}
+        resetKey={`${filters.key}|${chainIds.join()}`}
+        rowKey={(row) => chainKey(row.chainId, row.address)}
         onRowClick={(row) => navigate(`/vaults/${row.chainId}/${row.address}`)}
       />
     </div>

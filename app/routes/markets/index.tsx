@@ -10,12 +10,19 @@ import { RangeChips, RangeFilters, type RangeField } from '@/components/filters/
 import { Switch } from '@/components/ui/switch'
 import { useUrlFilters } from '@/hooks/use-url-filters'
 import { useUserPositions } from '@/lib/morpho-api/hooks'
+import { chainKey } from '@/lib/morpho-api/onchain'
+import { ChainBadge, NetworkSelect, resolveNetwork } from '@/components/filters/NetworkSelect'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { fmt } from '@/lib/format'
 import { useMarketRows, type MarketRow } from '@/lib/morpho-api/rows'
 
 const col = columnsFor<MarketRow>()
+
+const chainColumn = col.accessor((row) => chainName(row.chainId), {
+  id: 'chain', header: 'Chain', sortFn: 'text',
+  cell: ({ row }) => <ChainBadge chainId={row.original.chainId} />,
+})
 
 const columns: Columns<MarketRow> = [
   col.accessor((row) => `${row.collateral?.symbol ?? ''}/${row.loan?.symbol ?? ''}`, {
@@ -74,8 +81,9 @@ const rangeFields: RangeField[] = [
   { key: 'maxUtil', label: 'Utilization', unit: 'pct', bound: 'max' },
 ]
 const filterKeys = {
-  text: ['q'] as const,
-  lists: ['collateral', 'loan', 'lltv'] as const,
+  text: ['q', 'network'] as const,
+  sticky: ['network'] as const,
+  lists: ['chain', 'collateral', 'loan', 'lltv'] as const,
   numbers: ['minSupply', 'minLiquidity', 'minSupplyApy', 'maxBorrowApy', 'minUtil', 'maxUtil'] as const,
   flags: ['mine', 'small'] as const,
 }
@@ -87,12 +95,15 @@ export function Markets() {
   const chainId = useChainId()
   const navigate = useNavigate()
   const { address } = useAccount()
-  const { rows, isLoading, error } = useMarketRows(chainId)
   const filters = useUrlFilters<FilterKey>(filterKeys)
+  const chainIds = useMemo(() => resolveNetwork(filters.text.network, chainId), [filters.text.network, chainId])
+  const allChains = chainIds.length > 1
+  const { rows, isLoading, error } = useMarketRows(chainIds)
   const { blue } = useUserPositions(address)
   const mine = useMemo(() => new Set((blue.data ?? [])
-    .filter((p) => p.chain_id === chainId && (p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n))
-    .map((p) => p.market_id.toLowerCase())), [blue.data, chainId])
+    .filter((p) => p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n)
+    .map((p) => chainKey(p.chain_id, p.market_id))), [blue.data])
+  const tableColumns = useMemo(() => (allChains ? [columns[0]!, chainColumn, ...columns.slice(1)] : columns), [allChains])
 
 
   const { lists, numbers, flags, text } = filters
@@ -103,10 +114,11 @@ export function Markets() {
     const atLeast = (value: number | null | undefined, min: number | undefined) => min == null || (value != null && value >= min)
     const atMost = (value: number | null | undefined, max: number | undefined) => max == null || (value != null && value <= max)
     return (row: (typeof rows)[number], skip?: string) =>
+      (skip === 'chain' || inList(lists.chain, String(row.chainId))) &&
       (skip === 'collateral' || inList(lists.collateral, row.api.collateral_token)) &&
       (skip === 'loan' || inList(lists.loan, row.api.loan_token)) &&
       (skip === 'lltv' || inList(lists.lltv, row.lltv.toString())) &&
-      (!flags.mine || mine.has(row.id.toLowerCase())) &&
+      (!flags.mine || mine.has(chainKey(row.chainId, row.id))) &&
       // Small markets are hidden unless asked for, matched by the user's own position, or of unknown size.
       (flags.small || flags.mine || row.supplyUsd == null || row.supplyUsd >= SMALL_MARKET_USD) &&
       atLeast(row.supplyUsd, numbers.minSupply) &&
@@ -119,6 +131,7 @@ export function Markets() {
   }, [lists, numbers, flags, text, mine])
   const filtered = useMemo(() => rows.filter((row) => matches(row)), [rows, matches])
   const facets = useMemo(() => ({
+    chain: facetOptions(rows, rows.filter((r) => matches(r, 'chain')), (r) => String(r.chainId), (r) => chainName(r.chainId), undefined, lists.chain),
     collateral: facetOptions(rows, rows.filter((r) => matches(r, 'collateral')), (r) => r.api.collateral_token, (r) => r.collateral?.symbol ?? r.api.collateral_token.slice(0, 8), (r) => <TokenIcon token={r.collateral} className="size-4" />, lists.collateral),
     loan: facetOptions(rows, rows.filter((r) => matches(r, 'loan')), (r) => r.api.loan_token, (r) => r.loan?.symbol ?? r.api.loan_token.slice(0, 8), (r) => <TokenIcon token={r.loan} className="size-4" />, lists.loan),
     lltv: facetOptions(rows, rows.filter((r) => matches(r, 'lltv')), (r) => r.lltv.toString(), (r) => fmt.wadPct(r.lltv, 1), undefined, lists.lltv).sort((a, b) => Number(BigInt(b.value) - BigInt(a.value))),
@@ -127,11 +140,13 @@ export function Markets() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Markets" description={`Morpho Blue markets listed on ${chainName(chainId)}. Supply, borrow and manage collateral directly.`} />
+      <PageHeader title="Markets" description={`Morpho Blue markets listed on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Supply, borrow and manage collateral directly.`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load markets: {String(error.message)}</AlertDescription></Alert>}
       <div className="space-y-2">
         <ListToolbar status={isLoading ? 'Loading…' : `${filtered.length} of ${rows.length} markets`}>
+          <NetworkSelect value={text.network} fallback={chainId} onChange={(network) => filters.update({ network, chain: undefined })} />
           <SearchInput value={text.q} onChange={(q) => filters.update({ q })} placeholder="Symbol, market id or token address" />
+          {allChains && <FacetedFilter title="Chain" options={facets.chain} selected={lists.chain} onChange={(chain) => filters.update({ chain })} />}
           <FacetedFilter title="Collateral" options={facets.collateral} selected={lists.collateral} onChange={(collateral) => filters.update({ collateral })} />
           <FacetedFilter title="Loan asset" options={facets.loan} selected={lists.loan} onChange={(loan) => filters.update({ loan })} />
           <FacetedFilter title="LLTV" options={facets.lltv} selected={lists.lltv} onChange={(lltv) => filters.update({ lltv })} />
@@ -149,21 +164,21 @@ export function Markets() {
         <RangeChips fields={rangeFields} values={numbers} onRemove={(key) => filters.update({ [key]: undefined })} />
       </div>
       <DataTable
-        columns={columns}
+        columns={tableColumns}
         data={filtered}
         loading={isLoading}
         initialSorting={[{ id: 'supply', desc: true }]}
         empty={rows.length > 0 ? (
           <span className="inline-flex flex-col items-center gap-2">
-            <span>No markets match these filters ({rows.length} on this chain{hiddenSmall ? `, ${hiddenSmall} small ones hidden` : ''}).</span>
+            <span>No markets match these filters ({rows.length} {allChains ? 'in total' : 'on this chain'}{hiddenSmall ? `, ${hiddenSmall} small ones hidden` : ''}).</span>
             <span className="flex gap-2">
               {hiddenSmall > 0 && <Button size="sm" variant="outline" onClick={() => filters.update({ small: true })}>Show small markets</Button>}
               {filters.active && <Button size="sm" variant="outline" onClick={filters.reset}>Reset filters</Button>}
             </span>
           </span>
-        ) : 'No markets on this chain.'}
-        resetKey={`${filters.key}|${chainId}`}
-        rowKey={(row) => row.id}
+        ) : allChains ? 'No markets.' : 'No markets on this chain.'}
+        resetKey={`${filters.key}|${chainIds.join()}`}
+        rowKey={(row) => chainKey(row.chainId, row.id)}
         onRowClick={(row) => navigate(`/markets/${row.chainId}/${row.id}`)}
       />
     </div>

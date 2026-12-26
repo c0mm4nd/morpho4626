@@ -3,10 +3,11 @@ import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query
 import { useCallback, useMemo } from 'react'
 import type { Address, Hex } from 'viem'
 import {
-  fetchCurators, fetchListedMarkets, fetchListedVaultsByVersion, fetchMarketsById, fetchMarketState, fetchToken, fetchTokenPrice,
+  fetchAllListedMarkets, fetchAllListedVaultsByVersion, fetchCurators, fetchMarketsById, fetchMarketState, fetchToken, fetchTokenPrice,
   fetchUserBluePositions, fetchUserVaultPositions, fetchVaultAllocations, fetchVaultApy, fetchVaultState,
   type ApiCurator, type ApiMarket, type ApiMarketState, type ApiToken, type ApiVault, type VaultVersion,
 } from './rest'
+import { chainKey, type ChainToken } from './onchain'
 
 const minute = 60_000
 const key = (address: string) => address.toLowerCase()
@@ -34,13 +35,26 @@ export function toMarket(market: ApiMarket, state: ApiMarketState) {
   })
 }
 
-export function useListedMarkets(chainId: number) {
-  return useQuery({
-    queryKey: ['morpho-api', 'markets', chainId],
-    queryFn: ({ signal }) => fetchListedMarkets(chainId, signal),
+/**
+ * Listed markets for a set of chains. The Read API returns every listed market in one request, so a single
+ * cached query serves any chain selection (switching networks does not refetch).
+ */
+export function useListedMarketsMulti(chainIds: number[]) {
+  const query = useQuery({
+    queryKey: ['morpho-api', 'markets', 'all'],
+    queryFn: ({ signal }) => fetchAllListedMarkets(signal),
     staleTime: 10 * minute,
   })
+  const wanted = chainIds.join()
+  const data = useMemo(() => {
+    const set = new Set(chainIds)
+    return query.data?.filter((m) => set.has(m.chain_id))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query.data, wanted])
+  return { data, isLoading: query.isLoading, error: query.error }
 }
+
+export const useListedMarkets = (chainId: number) => useListedMarketsMulti([chainId])
 
 export function useMarketsById(chainId: number, marketIds: Hex[]) {
   const ids = [...new Set(marketIds.map((id) => id.toLowerCase() as Hex))].sort()
@@ -114,27 +128,49 @@ export function useTokenPrices(chainId: number, addresses: (Address | undefined)
   }) as Map<string, number>
 }
 
+/** USD prices for tokens on any chains, keyed by `chainId:address`. */
+export function useTokenPricesMulti(tokens: (ChainToken | undefined)[]) {
+  const unique = [...new Map(tokens.filter((t): t is ChainToken => !!t?.address).map((t) => [chainKey(t.chainId, t.address), t])).values()]
+    .sort((a, b) => chainKey(a.chainId, a.address).localeCompare(chainKey(b.chainId, b.address)))
+  const keys = unique.map((t) => chainKey(t.chainId, t.address))
+  const combine = useCallback(combineByAddress<number | null>(keys as Address[]), [keys.join()])
+  return useQueries({
+    queries: unique.map(({ chainId, address }) => ({
+      queryKey: ['morpho-api', 'price', chainId, key(address)],
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchTokenPrice(chainId, address, signal),
+      staleTime: 5 * minute,
+      retry: 1,
+    })),
+    combine,
+  }) as Map<string, number>
+}
+
 export const lookup = <T,>(map: Map<string, T>, address: string | undefined) => (address ? map.get(key(address)) : undefined)
+export const lookupOn = <T,>(map: Map<string, T>, chainId: number, address: string | undefined) => (address ? map.get(chainKey(chainId, address)) : undefined)
 
 /**
  * V1 and V2 listings as independent queries. `partialError` names a version whose listing failed while the
  * other loaded, so callers can say the list is incomplete instead of silently dropping vaults.
  */
-export function useListedVaults(chainId: number) {
+export function useListedVaultsMulti(chainIds: number[]) {
+  // One request per version covers every chain; filter to the selection client-side.
   const v1 = useQuery({
-    queryKey: ['morpho-api', 'vaults', chainId, 'v1'],
-    queryFn: ({ signal }) => fetchListedVaultsByVersion('v1', chainId, signal),
+    queryKey: ['morpho-api', 'vaults', 'all', 'v1'],
+    queryFn: ({ signal }) => fetchAllListedVaultsByVersion('v1', signal),
     staleTime: 10 * minute,
   })
   const v2 = useQuery({
-    queryKey: ['morpho-api', 'vaults', chainId, 'v2'],
-    queryFn: ({ signal }) => fetchListedVaultsByVersion('v2', chainId, signal),
+    queryKey: ['morpho-api', 'vaults', 'all', 'v2'],
+    queryFn: ({ signal }) => fetchAllListedVaultsByVersion('v2', signal),
     staleTime: 10 * minute,
   })
-  const data = useMemo(
-    () => (v1.data || v2.data ? [...(v1.data ?? []), ...(v2.data ?? [])] : undefined),
-    [v1.data, v2.data],
-  )
+  const wanted = chainIds.join()
+  const data = useMemo(() => {
+    if (!v1.data && !v2.data) return undefined
+    const set = new Set(chainIds)
+    return [...(v1.data ?? []), ...(v2.data ?? [])].filter((v) => set.has(v.chainId))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [v1.data, v2.data, wanted])
   const failed = [v1.isError && 'V1', v2.isError && 'V2'].filter(Boolean) as string[]
   return {
     data,
@@ -148,18 +184,21 @@ export function useListedVaults(chainId: number) {
   }
 }
 
-export function useVaultApys(chainId: number, vaults: Pick<ApiVault, 'address' | 'version'>[] | undefined) {
+export const useListedVaults = (chainId: number) => useListedVaultsMulti([chainId])
+
+/** 24h APY per vault (any chains), keyed by `chainId:address`. */
+export function useVaultApys(vaults: Pick<ApiVault, 'address' | 'version' | 'chainId'>[] | undefined) {
   const list = vaults ?? []
   const combine = useCallback((results: UseQueryResult<number | null>[]) => {
-    const byAddress = new Map<string, number | null>()
-    results.forEach((result, index) => result.isSuccess && byAddress.set(key(list[index]!.address), result.data))
-    return { byAddress, loaded: results.filter((r) => !r.isPending).length }
+    const byKey = new Map<string, number | null>()
+    results.forEach((result, index) => result.isSuccess && byKey.set(chainKey(list[index]!.chainId, list[index]!.address), result.data))
+    return { byKey, loaded: results.filter((r) => !r.isPending).length }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vaults])
   return useQueries({
     queries: list.map((vault) => ({
-      queryKey: ['morpho-api', 'vault-apy', chainId, vault.address],
-      queryFn: ({ signal }: { signal: AbortSignal }) => fetchVaultApy(vault.version, chainId, vault.address, 'one_day', signal),
+      queryKey: ['morpho-api', 'vault-apy', vault.chainId, vault.address],
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchVaultApy(vault.version, vault.chainId, vault.address, 'one_day', signal),
       staleTime: 5 * minute,
       retry: 1,
     })),

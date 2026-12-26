@@ -51,6 +51,9 @@ const marketSchema = z.object({
 })
 export type ApiMarket = z.infer<typeof marketSchema>
 
+/** Every listed Blue market on every chain (one request today; follows the cursor if that changes). */
+export const fetchAllListedMarkets = (signal?: AbortSignal) => getAll('/v0/blue/markets', { listed: 'true' }, marketSchema, signal)
+
 export const fetchListedMarkets = (chainId: number, signal?: AbortSignal) =>
   getAll('/v0/blue/markets', { chain_id: String(chainId), listed: 'true' }, marketSchema, signal)
 
@@ -121,6 +124,13 @@ export type ApiVault = {
   performanceFeeRecipient: Address | null
   managementFeeRecipient: Address | null
   createdAt: number
+}
+
+/** Every listed vault of one version across all chains. */
+export async function fetchAllListedVaultsByVersion(version: VaultVersion, signal?: AbortSignal): Promise<ApiVault[]> {
+  return version === 'v1'
+    ? (await getAll('/v0/vaults-v1', { listed: 'true' }, vaultV1Schema, signal)).map((vault) => toVault('v1', vault))
+    : (await getAll('/v0/vaults-v2', { listed: 'true' }, vaultV2Schema, signal)).map((vault) => toVault('v2', { ...vault, guardian: null }))
 }
 
 /** Listed vaults of one version. The list routes ignore `chain_id` when `listed=true`, so filter client-side. */

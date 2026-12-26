@@ -16,24 +16,32 @@ function chainAddresses(chainId: number) {
   }
 }
 
-/** Live market state for many markets through wagmi's multicall batching. */
-export function useOnchainMarkets(chainId: number, markets: ApiMarket[] | undefined) {
-  const addresses = chainAddresses(chainId)
-  const list = markets ?? []
-  const contracts = addresses ? list.flatMap((market) => [
-    { address: addresses.morpho, abi: blueAbi, functionName: 'market', args: [market.market_id], chainId } as const,
-    { address: addresses.adaptiveCurveIrm, abi: adaptiveCurveIrmAbi, functionName: 'rateAtTarget', args: [market.market_id], chainId } as const,
-  ]) : []
+/** `chainId:lowercase-address` — the key every multi-chain map in the data layer uses. */
+export const chainKey = (chainId: number, address: string) => `${chainId}:${address.toLowerCase()}`
+
+/**
+ * Live market state for many markets (any mix of chains). wagmi groups contracts by `chainId` and batches
+ * each group into that chain's Multicall3, so one hook covers every chain.
+ */
+export function useOnchainMarketsMulti(markets: ApiMarket[] | undefined) {
+  const list = useMemo(() => (markets ?? []).filter((m) => chainAddresses(m.chain_id)), [markets])
+  const contracts = list.flatMap((market) => {
+    const addresses = chainAddresses(market.chain_id)!
+    return [
+      { address: addresses.morpho, abi: blueAbi, functionName: 'market', args: [market.market_id], chainId: market.chain_id } as const,
+      { address: addresses.adaptiveCurveIrm, abi: adaptiveCurveIrmAbi, functionName: 'rateAtTarget', args: [market.market_id], chainId: market.chain_id } as const,
+    ]
+  })
   const query = useReadContracts({ contracts, query: { enabled: contracts.length > 0, staleTime: minute } })
-  const byId = useMemo(() => {
-    const result = new Map<MarketId, Market>()
-    if (!query.data || !addresses) return result
+  const byKey = useMemo(() => {
+    const result = new Map<string, Market>()
+    if (!query.data) return result
     list.forEach((api, index) => {
       const state = query.data[index * 2]
       const rate = query.data[index * 2 + 1]
       if (state?.status !== 'success') return
       const [totalSupplyAssets, totalSupplyShares, totalBorrowAssets, totalBorrowShares, lastUpdate, fee] = state.result as readonly bigint[]
-      result.set(api.market_id as MarketId, new Market({
+      result.set(chainKey(api.chain_id, api.market_id), new Market({
         params: toMarketParams(api),
         totalSupplyAssets: totalSupplyAssets!,
         totalSupplyShares: totalSupplyShares!,
@@ -41,52 +49,77 @@ export function useOnchainMarkets(chainId: number, markets: ApiMarket[] | undefi
         totalBorrowShares: totalBorrowShares!,
         lastUpdate: lastUpdate!,
         fee: fee!,
-        rateAtTarget: api.irm_address === addresses.adaptiveCurveIrm && rate?.status === 'success' ? (rate.result as bigint) : undefined,
+        rateAtTarget: api.irm_address === chainAddresses(api.chain_id)!.adaptiveCurveIrm && rate?.status === 'success' ? (rate.result as bigint) : undefined,
       }))
     })
     return result
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query.data, markets])
-  return { byId, isLoading: query.isLoading, error: query.error, refetch: query.refetch }
+  }, [query.data, list])
+  return { byKey, isLoading: query.isLoading, error: query.error, refetch: query.refetch }
+}
+
+/** Single-chain view keyed by market id (detail pages, vault allocations). */
+export function useOnchainMarkets(chainId: number, markets: ApiMarket[] | undefined) {
+  const multi = useOnchainMarketsMulti(markets)
+  const byId = useMemo(() => {
+    const result = new Map<MarketId, Market>()
+    multi.byKey.forEach((market, key) => {
+      if (key.startsWith(`${chainId}:`)) result.set(key.slice(key.indexOf(':') + 1) as MarketId, market)
+    })
+    return result
+  }, [multi.byKey, chainId])
+  return { byId, isLoading: multi.isLoading, error: multi.error, refetch: multi.refetch }
 }
 
 export type TokenMeta = Pick<ApiToken, 'address' | 'symbol' | 'decimals' | 'logo_uri'>
+export type ChainToken = { chainId: number; address: Address }
 
 const logoFor = (symbol: string | undefined) =>
   symbol ? `https://cdn.morpho.org/assets/logos/${symbol.toLowerCase()}.svg` : undefined
 
-/** ERC20 symbol/decimals in one multicall. Logos come from Morpho's CDN and fall back to initials. */
-export function useOnchainTokens(chainId: number, tokens: (Address | undefined)[]) {
-  const unique = [...new Set(tokens.filter((t): t is Address => !!t))]
-  const contracts = unique.flatMap((address) => [
+/** ERC20 symbol/decimals for tokens on any chains, keyed by `chainKey`. Logos from Morpho's CDN. */
+export function useOnchainTokensMulti(tokens: (ChainToken | undefined)[]) {
+  const unique = [...new Map(tokens.filter((t): t is ChainToken => !!t?.address).map((t) => [chainKey(t.chainId, t.address), t])).values()]
+  const contracts = unique.flatMap(({ chainId, address }) => [
     { address, abi: erc20Abi, functionName: 'symbol', chainId } as const,
     { address, abi: erc20Abi, functionName: 'decimals', chainId } as const,
   ])
   const query = useReadContracts({ contracts, query: { enabled: unique.length > 0, staleTime: Infinity } })
   return useMemo(() => {
-    const byAddress = new Map<string, TokenMeta>()
-    unique.forEach((address, index) => {
+    const byKey = new Map<string, TokenMeta>()
+    unique.forEach(({ chainId, address }, index) => {
       const symbol = query.data?.[index * 2]
       const decimals = query.data?.[index * 2 + 1]
       if (decimals?.status !== 'success') return
       const sym = symbol?.status === 'success' ? String(symbol.result) : undefined
-      byAddress.set(address.toLowerCase(), { address, symbol: sym ?? null, decimals: Number(decimals.result), logo_uri: logoFor(sym) })
+      byKey.set(chainKey(chainId, address), { address, symbol: sym ?? null, decimals: Number(decimals.result), logo_uri: logoFor(sym) })
     })
-    return byAddress
+    return byKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query.data, unique.join()])
+  }, [query.data, unique.map((t) => chainKey(t.chainId, t.address)).join()])
 }
 
-export function useOnchainVaultAssets(chainId: number, vaults: Address[]) {
-  const contracts = vaults.map((address) => ({ address, abi: erc4626Abi, functionName: 'totalAssets', chainId } as const))
+/** Single-chain view keyed by lowercase address. */
+export function useOnchainTokens(chainId: number, tokens: (Address | undefined)[]) {
+  const multi = useOnchainTokensMulti(tokens.map((address) => (address ? { chainId, address } : undefined)))
+  return useMemo(() => {
+    const byAddress = new Map<string, TokenMeta>()
+    multi.forEach((token, key) => byAddress.set(key.slice(key.indexOf(':') + 1), token))
+    return byAddress
+  }, [multi])
+}
+
+/** ERC-4626 totalAssets for vaults on any chains, keyed by `chainKey`. */
+export function useOnchainVaultAssetsMulti(vaults: ChainToken[]) {
+  const contracts = vaults.map(({ chainId, address }) => ({ address, abi: erc4626Abi, functionName: 'totalAssets', chainId } as const))
   const query = useReadContracts({ contracts, query: { enabled: vaults.length > 0, staleTime: minute } })
   return useMemo(() => {
-    const byAddress = new Map<string, bigint>()
-    vaults.forEach((address, index) => {
+    const byKey = new Map<string, bigint>()
+    vaults.forEach(({ chainId, address }, index) => {
       const result = query.data?.[index]
-      if (result?.status === 'success') byAddress.set(address.toLowerCase(), result.result as bigint)
+      if (result?.status === 'success') byKey.set(chainKey(chainId, address), result.result as bigint)
     })
-    return { byAddress, isLoading: query.isLoading }
+    return { byKey, isLoading: query.isLoading }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query.data, vaults.join()])
+  }, [query.data, vaults.map((v) => chainKey(v.chainId, v.address)).join()])
 }

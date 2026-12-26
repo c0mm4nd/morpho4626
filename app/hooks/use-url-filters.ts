@@ -5,7 +5,14 @@ import { useSearchParams } from 'react-router'
  * Filter state in the URL query string (shareable, survives reload, back/forward friendly).
  * Lists are comma-separated; numbers are plain decimals; booleans are `1`.
  */
-export function useUrlFilters<K extends string>(keys: { lists?: readonly K[]; numbers?: readonly K[]; flags?: readonly K[]; text?: readonly K[] }) {
+export function useUrlFilters<K extends string>(keys: {
+  lists?: readonly K[]
+  numbers?: readonly K[]
+  flags?: readonly K[]
+  text?: readonly K[]
+  /** Scope keys (e.g. the network) that neither count as an active filter nor get cleared by reset(). */
+  sticky?: readonly K[]
+}) {
   const [params, setParams] = useSearchParams()
   const all = useMemo(() => [...(keys.lists ?? []), ...(keys.numbers ?? []), ...(keys.flags ?? []), ...(keys.text ?? [])], [keys])
 
@@ -29,8 +36,10 @@ export function useUrlFilters<K extends string>(keys: { lists?: readonly K[]; nu
     }, { replace: true })
   }, [setParams])
 
-  const reset = useCallback(() => update(Object.fromEntries(all.map((k) => [k, undefined])) as Partial<Record<K, undefined>>), [all, update])
-  const active = all.some((k) => params.has(k))
+  const sticky = useMemo(() => new Set<string>(keys.sticky ?? []), [keys.sticky])
+  const resettable = useMemo(() => all.filter((k) => !sticky.has(k)), [all, sticky])
+  const reset = useCallback(() => update(Object.fromEntries(resettable.map((k) => [k, undefined])) as Partial<Record<K, undefined>>), [resettable, update])
+  const active = resettable.some((k) => params.has(k))
 
   return { lists, numbers, flags, text, update, reset, active, key: all.map((k) => `${k}=${params.get(k) ?? ''}`).join('&') }
 }
