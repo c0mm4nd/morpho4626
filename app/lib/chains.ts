@@ -1,7 +1,7 @@
 import { getChainAddresses, registerCustomAddresses } from '@morpho-org/blue-sdk'
 import { defineChain, zeroAddress, type Address, type Chain } from 'viem'
 import {
-  arbitrum, base, hyperEvm, katana, mainnet, monad, optimism, polygon, stable, tempo, unichain, worldchain, xLayer,
+  arbitrum, base, bsc, hyperEvm, katana, mainnet, monad, optimism, polygon, stable, tempo, unichain, worldchain, xLayer,
 } from 'wagmi/chains'
 
 const multicall3 = { address: '0xcA11bde05977b3631167028862bE2a173976CA11' as Address }
@@ -37,12 +37,14 @@ const hyperEvmChain: Chain = { ...hyperEvm, contracts: { ...hyperEvm.contracts, 
 const katanaChain: Chain = { ...katana, contracts: { ...katana.contracts, multicall3 } }
 
 /**
- * Every chain the Morpho Read API (`GET /v0/chains`) actively indexes, i.e. with a non-null
+ * Every chain the Morpho Read API (`GET /v0/chains`) actively indexes (plus BNB Chain for other protocols), i.e. with a non-null
  * `last_indexed_block` (Alpen 29032 is listed but not indexed yet). Order drives the chain switcher.
  */
 export const chains = [
   mainnet, base, arbitrum, katanaChain, hyperEvmChain, monad, polygon, unichain, optimism, worldchain,
   arc, robinhood, xLayer, stable, tempoChain,
+  // Not indexed by Morpho; here for Lista Lending (Moolah) and Aave v3.
+  bsc,
 ] as const
 
 // blue-sdk 5.x has no entries for these chains. Addresses come from Morpho's official registry

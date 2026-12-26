@@ -109,8 +109,9 @@ export function HealthFactor({ value, className }: { value: bigint | null | unde
   )
 }
 
-export function Utilization({ value }: { value: bigint | undefined }) {
-  const pct = value == null ? 0 : Math.min(100, Number(formatUnits(value, 16)))
+/** Utilization bar; takes a WAD bigint (Morpho) or a 0–1 ratio. */
+export function Utilization({ value }: { value: bigint | number | undefined }) {
+  const pct = value == null ? 0 : Math.min(100, typeof value === 'number' ? value * 100 : Number(formatUnits(value, 16)))
   return (
     <span className="inline-flex items-center justify-end gap-2">
       <span className="num w-12 text-right">{value == null ? '—' : `${pct.toFixed(1)}%`}</span>

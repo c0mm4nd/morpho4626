@@ -17,58 +17,66 @@ import { ChainBadge, NetworkSelect, resolveNetwork } from '@/components/filters/
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { fmt, shortAddress } from '@/lib/format'
-import { useVaultRows, type VaultRow } from '@/lib/morpho-api/rows'
+import { useEarnRows, type EarnRow } from '@/lib/protocols/earn'
+import { protocols } from '@/lib/protocols/types'
+import { asMeta, ProtocolBadge } from '@/components/protocols/ProtocolBadge'
+import { Badge } from '@/components/ui/badge'
 import { AmountCell } from '@/routes/markets'
 
-const col = columnsFor<VaultRow>()
+const col = columnsFor<EarnRow>()
 
 const chainColumn = col.accessor((row) => chainName(row.chainId), {
   id: 'chain', header: 'Chain', sortFn: 'text',
   cell: ({ row }) => <ChainBadge chainId={row.original.chainId} />,
 })
 
-const columns: Columns<VaultRow> = [
+const columns: Columns<EarnRow> = [
   col.accessor('name', {
     header: 'Vault', sortFn: 'text',
     cell: ({ row }) => (
       <span className="flex min-w-0 items-center gap-2">
-        <TokenIcon token={row.original.assetToken} className="size-6" />
+        <TokenIcon token={asMeta(row.original.asset)} className="size-6" />
         <span className="min-w-0">
           <span className="flex items-center gap-1.5 font-medium text-foreground">
             <span className="truncate">{row.original.name}</span>
-            <VersionBadge version={row.original.version} />
+            {row.original.morpho ? <VersionBadge version={row.original.morpho.version} /> : <Badge variant="outline" className="h-4 px-1 text-[9px] font-normal">{row.original.kind}</Badge>}
           </span>
-          <span className="block font-mono text-[11px] text-muted-foreground">{row.original.symbol} · {shortAddress(row.original.address)}</span>
+          <span className="block font-mono text-[11px] text-muted-foreground">{row.original.symbol ? `${row.original.symbol} · ` : ''}{shortAddress(row.original.address)}</span>
         </span>
       </span>
     ),
   }),
-  col.accessor((row) => row.assetToken?.symbol ?? '', {
-    id: 'asset', header: 'Asset', sortFn: 'text',
-    cell: ({ row }) => <TokenLabel token={row.original.assetToken} />,
+  col.accessor((row) => row.protocol, {
+    id: 'protocol', header: 'Protocol', sortFn: 'text',
+    cell: ({ row }) => <ProtocolBadge protocol={row.original.protocol} />,
   }),
-  col.accessor((row) => row.curatorInfo?.name ?? '', {
+  col.accessor((row) => row.asset?.symbol ?? '', {
+    id: 'asset', header: 'Asset', sortFn: 'text',
+    cell: ({ row }) => <TokenLabel token={asMeta(row.original.asset)} />,
+  }),
+  col.accessor((row) => row.curator?.name ?? '', {
     id: 'curator', header: 'Curator', sortFn: 'text',
     cell: ({ row }) => {
-      const curator = row.original.curatorInfo
+      const curator = row.original.curator
+      const morphoCurator = row.original.morpho?.curator
       return curator ? (
         <span className="inline-flex items-center gap-1.5">
-          {curator.image_url && <img src={curator.image_url} alt="" className="size-4 rounded-full" />}
+          {curator.image && <img src={curator.image} alt="" className="size-4 rounded-full" />}
           <span>{curator.name}</span>
         </span>
-      ) : row.original.curator && row.original.curator !== zeroAddress ? <span className="font-mono text-muted-foreground">{shortAddress(row.original.curator)}</span> : '—'
+      ) : morphoCurator && morphoCurator !== zeroAddress ? <span className="font-mono text-muted-foreground">{shortAddress(morphoCurator)}</span> : '—'
     },
   }),
   col.accessor((row) => row.tvlUsd ?? -1, {
     id: 'tvl', header: 'Total deposits', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
-    cell: ({ row }) => <AmountCell usd={row.original.tvlUsd} amount={fmt.amount(row.original.totalAssets, row.original.assetToken?.decimals)} symbol={row.original.assetToken?.symbol} />,
+    cell: ({ row }) => <AmountCell usd={row.original.tvlUsd} amount={fmt.amount(row.original.totalAssets, row.original.asset?.decimals)} symbol={row.original.asset?.symbol} />,
   }),
-  col.accessor((row) => Number(row.performanceFee ?? 0n), {
+  col.accessor((row) => row.fee ?? -1, {
     id: 'fee', header: 'Perf. fee', sortFn: 'basic', meta: { align: 'right' },
-    cell: ({ row }) => fmt.wadPct(row.original.performanceFee ?? 0n, 0),
+    cell: ({ row }) => (row.original.fee == null ? <span className="text-muted-foreground">—</span> : fmt.pct(row.original.fee, 0)),
   }),
   col.accessor((row) => row.apy ?? -1, {
-    id: 'apy', header: 'APY (24h)', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
+    id: 'apy', header: 'APY', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
     cell: ({ row }) => (
       <span className="inline-flex flex-col items-end">
         <Apy value={row.original.apy} className="font-medium text-success" />
@@ -88,13 +96,13 @@ const rangeFields: RangeField[] = [
 const filterKeys = {
   text: ['q', 'network'] as const,
   sticky: ['network'] as const,
-  lists: ['chain', 'asset', 'curator', 'version'] as const,
+  lists: ['chain', 'protocol', 'asset', 'curator', 'version'] as const,
   numbers: ['minTvl', 'minApy', 'maxFee'] as const,
   flags: ['mine', 'small'] as const,
 }
 type FilterKey = (typeof filterKeys)[keyof typeof filterKeys][number]
 
-const curatorKey = (row: VaultRow) => row.curatorInfo?.curator_id ?? (row.curator && row.curator !== zeroAddress ? chainKey(row.chainId, row.curator) : 'none')
+const curatorKey = (row: EarnRow) => row.curator?.id ?? (row.morpho?.curator && row.morpho.curator !== zeroAddress ? chainKey(row.chainId, row.morpho.curator) : 'none')
 
 export function Vaults() {
   const chainId = useChainId()
@@ -106,15 +114,16 @@ export function Vaults() {
   const { lists: rawLists, numbers: rawNumbers, flags, text } = filters
   // Only vaults the list can show get an APY request; everything once small vaults or an APY bound are in play.
   const apyFor = useCallback(
-    (vault: { tvlUsd: number | null }) => flags.small || flags.mine || rawNumbers.minApy != null || vault.tvlUsd == null || vault.tvlUsd >= SMALL_VAULT_USD,
-    [flags.small, flags.mine, rawNumbers.minApy],
+    (vault: { tvlUsd: number | null }) => (rawLists.protocol.length === 0 || rawLists.protocol.includes('morpho'))
+      && (flags.small || flags.mine || rawNumbers.minApy != null || vault.tvlUsd == null || vault.tvlUsd >= SMALL_VAULT_USD),
+    [flags.small, flags.mine, rawNumbers.minApy, rawLists.protocol],
   )
-  const { rows, isLoading, error, partialError, listingWaiting, apyLoaded, apyTotal, apyFailed, retryApy, incomplete, retry, settling, rewardsError } = useVaultRows(chainIds, apyFor)
+  const { rows, isLoading, loadingProtocols, failed, partial, retryProtocol, error, partialError, listingWaiting, apyLoaded, apyTotal, apyFailed, retryApy, incomplete, retry, settling, rewardsError } = useEarnRows(chainIds, apyFor)
   const { vaults: positions } = useUserPositions(address)
   const mine = useMemo(() => new Set((positions.data ?? [])
     .filter((p) => p.shares > 0n)
-    .map((p) => chainKey(p.chain_id, p.vault_address))), [positions.data])
-  const tableColumns = useMemo(() => (allChains ? [columns[0]!, chainColumn, ...columns.slice(1)] : columns), [allChains])
+    .map((p) => `morpho:${chainKey(p.chain_id, p.vault_address)}`)), [positions.data])
+  const tableColumns = useMemo(() => (allChains ? [columns[0]!, columns[1]!, chainColumn, ...columns.slice(2)] : columns), [allChains])
 
 
   const lists = useMemo(() => ({ ...rawLists, asset: qualifyTokens(rawLists.asset, chainIds) }), [rawLists, chainIds])
@@ -128,38 +137,55 @@ export function Vaults() {
     const inList = (list: string[], value: string) => list.length === 0 || list.some((v) => v.toLowerCase() === value.toLowerCase())
     const atLeast = (value: number | null | undefined, min: number | undefined) => min == null || (value != null && value >= min)
     const atMost = (value: number | null | undefined, max: number | undefined) => max == null || (value != null && value <= max)
-    return (row: (typeof rows)[number], skip?: string) =>
+    return (row: EarnRow, skip?: string) =>
       (skip === 'chain' || !allChains || inList(lists.chain, String(row.chainId))) &&
-      (skip === 'asset' || inTokenList(lists.asset, row.chainId, row.asset)) &&
+      (skip === 'protocol' || inList(lists.protocol, row.protocol)) &&
+      (skip === 'asset' || lists.asset.length === 0 || (!!row.asset && inTokenList(lists.asset, row.chainId, row.asset.address))) &&
       (skip === 'curator' || inList(lists.curator, curatorKey(row))) &&
-      (skip === 'version' || inList(lists.version, row.version)) &&
-      (!byMine || mine.has(chainKey(row.chainId, row.address))) &&
+      // Version is a Morpho concept: the facet only keeps Morpho vaults of that version.
+      (skip === 'version' || lists.version.length === 0 || (!!row.morpho && inList(lists.version, row.morpho.version))) &&
+      (!byMine || mine.has(row.key)) &&
       (skip === 'small' || flags.small || byMine || row.tvlUsd == null || row.tvlUsd >= SMALL_VAULT_USD) &&
       atLeast(row.tvlUsd, numbers.minTvl) &&
       atLeast(row.apy, numbers.minApy) &&
-      atMost(row.performanceFee == null ? 0 : Number(formatUnits(row.performanceFee, 18)), numbers.maxFee) &&
-      (!query || [row.name, row.symbol, row.address, row.assetToken?.symbol, row.curatorInfo?.name].some((v) => v?.toLowerCase().includes(query)))
+      atMost(row.fee ?? 0, numbers.maxFee) &&
+      (!query || [row.name, row.symbol, row.address, row.asset?.symbol, row.curator?.name, row.kind, protocols[row.protocol].name].some((v) => v?.toLowerCase().includes(query)))
   }, [lists, numbers, flags, text, mine, byMine, allChains])
   const filtered = useMemo(() => rows.filter((row) => matches(row)), [rows, matches])
   const facets = useMemo(() => ({
     chain: facetOptions(rows, rows.filter((r) => matches(r, 'chain')), (r) => String(r.chainId), (r) => chainName(r.chainId), undefined, lists.chain),
-    asset: facetOptions(rows, rows.filter((r) => matches(r, 'asset')), (r) => chainKey(r.chainId, r.asset), (r) => `${r.assetToken?.symbol ?? r.asset.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={r.assetToken} className="size-4" />, lists.asset),
-    curator: facetOptions(rows, rows.filter((r) => matches(r, 'curator')), curatorKey, (r) => r.curatorInfo?.name ?? (r.curator && r.curator !== zeroAddress ? shortAddress(r.curator) : 'No curator'), (r) => (r.curatorInfo?.image_url ? <img src={r.curatorInfo.image_url} alt="" className="size-4 rounded-full" /> : undefined), lists.curator),
-    version: facetOptions(rows, rows.filter((r) => matches(r, 'version')), (r) => r.version, (r) => (r.version === 'v1' ? 'MetaMorpho V1' : 'Vault V2'), undefined, lists.version),
+    protocol: facetOptions(rows, rows.filter((r) => matches(r, 'protocol')), (r) => r.protocol, (r) => protocols[r.protocol].name, undefined, lists.protocol),
+    asset: facetOptions(rows.filter((r) => r.asset), rows.filter((r) => r.asset && matches(r, 'asset')), (r) => chainKey(r.chainId, r.asset!.address), (r) => `${r.asset!.symbol ?? r.asset!.address.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={asMeta(r.asset)} className="size-4" />, lists.asset),
+    curator: facetOptions(rows, rows.filter((r) => matches(r, 'curator')), curatorKey, (r) => r.curator?.name ?? (r.morpho?.curator && r.morpho.curator !== zeroAddress ? shortAddress(r.morpho.curator) : 'No curator'), (r) => (r.curator?.image ? <img src={r.curator.image} alt="" className="size-4 rounded-full" /> : undefined), lists.curator),
+    version: facetOptions(rows.filter((r) => r.morpho), rows.filter((r) => r.morpho && matches(r, 'version')), (r) => r.morpho!.version, (r) => (r.morpho!.version === 'v1' ? 'MetaMorpho V1' : 'Vault V2'), undefined, lists.version),
   }), [rows, matches, lists, allChains])
   // Rows that turning on "Show small" would actually add, given every other active filter.
   const hiddenSmall = flags.small || byMine ? 0 : rows.filter((r) => r.tvlUsd != null && r.tvlUsd < SMALL_VAULT_USD && matches(r, 'small')).length
-  const mineCount = useMemo(() => rows.filter((r) => mine.has(chainKey(r.chainId, r.address))).length, [rows, mine])
+  const mineCount = useMemo(() => rows.filter((r) => mine.has(r.key)).length, [rows, mine])
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Vaults" description={`Listed MetaMorpho (V1) and Vault V2 on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Deposit to earn curated yield.`} />
+      <PageHeader title="Vaults" description={`Earn vaults on Morpho, Lista, Fluid, Euler and Spark on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Morpho vaults can be used directly; the others are read-only for now.`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load vaults: {String(error.message)}</AlertDescription></Alert>}
       {!error && partialError && <Alert><AlertDescription>{partialError}</AlertDescription></Alert>}
       {listingWaiting.length > 0 && <Alert><AlertDescription>The {listingWaiting.join(' and ')} vault list is still loading, so this list and its counts are incomplete.</AlertDescription></Alert>}
       <MineNotice state={mineMode} noun="deposits" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
       {rewardsError && <p className="text-[11px] text-muted-foreground">Merkl rewards are unavailable right now, so reward APRs are not shown.</p>}
-      <ChainReadNotice incomplete={incomplete} noun="vault" onRetry={retry} />
+      <ChainReadNotice incomplete={incomplete} noun="Morpho vault" onRetry={retry} />
+      {partial.map((p) => (
+        <p key={p.protocol} className="text-[11px] text-muted-foreground">
+          {protocols[p.protocol].name} vaults are unavailable on {p.chainIds.map(chainName).join(', ')} right now.{' '}
+          <button type="button" className="underline" onClick={() => retryProtocol(p.protocol, p.chainIds)}>Retry</button>
+        </p>
+      ))}
+      {failed.length > 0 && (
+        <Alert>
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            Could not load {failed.map((f) => protocols[f.protocol].name).join(', ')} vaults; they are missing from this list.
+            {failed.map((f) => <Button key={f.protocol} size="sm" variant="outline" className="h-6 text-xs" onClick={() => retryProtocol(f.protocol, chainIds)}>Retry {protocols[f.protocol].name}</Button>)}
+          </AlertDescription>
+        </Alert>
+      )}
       {apyFailed > 0 && (
         <Alert>
           <AlertDescription className="flex flex-wrap items-center gap-2">
@@ -169,9 +195,10 @@ export function Vaults() {
         </Alert>
       )}
       <div className="space-y-2">
-        <ListToolbar status={isLoading ? 'Loading…' : mineMode === 'loading' ? 'Loading your deposits…' : mineMode === 'error' ? 'Your deposits could not be loaded' : `${filtered.length} of ${rows.length} vaults${settling ? ' · loading on-chain data…' : ''}${apyLoaded < apyTotal ? ` · APY ${apyLoaded}/${apyTotal}` : ''}`}>
+        <ListToolbar status={isLoading ? 'Loading…' : mineMode === 'loading' ? 'Loading your deposits…' : mineMode === 'error' ? 'Your deposits could not be loaded' : `${filtered.length} of ${rows.length} vaults${loadingProtocols.length ? ` · loading ${loadingProtocols.map((p) => protocols[p].name).join(', ')}…` : settling ? ' · loading on-chain data…' : ''}${apyLoaded < apyTotal ? ` · Morpho APY ${apyLoaded}/${apyTotal}` : ''}`}>
           <NetworkSelect value={text.network} fallback={chainId} onChange={(network) => filters.update({ network, chain: undefined })} />
           <SearchInput key={filters.epoch} value={text.q} onChange={(q) => filters.update({ q })} placeholder="Vault, curator, asset or address" />
+          <FacetedFilter title="Protocol" options={facets.protocol} selected={lists.protocol} onChange={(protocol) => filters.update({ protocol })} />
           {allChains && <FacetedFilter title="Chain" options={facets.chain} selected={lists.chain} onChange={(chain) => filters.update({ chain })} />}
           <FacetedFilter title="Asset" options={facets.asset} selected={lists.asset} onChange={(asset) => filters.update({ asset })} />
           <FacetedFilter title="Curator" options={facets.curator} selected={lists.curator} onChange={(curator) => filters.update({ curator })} />
@@ -188,7 +215,7 @@ export function Vaults() {
       <DataTable
         columns={tableColumns}
         data={filtered}
-        loading={isLoading || mineMode === 'loading' || ((settling || listingWaiting.length > 0 || (numbers.minApy != null && apyLoaded < apyTotal)) && filtered.length === 0)}
+        loading={isLoading || mineMode === 'loading' || ((settling || loadingProtocols.length > 0 || listingWaiting.length > 0 || (numbers.minApy != null && apyLoaded < apyTotal)) && filtered.length === 0)}
         initialSorting={[{ id: 'tvl', desc: true }]}
         empty={mineMode === 'error' ? 'Your deposits could not be loaded.' : rows.length > 0 ? (
           <span className="inline-flex flex-col items-center gap-2">
@@ -200,8 +227,8 @@ export function Vaults() {
           </span>
         ) : allChains ? 'No vaults.' : 'No vaults on this chain.'}
         resetKey={`${filters.key}|${chainIds.join()}`}
-        rowKey={(row) => chainKey(row.chainId, row.address)}
-        onRowClick={(row) => navigate(`/vaults/${row.chainId}/${row.address}`)}
+        rowKey={(row) => row.key}
+        onRowClick={(row) => navigate(row.href)}
       />
     </div>
   )

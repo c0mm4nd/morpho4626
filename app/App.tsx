@@ -12,6 +12,8 @@ const MarketDetail = page(() => import('@/routes/markets/detail'), 'MarketDetail
 const Vaults = page(() => import('@/routes/vaults'), 'Vaults')
 const VaultDetail = page(() => import('@/routes/vaults/detail'), 'VaultDetail')
 const Leverage = page(() => import('@/routes/leverage'), 'Leverage')
+const LendDetail = page(() => import('@/routes/lend/detail'), 'LendDetail')
+const EarnDetail = page(() => import('@/routes/earn/detail'), 'EarnDetail')
 const Settings = page(() => import('@/routes/settings'), 'Settings')
 
 export function App() {
@@ -23,6 +25,8 @@ export function App() {
         <Route path="vaults/:chainId/:address" element={<VaultDetail />} />
         <Route path="markets" element={<Markets />} />
         <Route path="markets/:chainId/:marketId" element={<MarketDetail />} />
+        <Route path="lend/:protocol/:chainId/*" element={<LendDetail />} />
+        <Route path="earn/:protocol/:chainId/:address" element={<EarnDetail />} />
         <Route path="leverage" element={<Leverage />} />
         <Route path="settings" element={<Settings />} />
       </Route>

@@ -8,6 +8,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { SidebarTrigger } from '@/components/ui/sidebar'
+import { protocols, type ProtocolId } from '@/lib/protocols/types'
 import { ChainSwitcher } from './ChainSwitcher'
 import { WalletButton } from './WalletButton'
 
@@ -17,7 +18,15 @@ const labels: Record<string, string> = {
 
 function crumbs(path: string) {
   if (path === '/') return [{ label: 'Dashboard', to: '/' }]
-  const [section, , id] = path.split('/').filter(Boolean)
+  const parts = path.split('/').filter(Boolean)
+  // /lend/:protocol/:chainId/…: other protocols' markets live under Markets.
+  if (parts[0] === 'lend' || parts[0] === 'earn') {
+    const protocol = protocols[parts[1] as ProtocolId]?.name ?? parts[1]
+    const id = parts[parts.length - 1]!
+    const section = parts[0] === 'lend' ? { label: 'Markets', to: '/markets' } : { label: 'Vaults', to: '/vaults' }
+    return [section, { label: `${protocol} · ${id.slice(0, 6)}…${id.slice(-4)}`, to: path }]
+  }
+  const [section, , id] = parts
   const list = [{ label: labels[section!] ?? section!, to: `/${section}` }]
   if (id) list.push({ label: `${id.slice(0, 6)}…${id.slice(-4)}`, to: path })
   return list

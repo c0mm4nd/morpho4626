@@ -1,8 +1,7 @@
 import { useMemo } from 'react'
-import { formatUnits } from 'viem'
 import { useNavigate } from 'react-router'
 import { useAccount, useChainId } from 'wagmi'
-import { Apy, chainName, PageHeader, TokenIcon, TokenPair, Utilization } from '@/components/data/display'
+import { Apy, chainName, PageHeader, TokenIcon, TokenLabel, TokenPair, Utilization } from '@/components/data/display'
 import { columnsFor, DataTable, type Columns } from '@/components/data/DataTable'
 import { facetOptions, FacetedFilter, inTokenList, qualifyTokens, ResetFilters } from '@/components/filters/FacetedFilter'
 import { ChainReadNotice, ListToolbar, SearchInput } from '@/components/filters/ListToolbar'
@@ -17,39 +16,67 @@ import { ChainBadge, NetworkSelect, resolveNetwork } from '@/components/filters/
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { fmt } from '@/lib/format'
-import { useMarketRows, type MarketRow } from '@/lib/morpho-api/rows'
+import { useLendingRows } from '@/lib/protocols/rows'
+import { protocolIds, protocols, type LendingRow } from '@/lib/protocols/types'
+import { asMeta, ProtocolBadge } from '@/components/protocols/ProtocolBadge'
+import { Badge } from '@/components/ui/badge'
 
-const col = columnsFor<MarketRow>()
+const col = columnsFor<LendingRow>()
 
 const chainColumn = col.accessor((row) => chainName(row.chainId), {
   id: 'chain', header: 'Chain', sortFn: 'text',
   cell: ({ row }) => <ChainBadge chainId={row.original.chainId} />,
 })
 
-const columns: Columns<MarketRow> = [
+/** Lender-side size: total supply, or (Fluid vaults, which borrow from a shared layer) borrow + liquidity. */
+const sizeUsd = (row: LendingRow) => row.supplyUsd ?? (row.borrowUsd != null || row.liquidityUsd != null ? (row.borrowUsd ?? 0) + (row.liquidityUsd ?? 0) : null)
+
+/** LLTV as the WAD string Morpho links have always used (0.86 → "860000000000000000"). */
+const lltvKey = (ratio: number) => (BigInt(Math.round(ratio * 1e4)) * 10n ** 14n).toString()
+
+const columns: Columns<LendingRow> = [
   col.accessor((row) => `${row.collateral?.symbol ?? ''}/${row.loan?.symbol ?? ''}`, {
     id: 'market',
     header: 'Market',
     sortFn: 'text',
-    cell: ({ row }) => <TokenPair collateral={row.original.collateral} loan={row.original.loan} sub={<span className="font-mono">{row.original.id.slice(0, 10)}</span>} />,
+    cell: ({ row }) => {
+      const r = row.original
+      const sub = (
+        <span className="flex items-center gap-1">
+          <span className="font-mono">{r.idLabel}</span>
+          {r.flags?.map((f) => <Badge key={f} variant="outline" className="h-4 px-1 text-[9px] font-normal text-warning">{f}</Badge>)}
+        </span>
+      )
+      return r.kind === 'pool'
+        ? <TokenLabel token={asMeta(r.loan)} fallback={r.loan?.symbol ?? undefined} sub={sub} />
+        : <TokenPair collateral={asMeta(r.collateral)} loan={asMeta(r.loan)} sub={sub} />
+    },
   }),
-  col.accessor((row) => Number(row.lltv), {
+  col.accessor((row) => row.protocol, {
+    id: 'protocol', header: 'Protocol', sortFn: 'text',
+    cell: ({ row }) => <ProtocolBadge protocol={row.original.protocol} />,
+  }),
+  col.accessor((row) => (row.kind === 'isolated' ? row.lltv ?? -1 : -1), {
     id: 'lltv', header: 'LLTV', sortFn: 'basic', meta: { align: 'right' },
-    cell: ({ row }) => fmt.wadPct(row.original.lltv, 1),
+    cell: ({ row }) => (row.original.kind === 'isolated' && row.original.lltv != null
+      ? fmt.pct(row.original.lltv, 1)
+      : <span className="text-muted-foreground" title="Pool: each collateral has its own liquidation threshold (see the market page)">pool</span>),
   }),
-  col.accessor((row) => row.supplyUsd ?? -1, {
+  col.accessor((row) => row.supplyUsd ?? sizeUsd(row) ?? -1, {
     id: 'supply', header: 'Total supply', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
-    cell: ({ row }) => <AmountCell usd={row.original.supplyUsd} amount={fmt.amount(row.original.market?.totalSupplyAssets, row.original.loan?.decimals)} symbol={row.original.loan?.symbol} />,
+    cell: ({ row }) => (row.original.supplyUsd == null && row.original.protocol === 'fluid'
+      ? <span className="text-muted-foreground" title="Fluid vaults borrow from Fluid's shared liquidity layer; lenders use fTokens (Vaults)">shared</span>
+      : <AmountCell usd={row.original.supplyUsd} amount={fmt.amount(row.original.supplyAssets, row.original.loan?.decimals)} symbol={row.original.loan?.symbol} />),
   }),
   col.accessor((row) => row.borrowUsd ?? -1, {
     id: 'borrow', header: 'Total borrow', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
-    cell: ({ row }) => <AmountCell usd={row.original.borrowUsd} amount={fmt.amount(row.original.market?.totalBorrowAssets, row.original.loan?.decimals)} symbol={row.original.loan?.symbol} />,
+    cell: ({ row }) => <AmountCell usd={row.original.borrowUsd} amount={fmt.amount(row.original.borrowAssets, row.original.loan?.decimals)} symbol={row.original.loan?.symbol} />,
   }),
   col.accessor((row) => row.liquidityUsd ?? -1, {
     id: 'liquidity', header: 'Liquidity', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
-    cell: ({ row }) => <AmountCell usd={row.original.liquidityUsd} amount={fmt.amount(row.original.market?.liquidity, row.original.loan?.decimals)} symbol={row.original.loan?.symbol} />,
+    cell: ({ row }) => <AmountCell usd={row.original.liquidityUsd} amount={fmt.amount(row.original.liquidityAssets, row.original.loan?.decimals)} symbol={row.original.loan?.symbol} />,
   }),
-  col.accessor((row) => Number(row.utilization ?? -1n), {
+  col.accessor((row) => row.utilization ?? -1, {
     id: 'utilization', header: 'Utilization', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
     cell: ({ row }) => <Utilization value={row.original.utilization} />,
   }),
@@ -95,7 +122,7 @@ const rangeFields: RangeField[] = [
 const filterKeys = {
   text: ['q', 'network'] as const,
   sticky: ['network'] as const,
-  lists: ['chain', 'collateral', 'loan', 'lltv'] as const,
+  lists: ['chain', 'protocol', 'collateral', 'loan', 'lltv'] as const,
   numbers: ['minSupply', 'minLiquidity', 'minSupplyApy', 'maxBorrowApy', 'minUtil', 'maxUtil'] as const,
   flags: ['mine', 'small'] as const,
 }
@@ -104,7 +131,6 @@ type FilterKey = (typeof filterKeys)[keyof typeof filterKeys][number]
 /** A hand-edited LLTV that is not a wad integer stays visible as-is. */
 const lltvLabel = (value: string) => (/^\d{16,}$/.test(value) ? fmt.wadPct(BigInt(value), 1) : value)
 
-const pctOf = (wad: bigint | undefined) => (wad == null ? undefined : Number(formatUnits(wad, 18)))
 
 export function Markets() {
   const chainId = useChainId()
@@ -113,12 +139,13 @@ export function Markets() {
   const filters = useUrlFilters<FilterKey>(filterKeys)
   const chainIds = useMemo(() => resolveNetwork(filters.text.network, chainId), [filters.text.network, chainId])
   const allChains = chainIds.length > 1
-  const { rows, isLoading, error, incomplete, retry, settling, rewardsError } = useMarketRows(chainIds)
+  const { rows, isLoading, loadingProtocols, settling, failed, partial, incomplete, retry, retryMorpho, rewardsError } = useLendingRows(chainIds)
+  const error = failed.length === protocolIds.length ? failed[0]!.error : null
   const { blue: positions } = useUserPositions(address)
   const mine = useMemo(() => new Set((positions.data ?? [])
     .filter((p) => p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n)
-    .map((p) => chainKey(p.chain_id, p.market_id))), [positions.data])
-  const tableColumns = useMemo(() => (allChains ? [columns[0]!, chainColumn, ...columns.slice(1)] : columns), [allChains])
+    .map((p) => `morpho:${chainKey(p.chain_id, p.market_id)}`)), [positions.data])
+  const tableColumns = useMemo(() => (allChains ? [columns[0]!, columns[1]!, chainColumn, ...columns.slice(2)] : columns), [allChains])
 
 
   const { lists: rawLists, numbers: rawNumbers, flags, text } = filters
@@ -133,45 +160,63 @@ export function Markets() {
     const inList = (list: string[], value: string) => list.length === 0 || list.some((v) => v.toLowerCase() === value.toLowerCase())
     const atLeast = (value: number | null | undefined, min: number | undefined) => min == null || (value != null && value >= min)
     const atMost = (value: number | null | undefined, max: number | undefined) => max == null || (value != null && value <= max)
-    return (row: (typeof rows)[number], skip?: string) =>
+    return (row: LendingRow, skip?: string) =>
       (skip === 'chain' || !allChains || inList(lists.chain, String(row.chainId))) &&
-      (skip === 'collateral' || inTokenList(lists.collateral, row.chainId, row.api.collateral_token)) &&
-      (skip === 'loan' || inTokenList(lists.loan, row.chainId, row.api.loan_token)) &&
-      (skip === 'lltv' || inList(lists.lltv, row.lltv.toString())) &&
-      (!byMine || mine.has(chainKey(row.chainId, row.id))) &&
+      (skip === 'protocol' || inList(lists.protocol, row.protocol)) &&
+      // Pool rows have no single collateral: a collateral filter only keeps isolated markets that match.
+      (skip === 'collateral' || lists.collateral.length === 0 || (!!row.collateral && inTokenList(lists.collateral, row.chainId, row.collateral.address))) &&
+      (skip === 'loan' || lists.loan.length === 0 || (!!row.loan && inTokenList(lists.loan, row.chainId, row.loan.address))) &&
+      (skip === 'lltv' || lists.lltv.length === 0 || (row.kind === 'isolated' && row.lltv != null && inList(lists.lltv, lltvKey(row.lltv)))) &&
+      (!byMine || mine.has(row.key)) &&
       // Small markets are hidden unless asked for, matched by the user's own position, or of unknown size.
-      (skip === 'small' || flags.small || byMine || row.supplyUsd == null || row.supplyUsd >= SMALL_MARKET_USD) &&
-      atLeast(row.supplyUsd, numbers.minSupply) &&
+      (skip === 'small' || flags.small || byMine || sizeUsd(row) == null || sizeUsd(row)! >= SMALL_MARKET_USD) &&
+      atLeast(row.supplyUsd ?? sizeUsd(row), numbers.minSupply) &&
       atLeast(row.liquidityUsd, numbers.minLiquidity) &&
       atLeast(row.supplyApy, numbers.minSupplyApy) &&
       atMost(row.borrowApy, numbers.maxBorrowApy) &&
-      atLeast(pctOf(row.utilization), numbers.minUtil) &&
-      atMost(pctOf(row.utilization), numbers.maxUtil) &&
-      (!query || [row.collateral?.symbol, row.loan?.symbol, row.id, row.api.collateral_token, row.api.loan_token].some((v) => v?.toLowerCase().includes(query)))
+      atLeast(row.utilization, numbers.minUtil) &&
+      atMost(row.utilization, numbers.maxUtil) &&
+      (!query || [row.collateral?.symbol, row.loan?.symbol, row.idLabel, row.venue, row.key, row.collateral?.address, row.loan?.address, protocols[row.protocol].name].some((v) => v?.toLowerCase().includes(query)))
   }, [lists, numbers, flags, text, mine, byMine, allChains])
   const filtered = useMemo(() => rows.filter((row) => matches(row)), [rows, matches])
   const facets = useMemo(() => ({
     chain: facetOptions(rows, rows.filter((r) => matches(r, 'chain')), (r) => String(r.chainId), (r) => chainName(r.chainId), undefined, lists.chain),
-    collateral: facetOptions(rows, rows.filter((r) => matches(r, 'collateral')), (r) => chainKey(r.chainId, r.api.collateral_token), (r) => `${r.collateral?.symbol ?? r.api.collateral_token.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={r.collateral} className="size-4" />, lists.collateral),
-    loan: facetOptions(rows, rows.filter((r) => matches(r, 'loan')), (r) => chainKey(r.chainId, r.api.loan_token), (r) => `${r.loan?.symbol ?? r.api.loan_token.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={r.loan} className="size-4" />, lists.loan),
-    lltv: facetOptions(rows, rows.filter((r) => matches(r, 'lltv')), (r) => r.lltv.toString(), (r) => fmt.wadPct(r.lltv, 1), undefined, lists.lltv, lltvLabel)
+    protocol: facetOptions(rows, rows.filter((r) => matches(r, 'protocol')), (r) => r.protocol, (r) => protocols[r.protocol].name, undefined, lists.protocol),
+    collateral: facetOptions(rows.filter((r) => r.collateral), rows.filter((r) => r.collateral && matches(r, 'collateral')), (r) => chainKey(r.chainId, r.collateral!.address), (r) => `${r.collateral!.symbol ?? r.collateral!.address.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={asMeta(r.collateral)} className="size-4" />, lists.collateral),
+    loan: facetOptions(rows.filter((r) => r.loan), rows.filter((r) => r.loan && matches(r, 'loan')), (r) => chainKey(r.chainId, r.loan!.address), (r) => `${r.loan!.symbol ?? r.loan!.address.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={asMeta(r.loan)} className="size-4" />, lists.loan),
+    lltv: facetOptions(rows.filter((r) => r.kind === 'isolated' && r.lltv != null), rows.filter((r) => r.kind === 'isolated' && r.lltv != null && matches(r, 'lltv')), (r) => lltvKey(r.lltv!), (r) => fmt.pct(r.lltv!, 1), undefined, lists.lltv, lltvLabel)
       .sort((a, b) => Number(!!a.stale) - Number(!!b.stale) || (a.stale || b.stale ? 0 : Number(BigInt(b.value) - BigInt(a.value)))),
   }), [rows, matches, lists, allChains])
   // Rows that turning on "Show small" would actually add, given every other active filter.
-  const hiddenSmall = flags.small || byMine ? 0 : rows.filter((r) => r.supplyUsd != null && r.supplyUsd < SMALL_MARKET_USD && matches(r, 'small')).length
-  const mineCount = useMemo(() => rows.filter((r) => mine.has(chainKey(r.chainId, r.id))).length, [rows, mine])
+  const hiddenSmall = flags.small || byMine ? 0 : rows.filter((r) => sizeUsd(r) != null && sizeUsd(r)! < SMALL_MARKET_USD && matches(r, 'small')).length
+  const mineCount = useMemo(() => rows.filter((r) => mine.has(r.key)).length, [rows, mine])
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Markets" description={`Morpho Blue markets listed on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Supply, borrow and manage collateral directly.`} />
+      <PageHeader title="Markets" description={`Lending markets on Morpho, Aave, Spark, Lista, Fluid and Euler on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Morpho markets can be used directly; the others are read-only for now.`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load markets: {String(error.message)}</AlertDescription></Alert>}
       <MineNotice state={mineMode} noun="positions" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
       {rewardsError && <p className="text-[11px] text-muted-foreground">Merkl rewards are unavailable right now, so reward APRs are not shown.</p>}
-      <ChainReadNotice incomplete={incomplete} noun="market" onRetry={retry} />
+      <ChainReadNotice incomplete={incomplete} noun="Morpho market" onRetry={retryMorpho} />
+      {partial.map((p) => (
+        <p key={p.protocol} className="text-[11px] text-muted-foreground">
+          {protocols[p.protocol].name} is unavailable on {p.chainIds.map(chainName).join(', ')} right now; its markets there are missing.{' '}
+          <button type="button" className="underline" onClick={() => retry(p.protocol, p.chainIds)}>Retry</button>
+        </p>
+      ))}
+      {failed.length > 0 && failed.length < protocolIds.length && (
+        <Alert>
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            Could not load {failed.map((f) => protocols[f.protocol].name).join(', ')}; those markets are missing from this list.
+            {failed.map((f) => <Button key={f.protocol} size="sm" variant="outline" className="h-6 text-xs" onClick={() => retry(f.protocol, chainIds)}>Retry {protocols[f.protocol].name}</Button>)}
+          </AlertDescription>
+        </Alert>
+      )}
       <div className="space-y-2">
-        <ListToolbar status={isLoading ? 'Loading…' : mineMode === 'loading' ? 'Loading your positions…' : mineMode === 'error' ? 'Your positions could not be loaded' : `${filtered.length} of ${rows.length} markets${settling ? ' · loading on-chain data…' : ''}`}>
+        <ListToolbar status={isLoading ? 'Loading…' : mineMode === 'loading' ? 'Loading your positions…' : mineMode === 'error' ? 'Your positions could not be loaded' : `${filtered.length} of ${rows.length} markets${loadingProtocols.length ? ` · loading ${loadingProtocols.map((p) => protocols[p].name).join(', ')}…` : settling ? ' · loading on-chain data…' : ''}`}>
           <NetworkSelect value={text.network} fallback={chainId} onChange={(network) => filters.update({ network, chain: undefined })} />
           <SearchInput key={filters.epoch} value={text.q} onChange={(q) => filters.update({ q })} placeholder="Symbol, market id or token address" />
+          <FacetedFilter title="Protocol" options={facets.protocol} selected={lists.protocol} onChange={(protocol) => filters.update({ protocol })} />
           {allChains && <FacetedFilter title="Chain" options={facets.chain} selected={lists.chain} onChange={(chain) => filters.update({ chain })} />}
           <FacetedFilter title="Collateral" options={facets.collateral} selected={lists.collateral} onChange={(collateral) => filters.update({ collateral })} />
           <FacetedFilter title="Loan asset" options={facets.loan} selected={lists.loan} onChange={(loan) => filters.update({ loan })} />
@@ -200,8 +245,8 @@ export function Markets() {
           </span>
         ) : allChains ? 'No markets.' : 'No markets on this chain.'}
         resetKey={`${filters.key}|${chainIds.join()}`}
-        rowKey={(row) => chainKey(row.chainId, row.id)}
-        onRowClick={(row) => navigate(`/markets/${row.chainId}/${row.id}`)}
+        rowKey={(row) => row.key}
+        onRowClick={(row) => navigate(row.href)}
       />
     </div>
   )

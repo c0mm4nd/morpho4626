@@ -24,6 +24,7 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
+    "@aave/client": "^0.17.0",
     "@fontsource-variable/geist": "^6.0.0",
     "@fontsource-variable/geist-mono": "^6.0.0",
     "@hookform/resolvers": "^7.0.29",
