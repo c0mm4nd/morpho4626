@@ -187,11 +187,11 @@ function Workbench({ chainId }: { chainId: number }) {
           ...(asyncRedeem ? ['This vault does not redeem synchronously (maxRedeem = 0, request-based redemption), so the exit sells the vault shares through Velora instead. If no swap route exists, use the vault\'s own redemption request flow.'] : []),
         ],
         warnings: [],
-        error: swap.quoteError || plan.error,
+        error: swap.quoteError || plan.error || swap.riskError,
         pending: swap.quoting,
         stale: swap.quoting && !swap.quoteFetching,
         // (a failed requote with an older quote cached also counts as stale via `quoting`)
-        ready: !!plan.result,
+        ready: !!plan.result && !swap.riskError,
         routeLabel: detail.loan && detail.collateral ? `${src.symbol} → Velora → ${dst.symbol}` : null,
         walletBalance: detail.loanBalance,
         flashLiquidity: detail.market?.liquidity,
@@ -241,10 +241,10 @@ function Workbench({ chainId }: { chainId: number }) {
       warnings: draft.warnings,
       error: (engine.route && !vaultRouteAvailable && !swapAvailable
         ? `This market needs the swap route, but Bundler3's ParaswapAdapter is not deployed on ${chainName(chainId)}.`
-        : '') || engine.error || draft.error || engine.depositSizing.error || engine.strategy.error || (engine.risk.ok ? '' : engine.risk.error),
+        : '') || engine.error || draft.error || engine.depositSizing.error || engine.strategy.error || engine.riskError,
       pending: engine.pending,
       stale: engine.stale,
-      ready: !!draft.plan && !draft.error && engine.risk.ok,
+      ready: !!draft.plan && !draft.error && !engine.riskError,
       routeLabel: route?.depositAssetRoute && snapshot
         ? describeDepositAssetRoute({ route: route.depositAssetRoute, loanTokenSymbol: loan.symbol, vaultAssetSymbol: route.assetSymbol ?? 'asset', vaultSymbol: collateral.symbol })
         : null,
@@ -354,25 +354,6 @@ function Workbench({ chainId }: { chainId: number }) {
                     <TextField control={form.control} name="finalBorrow" label="Final debt" suffix={loan.symbol} placeholder="auto" hint="Debt after execution. Blank = enough to repay the flash loan." />
                   </div>
                 )}
-                <Collapsible>
-                  <CollapsibleTrigger className="group flex w-full items-center justify-between py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground">
-                    {isSwap ? 'Execution' : 'Risk limits & execution'} <ChevronDown className="size-3.5 transition-transform group-data-[state=open]:rotate-180" />
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="space-y-3 pt-2">
-                    {!isSwap && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <TextField control={form.control} name="maxLtvAfter" label="Max LTV after" suffix="%" placeholder="none" />
-                        <TextField control={form.control} name="minHealthAfter" label="Min health after" placeholder="none" />
-                      </div>
-                    )}
-                    <div className="grid grid-cols-3 gap-2">
-                      {isSwap && <TextField control={form.control} name="swapSlippageBps" label="Swap slippage" suffix="bps" />}
-                      <TextField control={form.control} name="depositSlippageBps" label={isSwap ? 'Borrow slip.' : 'Vault slippage'} suffix="bps" />
-                      <TextField control={form.control} name="deadlineMinutes" label="Deadline" suffix="min" />
-                    </div>
-                    <SwitchField control={form.control} name="autoRevoke" label="Auto-revoke authorization" hint="Revoke GeneralAdapter1's Morpho authorization at the end of the same transaction." />
-                  </CollapsibleContent>
-                </Collapsible>
               </>
             ) : (
               <>
@@ -387,22 +368,35 @@ function Workbench({ chainId }: { chainId: number }) {
                     action={view.before && amountAction(`Max ${fmt.amount(view.before.collateral, collateral.decimals, 4)}`, () => form.setValue('withdrawCollateral', formatUnits(view.before!.collateral, collateral.decimals)))} />
                 )}
                 {!isSwap && <ChoiceField control={form.control} name="redeemFlashKind" label="Flash loan asset" options={[{ value: 'loan-token', label: 'Loan token' }, { value: 'vault-shares', label: 'Vault shares' }]} />}
-                <Collapsible>
-                  <CollapsibleTrigger className="group flex w-full items-center justify-between py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground">
-                    Execution <ChevronDown className="size-3.5 transition-transform group-data-[state=open]:rotate-180" />
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="space-y-3 pt-2">
-                    <div className="grid grid-cols-3 gap-2">
-                      {isSwap && <TextField control={form.control} name="swapSlippageBps" label="Swap slippage" suffix="bps" />}
-                      <TextField control={form.control} name="flashBufferBps" label="Flash buffer" suffix="bps" hint="Extra flash size to cover interest accrued before inclusion." />
-                      <TextField control={form.control} name="redeemSlippageBps" label={isSwap ? 'Repay slip.' : 'Slippage'} suffix="bps" />
-                      {!isSwap && <TextField control={form.control} name="deadlineMinutes" label="Deadline" suffix="min" />}
-                    </div>
-                    <SwitchField control={form.control} name="autoRevoke" label="Auto-revoke authorization" />
-                  </CollapsibleContent>
-                </Collapsible>
               </>
             )}
+            <Collapsible>
+              <CollapsibleTrigger className="group flex w-full items-center justify-between py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground">
+                Risk limits & execution <ChevronDown className="size-3.5 transition-transform group-data-[state=open]:rotate-180" />
+              </CollapsibleTrigger>
+              <CollapsibleContent className="space-y-3 pt-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <TextField control={form.control} name="maxLtvAfter" label="Max LTV after" suffix="%" placeholder="none" />
+                  <TextField control={form.control} name="minHealthAfter" label="Min health after" placeholder="none" />
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Limits apply on every route using the minimum output. They do not apply when no debt remains.
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {isSwap && <TextField control={form.control} name="swapSlippageBps" label="Swap slippage" suffix="bps" />}
+                  {values.mode === 'deposit' ? (
+                    <TextField control={form.control} name="depositSlippageBps" label={isSwap ? 'Borrow slip.' : 'Vault slippage'} suffix="bps" />
+                  ) : (
+                    <>
+                      <TextField control={form.control} name="flashBufferBps" label="Flash buffer" suffix="bps" hint="Extra flash size to cover interest accrued before inclusion." />
+                      <TextField control={form.control} name="redeemSlippageBps" label={isSwap ? 'Repay slip.' : 'Slippage'} suffix="bps" />
+                    </>
+                  )}
+                  {(values.mode === 'deposit' || !isSwap) && <TextField control={form.control} name="deadlineMinutes" label="Deadline" suffix="min" />}
+                </div>
+                <SwitchField control={form.control} name="autoRevoke" label="Auto-revoke authorization" hint="Revoke GeneralAdapter1's Morpho authorization at the end of the same transaction." />
+              </CollapsibleContent>
+            </Collapsible>
           </CardContent>
         </Card>
 

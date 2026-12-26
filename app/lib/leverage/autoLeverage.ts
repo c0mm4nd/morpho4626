@@ -8,16 +8,13 @@ import { type SupportedLitePsmRouteConfig } from './depositFunding'
 import {
   type BaseSnapshot,
   type DepositAutoLeveragePoint,
-  type DepositRiskConstraints,
 } from './types'
 import {
   parseBps,
-  parseOptionalPercentWad,
-  parseOptionalFactorWad,
   assertAddress,
   absBigInt,
 } from './utils'
-import { hasDepositRiskConstraints, satisfiesDepositRiskConstraints } from './risk'
+import { hasDepositRiskConstraints, parseRiskLimits, satisfiesDepositRiskConstraints } from './risk'
 import { buildDepositPlanWithPreview } from './preview'
 import { fetchVaultSnapshot } from './snapshots'
 
@@ -98,12 +95,9 @@ export async function computeDepositAutoLeveragePoints(
   context: SearchContext,
   parameters: { walletAssetsValue: bigint },
 ) {
-  const { chainId, baseSnapshot, account, vaultAddress, activeDepositAssetRoute, depositSlippageBps, autoRevoke, maxLtvAfter, minHealthAfter } = context
+  const { chainId, baseSnapshot, account, vaultAddress, activeDepositAssetRoute, depositSlippageBps, autoRevoke } = context
   const vault = assertAddress(vaultAddress)
-  const riskConstraints: DepositRiskConstraints = {
-    maxLtvAfter: parseOptionalPercentWad(maxLtvAfter, 'Max LTV after'),
-    minHealthAfter: parseOptionalFactorWad(minHealthAfter, 'Min health after'),
-  }
+  const riskConstraints = parseRiskLimits(context)
   const points: DepositAutoLeveragePoint[] = []
   const appendPoint = (point: DepositAutoLeveragePoint | null) => {
     if (!point) return

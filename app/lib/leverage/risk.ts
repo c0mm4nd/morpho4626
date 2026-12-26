@@ -6,13 +6,42 @@ import {
   type DepositConstraintPreview,
   type ResolvedDepositStrategy,
 } from './types'
-import { minBigInt } from './utils'
+import { checkOutcomes } from '../tx/outcomes'
+import { minBigInt, parseOptionalFactorWad, parseOptionalPercentWad } from './utils'
+
+type RiskInputs = { maxLtvAfter: string; minHealthAfter: string }
+
+export function parseRiskLimits(form: RiskInputs): DepositRiskConstraints {
+  return {
+    maxLtvAfter: parseOptionalPercentWad(form.maxLtvAfter, 'Max LTV after'),
+    minHealthAfter: parseOptionalFactorWad(form.minHealthAfter, 'Min health after'),
+  }
+}
+
+// Use the plan's conservative final position for both directions, including partial repayments.
+export function leverageRiskError(after: AccrualPosition | undefined, form: RiskInputs) {
+  if (!after) return ''
+  try {
+    return satisfiesDepositRiskConstraints(after, parseRiskLimits(form)) ? '' : 'Result violates your risk limits.'
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+export function checkFreshLeverageRisk(health: bigint, after: AccrualPosition, form: RiskInputs) {
+  // The shared 1 bp refresh tolerance must never relax an absolute user limit.
+  const error = leverageRiskError(after, form)
+  if (error) throw new Error(error)
+  checkOutcomes({ health }, { health: after.healthFactor })
+}
 
 export function hasDepositRiskConstraints(constraints: DepositRiskConstraints) {
   return constraints.maxLtvAfter != null || constraints.minHealthAfter != null
 }
 
 export function satisfiesDepositRiskConstraints(position: AccrualPosition, constraints: DepositRiskConstraints) {
+  // Blue returns null LTV for a debt-free position, including a full exit.
+  if (position.borrowShares === 0n) return true
   const positionLtv = position.ltv
   const positionHealthFactor = position.healthFactor
 

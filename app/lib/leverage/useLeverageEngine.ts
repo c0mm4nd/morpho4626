@@ -16,12 +16,12 @@ import { loadCustomLitePsmRoutes } from './customRoutes'
 import { encodeBundlerExecutionRequest, isMorphoAuthorizationAction, type BundlerExecutionAction } from './depositFunding'
 import { buildBundleDraft } from './draft'
 import { prepareBundle } from './prepareBundle'
-import { previewDepositConstraints, satisfiesDepositRiskConstraints } from './risk'
+import { checkFreshLeverageRisk, leverageRiskError, previewDepositConstraints } from './risk'
 import { getRedeemFlashLoanTargetAssets, readWithdrawShares, resolveDepositSizing, resolveRedeemSizing } from './sizing'
 import { fetchBaseSnapshot, fetchMarketConfigById, fetchVaultSnapshot } from './snapshots'
 import { resolveDepositStrategy } from './strategy'
 import type { BuilderMode, VaultSnapshot } from './types'
-import { assertAddress, parseBps, parseOptionalFactorWad, parseOptionalPercentWad, parseOptionalTokenAmount } from './utils'
+import { assertAddress, parseBps, parseOptionalTokenAmount } from './utils'
 
 export type LeverageRoute = 'vault' | 'swap'
 
@@ -38,8 +38,6 @@ export type LeverageForm = {
   flashAssets: string
   depositFlashKind: DepositFlashAssetKind
   depositSlippageBps: string
-  maxLtvAfter: string
-  minHealthAfter: string
   // Deleverage (redeem) inputs.
   repayAssets: string
   withdrawAll: boolean
@@ -48,6 +46,8 @@ export type LeverageForm = {
   flashBufferBps: string
   redeemSlippageBps: string
   // Shared.
+  maxLtvAfter: string
+  minHealthAfter: string
   deadlineMinutes: string
   autoRevoke: boolean
 }
@@ -308,18 +308,9 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     return { ...draft, plan: null, executionPreview: undefined, error }
   }, [draft, redeemCheck])
 
-  const risk = useMemo(() => {
-    const preview = draft.executionPreview
-    if (preview?.kind !== 'deposit') return { ok: true, error: '' }
-    const checked = attempt(() => {
-      const limits = {
-        maxLtvAfter: parseOptionalPercentWad(debounced.maxLtvAfter, 'Max LTV after'),
-        minHealthAfter: parseOptionalFactorWad(debounced.minHealthAfter, 'Min health after'),
-      }
-      return satisfiesDepositRiskConstraints(preview.finalPosition, limits)
-    })
-    return { ok: checked.result !== false && !checked.error, error: checked.error || (checked.result === false ? 'Result violates your risk limits' : '') }
-  }, [draft.executionPreview, debounced.maxLtvAfter, debounced.minHealthAfter])
+  const preview = gatedDraft.executionPreview
+  const after = preview?.kind === 'deposit' ? preview.finalPosition : preview?.afterWithdrawPosition ?? undefined
+  const riskError = leverageRiskError(after, form)
 
   const online = useOnline()
   // A quote or snapshot paused while offline is neither fetching nor fresh: with placeholder data it would
@@ -363,17 +354,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
       depositSlippageBps: form.depositSlippageBps, autoRevoke: form.autoRevoke,
     })
     const finalPosition = 'summary' in plan ? plan.summary.finalPosition : plan.loop.finalPosition
-    checkOutcomes({ health }, { health: finalPosition.healthFactor })
-    // The user's own limits may be stricter than the shared health thresholds.
-    if (form.mode === 'deposit' && 'summary' in plan && plan.summary.finalPosition) {
-      const limits = {
-        maxLtvAfter: parseOptionalPercentWad(form.maxLtvAfter, 'Max LTV after'),
-        minHealthAfter: parseOptionalFactorWad(form.minHealthAfter, 'Min health after'),
-      }
-      if (!satisfiesDepositRiskConstraints(plan.summary.finalPosition, limits)) {
-        throw new Error('Fresh state violates your risk limits; review the preview and retry.')
-      }
-    }
+    checkFreshLeverageRisk(health, finalPosition, form)
     if (form.mode === 'deposit') {
       if (!confirmed || !('summary' in plan) || walletAssets !== confirmed.walletAssets) {
         throw new Error('Deposit inputs changed. Review the new preview.')
@@ -389,11 +370,9 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
    * the first step does that rebuild and only then appends the exact approval (sized from the fresh plan,
    * not the preview) and the signing step, which rebuilds and re-checks once more right before signing.
    */
-  const preview = gatedDraft.executionPreview
-  const after = preview?.kind === 'deposit' ? preview.finalPosition : preview?.afterWithdrawPosition ?? undefined
   function buildSteps(accepted?: bigint): TxStep[] {
     const health = after?.healthFactor
-    if (!address || !snapshot || !params || pending || !risk.ok || health == null || !healthAccepted(health, accepted)) return []
+    if (!address || !snapshot || !params || pending || riskError || health == null || !healthAccepted(health, accepted)) return []
     // What the user is looking at when they click: every rebuild is held to these amounts.
     const summary = strategy.result?.solvedPlan.summary
     const confirmed = debounced.mode === 'deposit' && activeSizing && summary
@@ -442,7 +421,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     redeemSizing,
     draft: gatedDraft,
     after,
-    risk,
+    riskError,
     pending,
     /** Preview is built from paused / placeholder / offline data: do not show its numbers as current. */
     stale,

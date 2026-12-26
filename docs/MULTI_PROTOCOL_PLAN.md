@@ -62,6 +62,11 @@ exact transfer only. Transfer underlying for deposits or shares for exits, send 
 return all unburned shares in the same bundle. EVC batches and chains without GA1 disclose the absence of
 on-chain slippage protection and retain the pre-signature checks.
 
+GeneralAdapter1's existing ERC-20 allowances to Morpho are protocol-level settings. GA1 holds no user
+funds between transactions, so these standing allowances are excluded from user allowance cleanup.
+Wallet allowances and temporary approvals made for the transaction (including ParaswapAdapter → Augustus)
+must return to zero. The bundle must also leave zero tokens from this transaction in any adapter.
+
 GA1 rounds the deposit price up. Some adjacent integer share counts are indistinguishable at E27 precision.
 Tighten the price by one tick if the first excluded count would pass. The displayed minimum is
 `ceil(assets × 10^27 / maxSharePriceE27)` using the final calldata price. It may require a few additional

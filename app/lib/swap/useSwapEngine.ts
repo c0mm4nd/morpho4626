@@ -5,7 +5,7 @@ import { checkOutcomes } from '../tx/outcomes'
 import { accrualTimestamp } from '@/lib/blue/accrual'
 import { blueAbi, fetchAccrualPosition, getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
 import { useOnline } from '@/hooks/use-online'
-import { onlineManager, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { isHex, parseUnits, type Address, type Hex } from 'viem'
 import { useConfig, usePublicClient, useReadContracts } from 'wagmi'
@@ -13,6 +13,7 @@ import { readContracts, signTypedData } from 'wagmi/actions'
 import { buildSwapDeleveragePlan, buildSwapLeveragePlan, type SwapPlan, type SwapSellQuote } from '../../../sdk/morphoSwapLeverage.js'
 import { useMarketDetail } from '@/lib/blue/useMarketDetail'
 import { encodeBundlerExecutionRequest, type BundlerExecutionAction } from '@/lib/leverage/depositFunding'
+import { checkFreshLeverageRisk, leverageRiskError } from '../leverage/risk'
 import type { LeverageForm } from '@/lib/leverage/useLeverageEngine'
 import type { TxStep } from '@/lib/tx/useTxFlow'
 import { fetchSellQuote } from './velora'
@@ -116,12 +117,15 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, quote.data, nonce, isAuthorized, position, form])
 
+  // Both swap plans size the collateral supplied or the debt repaid from minDstAmount.
+  const riskError = leverageRiskError(plan.result?.finalPosition, form)
+
   function buildSteps(accepted?: bigint): TxStep[] {
     const health = plan.result?.finalPosition.healthFactor
-    if (health == null || !healthAccepted(health, accepted)) return []
+    if (riskError || health == null || !healthAccepted(health, accepted)) return []
     if (!user || !market || !quoteRequest || !addresses || !generalAdapter1) return []
     const checkBundle = (current: NonNullable<typeof position>, fresh: SwapPlan) => {
-      checkOutcomes({ health }, { health: fresh.finalPosition.healthFactor })
+      checkFreshLeverageRisk(health, fresh.finalPosition, form)
       if (!leverage) return
       if (!position || !plan.result) throw new Error('Review the new borrow preview.')
       checkOutcomes(blueBorrow(position, plan.result.flashAssets, plan.result.finalPosition.borrowAssets),
@@ -190,6 +194,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
     quoting: quote.isFetching || quote.fetchStatus === 'paused' || quote.isRefetchError || !online,
     quoteFetching: quote.isFetching,
     plan,
+    riskError,
     paraswapAdapter,
     swapAmount,
     buildSteps,
