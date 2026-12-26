@@ -8,6 +8,8 @@ import { useSyncExternalStore } from 'react'
 // touch each other's data; a same-key update is a read-max-write under a Web Lock (when available), and any
 // tab that sees a lower stored value than it knows writes the higher one back.
 const PREFIX = 'morpho-console:merkl-claimed:'
+/** Earlier single-blob format (pre-release builds only): still read and merged, never written. */
+const LEGACY = 'morpho-console:merkl-claimed'
 const LOCK = 'morpho-console:merkl-claimed'
 const listeners = new Set<() => void>()
 
@@ -24,11 +26,15 @@ const toBig = (value: string | null | undefined) => {
 }
 
 function loadAll(): Claims {
-  const out: Claims = {}
+  let out: Claims = {}
+  try {
+    const legacy = JSON.parse(localStorage.getItem(LEGACY) ?? '{}') as unknown
+    if (legacy && typeof legacy === 'object') out = mergeClaims(out, legacy as Claims)
+  } catch { /* malformed legacy blob: ignore */ }
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const name = localStorage.key(i)
-      if (name?.startsWith(PREFIX)) out[name.slice(PREFIX.length)] = localStorage.getItem(name) ?? '0'
+      if (name?.startsWith(PREFIX)) out = mergeClaims(out, { [name.slice(PREFIX.length)]: localStorage.getItem(name) ?? '0' })
     }
   } catch { /* storage unavailable */ }
   return out
@@ -69,7 +75,7 @@ export function rememberClaimed(entries: { key: string; amount: bigint }[]) {
 // tab knows (an overwritten value), write the higher one back.
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
-    if (event.key !== null && !event.key.startsWith(PREFIX)) return
+    if (event.key !== null && event.key !== LEGACY && !event.key.startsWith(PREFIX)) return
     const stored = loadAll()
     cache = mergeClaims(rememberedClaims(), stored)
     const behind = Object.entries(cache).filter(([key, value]) => toBig(value) > toBig(stored[key]))
