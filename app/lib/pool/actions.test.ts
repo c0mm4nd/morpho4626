@@ -56,7 +56,7 @@ describe.each([true, false])('Pool (Aave v3.5+ rounding = %s)', modern => {
   it('builds exact supply, partial repay and bounded MAX repay with revoke', () => {
     const s = snapshot(modern)
     expect(planPool(s, supply).steps[0]).toMatchObject({ amount: 100n })
-    expect(planPool(s, repay).steps).toMatchObject([{ amount: 100n }, { call: { args: [s.asset, 100n, 2n, s.user] } }])
+    expect(planPool(s, repay).steps).toMatchObject([{ amount: 100n }, { call: { args: [s.asset, 100n, 2n, s.user] } }, { amount: 0n }])
     const all = { ...repay, amount: 4999n, full: true }
     s.reserve.debt = s.scaledDebt = all.amount
     expect(planPool(s, all).steps).toMatchObject([
@@ -146,7 +146,7 @@ it.each([false, true])('allows exits and collateral changes on frozen reserves (
   s.reserve.frozen = true
   expect(planPool(s, borrow).error).toMatch(/frozen/)
   expect(planPool(s, supply).error).toMatch(/frozen/)
-  expect(planPool(s, repay).steps).toHaveLength(2)
+  expect(planPool(s, repay).steps).toHaveLength(3)
   expect(planPool(s, withdraw).steps).toHaveLength(1)
   s.reserve.debt = s.scaledDebt = 0n
   expect(planPool(s, { ...withdraw, action: 'disable' }).steps).toHaveLength(1)
@@ -174,4 +174,15 @@ it('shrinks a Max approval to available funds and rejects new principal inside t
   expect(steps && steps[1]).toMatchObject({ amount: 4001n })
   s.scaledDebt = s.reserve.debt = 4001n
   expect(() => checkPlan(plan, planPool(s, input, plan.approvalLimit))).toThrow(/principal/)
+})
+
+it('keeps a fixed repayment ceiling while a third-party payment reduces the debt before signing', () => {
+  const state = snapshot(true)
+  const input = { ...repay, amount: 3000n }
+  const preview = planPool(state, input)
+  state.reserve.debt = state.scaledDebt = 2000n
+  const capped = planPool(state, input)
+  expect(capped.next?.debt).toBe(0n)
+  expect(capped.steps).toMatchObject([{ amount: 3000n }, { maximumResult: 3000n }, { amount: 0n }])
+  expect(() => checkPlan(preview, capped)).not.toThrow()
 })

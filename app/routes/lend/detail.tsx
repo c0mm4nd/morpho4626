@@ -1,5 +1,6 @@
 import { PoolAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
 import { isSupportedChain } from '@/lib/wagmi'
+import { LendingActionPanel, readOnlyReason } from '@/components/protocols/LendingActionPanel'
 import { PoolActionPanel } from '@/components/protocols/PoolActionPanel'
 import { ProtocolParams, ReadFailure } from '@/components/protocols/Parameters'
 import { address, numeric, parseEach } from '@/lib/protocols/parse'
@@ -75,7 +76,7 @@ function LendDetailView({ row }: { row: LendingRow }) {
         meta={<><ProtocolBadge protocol={row.protocol} /><Badge variant="secondary" className="h-5 text-[11px]">{chainName(row.chainId)}</Badge>{row.flags?.map((f) => <Badge key={f} variant="outline" className="h-5 text-[11px] text-warning">{f}</Badge>)}</>}
         actions={<a href={protocols[row.protocol].site} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">Open in {protocols[row.protocol].name} <ExternalLink className="size-3" /></a>}
       />
-      <Alert><AlertDescription>{!row.pool && 'Read-only · '}Source · {sources[row.protocol]}</AlertDescription></Alert>
+      <Alert><AlertDescription>{readOnlyReason(row) && 'Read-only · '}Source · {sources[row.protocol]}</AlertDescription></Alert>
       <StatGrid>
         <Stat label="Total supply" value={row.supplyUsd == null ? '—' : fmt.usd(row.supplyUsd)} sub={row.supplyAssets != null ? `${fmt.amount(row.supplyAssets, row.loan?.decimals)} ${row.loan?.symbol ?? ''}` : undefined} />
         <Stat label="Total borrow" value={fmt.usd(row.borrowUsd)} sub={row.borrowAssets != null ? `${fmt.amount(row.borrowAssets, row.loan?.decimals)} ${row.loan?.symbol ?? ''}` : undefined} />
@@ -85,7 +86,7 @@ function LendDetailView({ row }: { row: LendingRow }) {
         <Stat label={row.fluid ? 'Collateral supply rate' : 'Supply APY'} value={<Apy value={row.supplyApy} className="text-success" />} />
         <Stat label={row.fluid ? 'Borrow rate' : 'Borrow APY'} value={<Apy value={row.borrowApy} />} />
       </StatGrid>
-      <div className={row.pool ? 'grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]' : undefined}>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <Section title="Parameters">
           <Card className="py-0"><CardContent className="px-3 py-1">
             <Param label="Protocol" value={protocols[row.protocol].name} />
@@ -102,7 +103,7 @@ function LendDetailView({ row }: { row: LendingRow }) {
             <ProtocolParams row={row} />
           </CardContent></Card>
         </Section>
-        {row.pool && <PoolActionPanel key={row.key} row={row} />}
+        {row.pool ? <PoolActionPanel key={row.key} row={row} /> : <LendingActionPanel key={row.key} row={row} />}
       </div>
       {row.protocol === 'euler' && <EulerCollaterals chainId={row.chainId} vault={row.key.split(':')[2]!} />}
     </div>

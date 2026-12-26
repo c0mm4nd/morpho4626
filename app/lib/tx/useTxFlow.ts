@@ -7,6 +7,7 @@ import {
   call, getAccount, readContract, sendTransaction, simulateContract, switchChain, waitForTransactionReceipt, writeContract,
 } from 'wagmi/actions'
 import { explorerUrl } from '@/components/data/display'
+import type { Settlement } from './settlement'
 
 export type ContractCall = {
   address: Address
@@ -18,7 +19,7 @@ export type ContractCall = {
 
 export type TxStep =
   | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; exact?: boolean; standalone?: boolean; unlessAllowance?: bigint; beforeSign?: () => Promise<void> }
-  | { kind: 'call'; label: string; call: ContractCall; expectedResult?: bigint; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
+  | { kind: 'call'; label: string; call: ContractCall; settle?: Settlement; expectedResult?: bigint; maximumResult?: bigint; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
   | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint }
   /** Runs arbitrary async work (e.g. typed-data signatures) and may return extra steps to append. */
   | { kind: 'task'; label: string; run: () => Promise<TxStep[] | void>; /** The task asks the wallet for something (e.g. a signature). */ wallet?: boolean }
@@ -66,6 +67,7 @@ export function useTxFlow(chainId: number) {
     setSteps(queue.map((step) => ({ label: step.label, status: 'idle' })))
     setRunning(true)
     let index = 0
+    let settled = false
     try {
       // Switch the wallet's chain only right before the first step that talks to the wallet, so checks in
       // leading `task` steps (fresh state, risk limits) run before the wallet sees any request at all.
@@ -110,6 +112,9 @@ export function useTxFlow(chainId: number) {
               throw error
             })
           if (step.expectedResult != null && result !== step.expectedResult) throw new Error('Simulated amount differs from your input. Review the new preview.')
+          if (step.maximumResult != null && (typeof result !== 'bigint' || result <= 0n || result > step.maximumResult)) {
+            throw new Error('Simulated amount outside the requested limit.')
+          }
           if (step.beforeSign) {
             await step.beforeSign()
             checkWallet()
@@ -148,10 +153,19 @@ export function useTxFlow(chainId: number) {
         }
         if (step.kind === 'call') step.onConfirmed?.()
         const url = explorerUrl(chainId, `tx/${hash}`)
-        toast.success(`${step.label} confirmed`, url ? { action: { label: 'View', onClick: () => window.open(url, '_blank') } } : undefined)
+        if (step.kind === 'call' && step.settle) {
+          settled = true
+          // A missing log must never prevent a subsequent allowance cleanup.
+          let result
+          try { result = step.settle(receipt) } catch { /* report unverified execution */ }
+          const label = result ?? 'Confirmed. Amount unavailable, check the receipt.'
+          update(index, { label })
+          if (result) toast.success(result)
+          else toast.warning(label)
+        } else toast.success(`${step.label} confirmed`, url ? { action: { label: 'View', onClick: () => window.open(url, '_blank') } } : undefined)
         update(index, { status: 'done' })
       }
-      if (successMessage) toast.success(successMessage)
+      if (successMessage && !settled) toast.success(successMessage)
       return true
     } catch (error) {
       update(index, { status: 'error' })

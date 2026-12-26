@@ -9,6 +9,7 @@ export const debtLimit = (value: bigint) => value + lossBudget(value, 10n)
 export type Outcomes = {
   sharesReceived?: bigint
   sharesSpent?: bigint
+  redeemable?: bigint
   assetsReceived?: bigint
   scaledPrincipal?: bigint
   debtAfter?: bigint
@@ -23,7 +24,8 @@ export function checkOutcomes(confirmed: Outcomes, fresh: Outcomes) {
       worse(confirmed.sharesSpent, fresh.sharesSpent, maximumIn)) {
     throw new Error('Share amount worsened by more than 1 bp. Review the new preview.')
   }
-  if (worse(confirmed.assetsReceived, fresh.assetsReceived, minimumOut, true)) {
+  if (worse(confirmed.redeemable, fresh.redeemable, minimumOut, true) ||
+      worse(confirmed.assetsReceived, fresh.assetsReceived, minimumOut, true)) {
     throw new Error('Asset proceeds fell by more than 1 bp. Review the new preview.')
   }
   // Index accrual does not mint debt shares. A new loan cannot consume the interest buffer.

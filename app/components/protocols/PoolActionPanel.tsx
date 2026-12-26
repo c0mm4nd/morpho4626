@@ -47,7 +47,7 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
   const toggle = tab === 'collateral'
   const action: PoolAction = toggle ? r?.collateral ? 'disable' : 'enable' : tab
   const amount = parseAmount(value, decimals)
-  const input = { action, amount: amount ?? 0n, full }
+  const input = { action, amount: amount ?? 0n, full, symbol: row.loan?.symbol ?? undefined }
   const plan = state && planPool(state, input)
   const max = state && poolMax(state, action)
   const next = plan?.next
@@ -107,7 +107,7 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
         <RevokeAllowance chainId={chainId} flow={flow} token={target.asset} spender={target.pool}
           decimals={decimals} label={`${row.loan?.symbol} → Pool`} />
         <p className="text-[11px] text-muted-foreground">
-          {action === 'repay' ? 'Max repays all variable debt when funded. Approval includes up to 0.1% interest. Confirm the final revoke to clear any remainder.'
+          {action === 'repay' ? 'Fixed repayments are capped by outstanding debt. Max repays all variable debt when funded. Approval includes up to 0.1% interest. Confirm the final revoke to clear any remainder.'
             : 'Direct Pool calls. Variable-rate borrowing only. Wrap native assets before supplying.'}
         </p>
       </CardContent>

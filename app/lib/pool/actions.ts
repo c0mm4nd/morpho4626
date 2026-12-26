@@ -1,6 +1,7 @@
 import { maxUint256, parseAbi, type Address } from 'viem'
 import type { ActionPlan } from '@/lib/tx/guarded'
 import { debtLimit } from '@/lib/tx/outcomes'
+import { poolSettlement } from '@/lib/tx/settlement'
 import type { TxStep } from '@/lib/tx/useTxFlow'
 import { accountData, balance, min, scaled, WAD, WARNING, type Position, type reserveConfig } from './math'
 
@@ -20,7 +21,7 @@ export type PoolState = {
   totalScaledSupply: bigint; totalScaledDebt: bigint; stableTotal: bigint
 }
 export type PoolAction = 'supply' | 'withdraw' | 'borrow' | 'repay' | 'enable' | 'disable'
-export type PoolInput = { action: PoolAction; amount: bigint; full: boolean }
+export type PoolInput = { action: PoolAction; amount: bigint; full: boolean; symbol?: string }
 type PoolPlan = ActionPlan & { next?: Position; warning?: boolean; notice?: string; approvalLimit?: bigint }
 
 function canEnable({ reserve: r, others }: PoolState) {
@@ -76,7 +77,7 @@ export function planPool(s: PoolState, input: PoolInput, confirmedLimit?: bigint
   if (!toggle && amount <= 0n) return { steps: [] }
   if ((action === 'supply' || action === 'repay') && amount > s.wallet) return fail('Exceeds wallet balance')
   if (full && action !== 'withdraw' && action !== 'repay') return fail('Invalid Max operation')
-  if (action === 'repay' && amount > r.debt) return fail('Exceeds variable debt')
+  if (action === 'repay' && !r.debt) return fail('No variable debt to repay.')
   if (action === 'withdraw' && amount > r.supplied) return fail('Exceeds supply')
   if ((action === 'withdraw' || action === 'borrow') && amount > s.liquidity) return fail('Insufficient Pool liquidity')
   if (toggle && (!r.supplied || (action === 'enable') === r.collateral)) return fail('Check your supply and current collateral setting.')
@@ -84,7 +85,7 @@ export function planPool(s: PoolState, input: PoolInput, confirmedLimit?: bigint
     if (!r.ltv || !r.threshold || s.isolation === 'legacy') return fail('Collateral unavailable under the current LTV, isolation or e-mode rules.')
     notice = 'The Pool simulation will check collateral eligibility in isolation mode.'
   }
-  const { next, health, delta, debt, collateral, ltv } = project(s, { ...input, amount })
+  const { next, health, delta, debt, collateral, ltv } = project(s, { ...input, amount, full: full || (action === 'repay' && amount >= r.debt) })
   if (!toggle && !delta) return fail('Amount too small after index rounding')
   if (health < WAD) return { ...fail('Health factor would fall below 1.0'), health, next }
   if ((action === 'withdraw' || action === 'disable') && r.collateral && debt && r.ltv && s.others.some(p => p.collateral && !p.ltv)) {
@@ -116,7 +117,10 @@ export function planPool(s: PoolState, input: PoolInput, confirmedLimit?: bigint
   const call = (functionName: string, args: readonly unknown[], label: string) =>
     steps.push({
       kind: 'call', label, call: { address: pool, abi: poolWrites, functionName, args },
-      expectedResult: !full && (action === 'repay' || action === 'withdraw') ? amount : undefined,
+      settle: action === 'repay' || action === 'withdraw'
+        ? poolSettlement(pool, user, asset, r.unit.toString().length - 1, input.symbol ?? 'tokens', action === 'repay', input.amount, full) : undefined,
+      expectedResult: !full && action === 'withdraw' ? amount : undefined,
+      maximumResult: !full && action === 'repay' ? amount : undefined,
     })
   if (action === 'supply') {
     approve(amount, 'Approve supply')
@@ -131,7 +135,7 @@ export function planPool(s: PoolState, input: PoolInput, confirmedLimit?: bigint
     if (full && r.debt > approvalLimit) return fail('Debt exceeds the approved budget. Review the new preview.')
     approve(approvalLimit, 'Approve repayment')
     call('repay', [asset, full ? maxUint256 : amount, 2n, user], full ? 'Repay all' : 'Repay')
-    if (full) approve(0n, 'Revoke remaining allowance')
+    approve(0n, 'Revoke remaining allowance')
   } else if (action === 'withdraw') call('withdraw', [asset, full ? maxUint256 : amount, user], full ? 'Withdraw all' : 'Withdraw')
   else if (action === 'borrow') call('borrow', [asset, amount, 2n, 0, user], 'Borrow')
   else call('setUserUseReserveAsCollateral', [asset, next.collateral], next.collateral ? 'Enable collateral' : 'Disable collateral')

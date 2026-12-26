@@ -40,7 +40,8 @@ export function shareLimits({ operation, assets, shares }: Conversion, balance: 
     const price = ceil(assets * RAY, minimum)
     // With different token decimals multiple share counts may have the same
     // E27 price. Tighten by one tick if the first unacceptable count also fits.
-    return { transfer: assets, price: price * (minimum - 1n) >= assets * RAY ? price - 1n : price }
+    const executable = price * (minimum - 1n) >= assets * RAY ? price - 1n : price
+    return { transfer: assets, price: executable, minimumShares: executable ? ceil(assets * RAY, executable) : undefined }
   }
   if (operation === 'redeem') {
     const minimum = minimumOut(assets)
@@ -64,7 +65,8 @@ export function protectedSteps(chainId: ChainId, vault: Address, asset: Address,
     calls.push(...BundlerAction.erc4626Redeem(chainId, vault, shares, price, user, adapter))
   } else {
     calls.push(...BundlerAction.erc4626Withdraw(chainId, vault, assets, price, user, adapter))
-    // The vault may burn fewer shares. Return every unused unit in this bundle.
+    // The burn can change after signing. A fixed refund would strand shares on an
+    // improved fill or consume old balances on a worse fill. GA1 has no delta sweep.
     calls.push(...BundlerAction.erc20Transfer(vault, user, maxUint256, adapter))
   }
   return [

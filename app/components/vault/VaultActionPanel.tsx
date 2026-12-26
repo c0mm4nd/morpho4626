@@ -26,6 +26,7 @@ export function VaultActionPanel({ detail, chainId, kind, subId = 0, accountPick
 }) {
   const [action, setAction] = useState<VaultAction>('deposit')
   const [value, setValue] = useState('')
+  const [requested, setRequested] = useState<bigint>()
   const [isMax, setIsMax] = useState(false)
   const flow = useTxFlow(chainId)
   const { user, assetToken } = detail
@@ -45,8 +46,8 @@ export function VaultActionPanel({ detail, chainId, kind, subId = 0, accountPick
   }
   const live = useLiveQuote(['earn-action', target, detail.liquidity?.toString()], !!target, load)
   const state = live.data
-  const input = { action, amount: amount ?? 0n, isMax }
-  const quote = useLiveQuote(['earn-quote', target, state?.blockNumber.toString(), state?.maxWithdraw.toString(), action, value, isMax],
+  const input = { action, amount: amount ?? 0n, isMax, requested, symbol: assetToken?.symbol ?? undefined }
+  const quote = useLiveQuote(['earn-quote', target, state?.blockNumber.toString(), state?.maxWithdraw.toString(), action, value, isMax, requested?.toString()],
     !!state && !!amount, () => quoteEarn(client!, state!, input))
   const plan = quote.data
   const conversion = plan?.conversion
@@ -87,7 +88,7 @@ export function VaultActionPanel({ detail, chainId, kind, subId = 0, accountPick
         <AmountInput
           label={action === 'deposit' ? 'Deposit' : 'Withdraw'}
           value={value}
-          onChange={(v, fromMax) => { setValue(v); setIsMax(fromMax && action === 'withdraw' && state?.maxWithdraw === state?.userAssets) }}
+          onChange={(v, fromMax) => { setValue(v); setRequested(fromMax && action === 'withdraw' ? current : undefined); setIsMax(fromMax && action === 'withdraw' && state?.maxWithdraw === state?.userAssets) }}
           token={assetToken}
           balance={user ? (action === 'deposit' ? state?.assetBalance : current) : undefined}
           balanceLabel={action === 'deposit' ? 'Wallet' : 'Deposited'}
@@ -109,6 +110,8 @@ export function VaultActionPanel({ detail, chainId, kind, subId = 0, accountPick
           ...(action === 'withdraw' ? [{ label: 'Withdrawable now', before: fmtAsset(state?.maxWithdraw) }] : []),
         ]} />
         {conversion?.rounding === 'warn' && <p className="text-xs text-destructive">Rounding loss is at least 0.1%. Consider a larger amount.</p>}
+        {plan?.limits?.minimumShares != null && <p className="break-all text-xs">Minimum shares on-chain · {exactShares(plan.limits.minimumShares)}</p>}
+        {action === 'withdraw' && requested != null && amount != null && requested > amount && <p className="text-xs">Max limited to {exactAsset(amount)} of {exactAsset(requested)}.</p>}
         {isMax && <p className="text-xs">Max redeems all shares. Proceeds change with interest.</p>}
         {blocked && <p className="break-words text-xs text-muted-foreground">{blocked} <button className="underline" onClick={() => live.blocked ? live.retry() : quote.retry()}>Refresh</button></p>}
         {state?.evc && <p className="text-xs text-muted-foreground">Euler EVC batch. The wallet funds deposits and receives withdrawals.</p>}
@@ -116,7 +119,7 @@ export function VaultActionPanel({ detail, chainId, kind, subId = 0, accountPick
           ? 'Bundler3 · GeneralAdapter1 enforces a 1 bp share price limit on-chain.'
           : 'No on-chain slippage protection. The quote is checked before signing.'}</p>
         {plan?.limits && action === 'withdraw' && <p className="text-xs text-muted-foreground">
-          Approve and transfer {exactShares(plan.limits.transfer)} shares to GeneralAdapter1. Unused shares return in the same transaction.
+          Approve and transfer {exactShares(plan.limits.transfer)} shares to GeneralAdapter1. Unused shares return in the same transaction. Any historical adapter balance is reported separately.
         </p>}
         <TxSteps steps={flow.steps} chainId={chainId} />
         {user ? (

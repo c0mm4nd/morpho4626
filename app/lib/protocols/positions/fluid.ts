@@ -7,7 +7,7 @@ import { address, decimals, parseEach, uint } from '../parse'
 import { batch, type Context } from './shared'
 
 // https://github.com/Instadapp/fluid-contracts-public/blob/main/deployments/deployments.md (VaultResolver).
-const resolver: Record<number, Address> = {
+export const resolver: Record<number, Address> = {
   1: '0x6943Ed9E53e3713Bf24a92016984254311772F1A',
   56: '0xA5C3E16523eeeDDcC34706b0E6bE88b4c6EA95cC',
   137: '0xA5C3E16523eeeDDcC34706b0E6bE88b4c6EA95cC',
@@ -16,18 +16,23 @@ const resolver: Record<number, Address> = {
 }
 // Static prefix through Configs in the deployed VaultResolver ABI. Later fields vary by version.
 // https://github.com/Instadapp/fluid-contracts-public/tree/main/contracts/periphery/resolvers/vault
-const fluidResolverAbi = parseAbi([
+export const fluidResolverAbi = parseAbi([
   'struct UserPosition { uint256 nftId; address owner; bool isLiquidated; bool isSupplyPosition; int256 tick; uint256 tickId; uint256 beforeSupply; uint256 beforeBorrow; uint256 beforeDustBorrow; uint256 supply; uint256 borrow; uint256 dustBorrow; }',
   'struct Tokens { address token0; address token1; }',
   'struct Constants { address liquidity; address factory; address operateImplementation; address adminImplementation; address secondaryImplementation; address deployer; address supply; address borrow; Tokens supplyToken; Tokens borrowToken; uint256 vaultId; uint256 vaultType; bytes32 supplyExchangePriceSlot; bytes32 borrowExchangePriceSlot; bytes32 userSupplySlot; bytes32 userBorrowSlot; }',
   'struct Configs { uint16 supplyRateMagnifier; uint16 borrowRateMagnifier; uint16 collateralFactor; uint16 liquidationThreshold; uint16 liquidationMaxLimit; uint16 withdrawalGap; uint16 liquidationPenalty; uint16 borrowFee; address oracle; uint256 oraclePriceOperate; uint256 oraclePriceLiquidate; address rebalancer; uint256 lastUpdateTimestamp; }',
   'struct Vault { address vault; bool isSmartCol; bool isSmartDebt; Constants constantVariables; Configs configs; }',
+  'struct Limits { uint256 withdrawLimit; uint256 withdrawableUntilLimit; uint256 withdrawable; uint256 borrowLimit; uint256 borrowableUntilLimit; uint256 borrowable; uint256 utilizationLimit; uint256 minimumBorrowing; }',
+  'struct FullVault { address vault; bool isSmartCol; bool isSmartDebt; Constants constantVariables; Configs configs; uint256[14] pricesAndRates; uint256[6] totals; Limits limits; }',
+  'function getVaultEntireData(address) view returns (FullVault)',
+  'function getVaultAddress(uint256) view returns (address)',
+  'function vaultByNftId(uint256) view returns (address)',
   'function positionsNftIdOfUser(address) view returns (uint256[])',
   'function positionByNftId(uint256) view returns (UserPosition,Vault)',
 ])
 type Position = ContractFunctionReturnType<typeof fluidResolverAbi, 'view', 'positionByNftId'>
 
-const oracleAbi = parseAbi(['function getExchangeRateLiquidate() view returns (uint256)'])
+export const oracleAbi = parseAbi(['function getExchangeRateLiquidate() view returns (uint256)'])
 
 // VaultResolver falls back to the operate rate when the liquidation call reverts.
 export function verifiedLiquidationRate(resolved: bigint, direct?: bigint) {

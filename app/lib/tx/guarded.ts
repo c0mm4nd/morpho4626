@@ -30,7 +30,7 @@ export type ActionPlan = Outcomes & { steps: TxStep[]; error?: string; confirmed
 
 function fingerprint(step: TxStep) {
   if (step.kind === 'approve') return [step.token, step.spender, step.amount].join('/')
-  if (step.kind === 'call') return [step.call.address, encodeFunctionData(step.call), step.call.value, step.expectedResult].join('/')
+  if (step.kind === 'call') return [step.call.address, encodeFunctionData(step.call), step.call.value, step.expectedResult, step.maximumResult].join('/')
   throw new Error('Unsupported plan step')
 }
 

@@ -7,7 +7,7 @@ import { batch, metadata, type Context } from './shared'
 
 // https://docs.euler.finance/build/contract-addresses/ → euler-xyz/euler-interfaces
 // addresses/{chainId}/LensAddresses.json and abis/AccountLens.json.
-const lens: Record<number, Address> = {
+export const lens: Record<number, Address> = {
   1: '0x2C5C13e4600AAbf77c1FdaA7b63d2D654DdFf7C5',
   56: '0xBA3008Ea4689cc53FCCa933b6C5fe92f91E56A7e',
   130: '0x3526f46Ee68B02AA5d893Ac72C82e53825cF2b26',
@@ -15,7 +15,7 @@ const lens: Record<number, Address> = {
   8453: '0x2C29f22D33823D69a8dA9F711B10F58bdDFd4c05',
   42161: '0x5E3AedDd85E95d8B3f6A903B2941CED2Cf7715E0',
 }
-const abi = parseAbi([
+export const accountLensAbi = parseAbi([
   'struct Liquidity { bool queryFailure; bytes reason; address account; address vault; address unit; int256 ttl; uint256 liabilityBorrow; uint256 liabilityLiquidation; uint256 collateralBorrow; uint256 collateralLiquidation; uint256 raw; address[] collaterals; uint256[] borrowing; uint256[] liquidation; uint256[] values; }',
   'struct Info { bool queryFailure; bytes reason; uint256 timestamp; address account; address vault; address asset; uint256 wallet; uint256 shares; uint256 assets; uint256 borrowed; uint256 allowance; uint256 permit; uint256 expiry; uint256 permit2; bool forward; bool isController; bool isCollateral; Liquidity liquidity; }',
   'function getVaultAccountInfo(address,address) view returns (Info)',
@@ -61,7 +61,7 @@ export async function eulerPositions(ctx: Context): Promise<Discovery> {
   const result: Discovery = { holdings: [], partial: incomplete }
   const rows = response.rows.filter((p) => p.chainId === chainId)
   const [infos, tokens] = await Promise.all([
-    batch<Info>(ctx, rows.map((p) => ({ address: lens[chainId]!, abi, functionName: 'getVaultAccountInfo', args: [p.account, p.vault] }))),
+    batch<Info>(ctx, rows.map((p) => ({ address: lens[chainId]!, abi: accountLensAbi, functionName: 'getVaultAccountInfo', args: [p.account, p.vault] }))),
     metadata(ctx, rows.map((p) => getAddress(p.asset))),
   ])
   const accounts = new Map<string, Holding>()

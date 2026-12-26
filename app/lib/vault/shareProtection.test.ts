@@ -30,3 +30,13 @@ it('does not leak base units when asset and share decimals differ by twelve', ()
   expect((assets * ray + rejected - 1n) / rejected).toBeGreaterThan(price)
   expect((assets * ray + shares - 1n) / shares).toBeLessThanOrEqual(price)
 })
+
+it('shows the first executable sUSDC share count even when adjacent counts have the same E27 price', () => {
+  const assets = 10000000n, shares = 8919361904553155080n
+  const quote = shareLimits({ operation: 'deposit', assets, shares, redeemable: assets, nextAssets: assets }, 0n)
+  const theoretical = shares - shares / 10000n
+  expect(quote.minimumShares).toBe(theoretical + 1315n)
+  const price = (n: bigint) => (assets * 10n ** 27n + n - 1n) / n
+  expect(price(quote.minimumShares!)).toBe(quote.price)
+  expect(price(quote.minimumShares! - 1n)).toBeGreaterThan(quote.price)
+})

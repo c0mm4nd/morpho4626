@@ -16,10 +16,19 @@ request, and Codex acceptance per stage. Midnight stays out of scope.
 
 ## Execution consistency for stage 2A
 
-The confirmation binds the wallet, chain, contracts, recipients, operation and explicit amount. An amount typed
-by the user stays exact, even when it happens to match the entire position. A full Max exit redeems all shares,
-withdraws the full Pool supply or repays all variable debt. Show that the proceeds or repayment can change with
-interest. When cash, risk limits or the wallet only permit part of a position, Max fills that exact amount.
+The confirmation binds the wallet, chain, contracts, recipients, operation and amount semantics. Fixed inputs
+remain exact unless the protocol caps execution. For capped repayment, Max withdrawal and ERC-4626
+`maxWithdraw` truncation, treat the amount as a ceiling and report the actual receipt amount separately.
+Aave and Spark settle `min(requested, outstanding debt)`. Another payer can clear part of the debt after
+signing. A smaller debit that clears the loan is beneficial. Match the Pool, asset, account and payer in
+`Repay`, and the receiver in `Withdraw`. Display the executed amount and the differing request even if the
+subsequent revoke is declined. Check the allowance after **every** repayment and request `approve(0)` for any
+remainder. Keep the independent revoke available.
+
+Max redeems all shares, withdraws the full Pool supply or settles all debt when funded. A Max sentinel binds
+the position or shares and the confirmed approval budget. Its asset estimate can change with accrued interest.
+When a vault limits a Max withdrawal, display the original deposit and the lower executable amount before
+signing. Recheck the confirmed amount and limits before execution.
 
 Before each signature, rebuild from a fresh block, check feasibility and compare each outcome independently
 with the confirmed preview. Do not reset the reference after an approval. Improved or unchanged outcomes pass.
@@ -45,6 +54,17 @@ exact transfer only. Transfer underlying for deposits or shares for exits, send 
 return all unburned shares in the same bundle. EVC batches and chains without GA1 disclose the absence of
 on-chain slippage protection and retain the pre-signature checks.
 
+GA1 rounds the deposit price up. Some adjacent integer share counts are indistinguishable at E27 precision.
+Tighten the price by one tick if the first excluded count would pass. The displayed minimum is
+`ceil(assets × 10^27 / maxSharePriceE27)` using the final calldata price. It may require a few additional
+share units and must never relax the confirmed minimum.
+
+Neither GA1 nor Bundler3 historical balances belong to the user. Exclude them from every quote and earnings
+calculation. On a partial withdrawal, GA1 can burn fewer shares after signing. A fixed refund can strand the
+difference, and GA1 has no transfer-by-balance-delta instruction. Keep the same-bundle sweep and report
+only `shares transferred in − shares burned` as the user's refund. Compare it with the actual transfer back
+and label any excess as historical adapter balance.
+
 Pool borrows and fixed withdrawals use exact asset amounts. Pool calls have no user-supplied HF bound.
 Prices and indexes can still change between signing and inclusion. A frozen, active, unpaused reserve allows
 repayment, withdrawal and contract-permitted collateral changes. Freeze blocks supply and borrowing. Follow
@@ -53,7 +73,33 @@ simulation while retaining the independent health and debt limits.
 
 Read residual ERC-20 allowances separately from the action preview for every protocol. Offer a zero approval
 even when the position cannot be read, trading is paused or the EVC is locked. Retain the wallet, token,
-spender and chain checks. Clean up any remaining Max repayment approval after settlement.
+spender and chain checks. Clean up any remaining repayment approval after settlement.
+
+## Stage 2B market actions
+
+Use the 2A signature and outcome checks above for each market. All plan inputs come from one pinned block.
+Authorization, chain, wallet, calldata, receiver, debt principal and outcomes are checked again after approval.
+Pre-sign checks cannot enforce a price or health bound at inclusion unless the protocol enforces that bound.
+
+- [Lista Moolah](https://github.com/lista-dao/moolah/blob/master/src/moolah/Moolah.sol) uses Blue market calls
+  with Moolah's own rate model, `getPrice` and `minLoan`. Check the resulting supply and nonzero debt rounded
+  down. Check pause, whitelist and supply blacklist. Broker and fixed-term markets stay read-only.
+  Provider-controlled collateral must use Lista's provider. Eligible wallets can supply directly or use a vault.
+- [Euler EVC](https://github.com/euler-xyz/ethereum-vault-connector/blob/master/src/EthereumVaultConnector.sol)
+  authenticates the wallet and its XOR-derived sub-account. Verify factory proxies, prefix owner, lockdown,
+  controller and operator status for the wallet and batch participants. Never grant an operator permission.
+  In `batchSimulation`, append an AccountLens read and reject failed account or vault status checks.
+  Use liquidation collateral divided by liquidation liability. Before a required funding approval the preview
+  uses current liquidity as a conservative bound. Simulate the funded batch before signing it. Repayment uses
+  wallet funds and full repayment calls [disableController on the EVK vault](https://github.com/euler-xyz/euler-vault-kit/blob/master/src/EVault/modules/RiskManager.sol).
+- [Fluid T1](https://github.com/Instadapp/fluid-contracts-public/blob/main/contracts/protocols/vault/vaultT1/coreModule/main.sol)
+  uses wallet-owned positions, signed deltas and int256 minimum for full exits. Verify vault identity via the
+  [resolver](https://github.com/Instadapp/fluid-contracts-public/blob/main/contracts/periphery/resolvers/vault/main.sol).
+  Use the resolver's gap-adjusted withdrawable amount, available borrowing after caps, minimum borrowing,
+  operate collateral factor, liquidation maximum and independently verified liquidation price × LT.
+  Only ERC-20 pairs are enabled. Native payments require separate value and refund handling. T2–T4 stay read-only.
+
+See [fork results and transaction records](MULTI_PROTOCOL_2B_FORK.md).
 
 ## Unified model
 

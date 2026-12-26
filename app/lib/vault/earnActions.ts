@@ -3,6 +3,7 @@ import {
   type Address, type PublicClient,
 } from 'viem'
 import { latestBlock, type ActionPlan } from '@/lib/tx/guarded'
+import { vaultSettlement } from '@/lib/tx/settlement'
 import { protectedSteps, roundingRisk, shareLimits, vaultBundler, type Conversion } from './shareProtection'
 import { planVaultAction, type VaultAction } from './vaultActions'
 
@@ -89,7 +90,7 @@ export async function readEarn(client: PublicClient, target: EarnTarget) {
 }
 
 export type EarnState = Awaited<ReturnType<typeof readEarn>>
-export type EarnInput = { action: VaultAction; amount: bigint; isMax: boolean }
+export type EarnInput = { action: VaultAction; amount: bigint; isMax: boolean; symbol?: string; requested?: bigint }
 const deny = (error: string): ActionPlan => ({ steps: [], error })
 
 export function planEarn(state: EarnState, input: EarnInput): ActionPlan {
@@ -153,9 +154,17 @@ export async function quoteEarn(client: PublicClient, state: EarnState, input: E
     if (!limits.price) return deny('Share price too small for on-chain protection.')
     if (operation === 'withdraw' && limits.transfer > state.shares) return deny('Share balance changed. Review the new preview.')
     plan.steps = protectedSteps(chainId, vault, state.asset, state.user, conversion, limits)
+    return finish(limits, vaultBundler(chainId)!.generalAdapter1)
+  }
+  return finish()
+
+  function finish(limits?: ReturnType<typeof shareLimits>, adapter?: Address) {
+    if (!deposit) for (const step of plan.steps) if (step.kind === 'call') {
+      step.settle = vaultSettlement(vault, state.user, state.decimals, input.symbol ?? 'tokens', input.requested ?? input.amount,
+        adapter && limits && operation === 'withdraw' ? { adapter, sent: limits.transfer, decimals: state.shareDecimals } : undefined)
+    }
     return { ...plan, limits, conversion, ...outcomes(conversion) }
   }
-  return { ...plan, conversion, ...outcomes(conversion) }
 }
 
 function outcomes({ operation, shares, assets, redeemable }: Conversion) {
