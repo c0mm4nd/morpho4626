@@ -1,10 +1,10 @@
 import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
-import { BaseError, erc20Abi, type Abi, type Address, type Hex } from 'viem'
+import { BaseError, encodeFunctionData, erc20Abi, hexToBigInt, type Abi, type Address, type Hex } from 'viem'
 import { useAccount, useConfig } from 'wagmi'
 import {
-  call, readContract, sendTransaction, simulateContract, switchChain, waitForTransactionReceipt, writeContract,
+  call, getAccount, readContract, sendTransaction, simulateContract, switchChain, waitForTransactionReceipt, writeContract,
 } from 'wagmi/actions'
 import { explorerUrl } from '@/components/data/display'
 
@@ -17,8 +17,8 @@ export type ContractCall = {
 }
 
 export type TxStep =
-  | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint }
-  | { kind: 'call'; label: string; call: ContractCall; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
+  | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; exact?: boolean; unlessAllowance?: bigint; beforeSign?: () => Promise<void> }
+  | { kind: 'call'; label: string; call: ContractCall; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
   | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint }
   /** Runs arbitrary async work (e.g. typed-data signatures) and may return extra steps to append. */
   | { kind: 'task'; label: string; run: () => Promise<TxStep[] | void>; /** The task asks the wallet for something (e.g. a signature). */ wallet?: boolean }
@@ -56,6 +56,12 @@ export function useTxFlow(chainId: number) {
       toast.error('You are offline. Reconnect and retry.')
       return false
     }
+    const checkWallet = () => {
+      const wallet = getAccount(config)
+      if (!onlineManager.isOnline() || wallet.address !== account || wallet.chainId !== chainId) {
+        throw new Error('Wallet or network changed. Reconnect and review the preview.')
+      }
+    }
     const queue = [...plan]
     setSteps(queue.map((step) => ({ label: step.label, status: 'idle' })))
     setRunning(true)
@@ -76,16 +82,30 @@ export function useTxFlow(chainId: number) {
           const allowance = await readContract(config, {
             chainId, address: step.token, abi: erc20Abi, functionName: 'allowance', args: [account, step.spender],
           })
-          if (allowance >= step.amount) {
+          if (step.exact ? allowance === step.amount || allowance === step.unlessAllowance : allowance >= step.amount) {
             update(index, { status: 'skipped' })
             continue
           }
-          const { request } = await simulateContract(config, {
-            chainId, account, address: step.token, abi: erc20Abi, functionName: 'approve', args: [step.spender, step.amount],
-          })
-          hash = await writeContract(config, request)
+          if (step.exact) {
+            // Some ERC-20s (including mainnet USDT) return no bytes on success.
+            const data = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [step.spender, step.amount] })
+            const result = await call(config, { chainId, account, to: step.token, data })
+            if (result.data && result.data !== '0x' && hexToBigInt(result.data) !== 1n) throw new Error('Approval refused')
+            await step.beforeSign?.()
+            checkWallet()
+            hash = await sendTransaction(config, { chainId, account, to: step.token, data })
+          } else {
+            const { request } = await simulateContract(config, {
+              chainId, account, address: step.token, abi: erc20Abi, functionName: 'approve', args: [step.spender, step.amount],
+            })
+            hash = await writeContract(config, request)
+          }
         } else if (step.kind === 'call') {
           const { request } = await simulateContract(config, { chainId, account, ...step.call } as Parameters<typeof simulateContract>[1])
+          if (step.beforeSign) {
+            await step.beforeSign()
+            checkWallet()
+          }
           hash = await writeContract(config, request as Parameters<typeof writeContract>[1])
         } else if (step.kind === 'raw') {
           // Simulate the full bundle first so reverts (e.g. vaults that only redeem through a request queue)
@@ -108,6 +128,12 @@ export function useTxFlow(chainId: number) {
         update(index, { hash })
         const receipt = await waitForTransactionReceipt(config, { chainId, hash })
         if (receipt.status !== 'success') throw new Error(`${step.label} reverted`)
+        if (step.kind === 'approve' && step.exact) {
+          const actual = await readContract(config, {
+            chainId, address: step.token, abi: erc20Abi, functionName: 'allowance', args: [account, step.spender],
+          })
+          if (actual !== step.amount) throw new Error('Allowance did not update as requested')
+        }
         if (step.kind === 'call') step.onConfirmed?.()
         const url = explorerUrl(chainId, `tx/${hash}`)
         toast.success(`${step.label} confirmed`, url ? { action: { label: 'View', onClick: () => window.open(url, '_blank') } } : undefined)

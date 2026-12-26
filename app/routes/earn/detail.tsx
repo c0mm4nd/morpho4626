@@ -1,3 +1,4 @@
+import { EarnActionPanel } from '@/components/protocols/EarnActionPanel'
 import { EulerParams, ReadFailure } from '@/components/protocols/Parameters'
 import { ExternalLink } from 'lucide-react'
 import { useCallback, useMemo } from 'react'
@@ -24,7 +25,7 @@ const sources = {
   euler: 'Euler Data API V3',
 }
 
-/** Read-only detail page for earn vaults of protocols other than Morpho (stage 1). */
+
 export function EarnDetail() {
   const params = useParams()
   const protocol = params.protocol as ProtocolId
@@ -52,24 +53,28 @@ export function EarnDetail() {
         actions={<a href={protocols[row.protocol].site} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">Open in {protocols[row.protocol].name} <ExternalLink className="size-3" /></a>}
       />
       {unavailable && failure}
-      <Alert><AlertDescription>Read-only · Source · {oracle ? 'On-chain · Spark Savings and SSR Oracle (USD estimate at par)' : sources[protocol]}</AlertDescription></Alert>
+      <Alert><AlertDescription>Source · {oracle ? 'On-chain · Spark Savings and SSR Oracle (USD estimate at par)' : sources[protocol]}</AlertDescription></Alert>
       <StatGrid>
         <Stat label={bridged ? 'Bridged value' : 'Total deposits'} value={fmt.usd(row.tvlUsd)} sub={row.totalAssets != null ? `${fmt.amount(row.totalAssets, row.asset?.decimals)} ${row.asset?.symbol ?? ''}` : undefined} />
         <Stat label="APY" value={<Apy value={row.apy} className="text-success" />} />
         <Stat label="Performance fee" value={row.fee == null ? '—' : fmt.limit(row.fee)} />
         <Stat label="Curator" value={row.curator?.name ?? '—'} />
       </StatGrid>
-      <Section title="Parameters">
-        <Card className="py-0"><CardContent className="px-3 py-1">
-          <Param label="Protocol" value={protocols[row.protocol].name} />
-          <Param label="Type" value={protocol === 'aave' || bridged ? row.kind : `${row.kind} (ERC-4626)`} />
-          {row.incentives?.map((r) => <Param key={r.symbol} label="Reward rate" value={`${r.symbol} · ${fmt.pct(r.apy)}`} />)}
-          {row.asset && <Param label="Asset" value={<AddressLink chainId={row.chainId} address={row.asset.address} label={row.asset.symbol ?? undefined} />} />}
-          {oracle && <Param label="SSR Oracle" value={<AddressLink chainId={chainId} address={oracle} />} />}
-          <Param label={bridged ? 'Token' : 'Vault'} value={<AddressLink chainId={row.chainId} address={row.address} label={row.symbol} />} />
-          {row.kind === 'Euler EVK' && row.asset && <EulerParams chainId={chainId} vault={row.address} {...row.asset} />}
-        </CardContent></Card>
-      </Section>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <Section title="Parameters">
+          <Card className="py-0"><CardContent className="px-3 py-1">
+            <Param label="Protocol" value={protocols[row.protocol].name} />
+            <Param label="Type" value={protocol === 'aave' || bridged ? row.kind : `${row.kind} (ERC-4626)`} />
+            {row.incentives?.map((r) => <Param key={r.symbol} label="Reward rate" value={`${r.symbol} · ${fmt.pct(r.apy)}`} />)}
+            {row.asset && <Param label="Asset" value={<AddressLink chainId={row.chainId} address={row.asset.address} label={row.asset.symbol ?? undefined} />} />}
+            {oracle && <Param label="SSR Oracle" value={<AddressLink chainId={chainId} address={oracle} />} />}
+            <Param label={bridged ? 'Token' : 'Vault'} value={<AddressLink chainId={row.chainId} address={row.address} label={row.symbol} />} />
+            {row.kind === 'Euler EVK' && row.asset && <EulerParams chainId={chainId} vault={row.address} {...row.asset} />}
+          </CardContent></Card>
+        </Section>
+        {bridged ? <Alert><AlertDescription>Bridged sUSDS is an ERC-20. Deposits and withdrawals via PSM3 are unsupported here.</AlertDescription></Alert>
+          : protocol !== 'aave' && <EarnActionPanel key={row.key} row={row} />}
+      </div>
     </div>
   )
 }
