@@ -139,7 +139,22 @@ describe('changes hidden by rounding', () => {
     const ltv = positionRows(detail as never, before, after).find((r) => r.label === 'LTV / LLTV')!
     expect(ltv.changed).toBe(true)
     expect(ltv.before).not.toBe(ltv.after)
-    expect(ltv.before).toBe('91.49990% / 91.5%')
-    expect(ltv.after).toBe('91.50000% / 91.5%')
+    expect(ltv.before).toBe('91.4999% / 91.5%')
+    expect(ltv.after).toBe('91.5000% / 91.5%')
+  })
+})
+
+describe('revealDifference', () => {
+  it('adds decimals until a real change is visible', async () => {
+    const { revealDifference } = await import('@/components/blue/MarketActionPanel')
+    const { fmt } = await import('@/lib/format')
+    const hf = (v: bigint, d: number) => fmt.hf(v, d)
+    expect(revealDifference(1_000_001_092_897_369_286n, 1_000_000_000_000_000_000n, hf)).toEqual(['1.000001', '1.000000'])
+    const ltv = (v: bigint, d: number) => fmt.ltv(v, undefined, d)
+    expect(revealDifference(914_999_990_000_000_000n, 915_000_000_000_000_000n, ltv)).toEqual(['91.499999%', '91.500000%'])
+  })
+  it('shows the no-collateral-value sentinel instead of a 62-digit percentage', async () => {
+    const { fmt } = await import('@/lib/format')
+    expect(fmt.ltv(2n ** 256n - 1n)).toBe('∞ (no collateral value)')
   })
 })

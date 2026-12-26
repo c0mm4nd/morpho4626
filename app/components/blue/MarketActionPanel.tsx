@@ -33,17 +33,27 @@ export const ltvText = (p: AccrualPosition, digits?: number) =>
   `${p.borrowShares === 0n ? '0.00%' : fmt.ltv(p.ltv, p.market.params.lltv, digits)} / ${fmt.wadPct(p.market.params.lltv, 1)}`
 export const hfText = (p: AccrualPosition, digits?: number) => (p.borrowShares === 0n ? '∞' : fmt.hf(p.healthFactor, digits))
 
+/** Adds decimals (up to WAD precision) until two renderings of a changed risk value differ. */
+export function revealDifference<T>(before: T, after: T, render: (value: T, digits: number) => string): [string, string] {
+  for (let digits = 4; digits <= 18; digits++) {
+    const [b, a] = [render(before, digits), render(after, digits)]
+    if (b !== a) return [b, a]
+  }
+  return [render(before, 18), render(after, 18)]
+}
+
 export function positionRows(detail: Detail, position: AccrualPosition | undefined, next: AccrualPosition | undefined): PreviewRow[] {
   const { loan, collateral } = detail
   // `raw` decides whether a row changed, so a move hidden by display rounding (e.g. LTV 91.496% → 91.500%)
   // still renders as a change.
-  const row = (label: string, read: (p: AccrualPosition) => string, raw: (p: AccrualPosition) => bigint | null | undefined, toneFor?: (p: AccrualPosition) => string | undefined, precise?: (p: AccrualPosition) => string): PreviewRow => {
+  const row = (label: string, read: (p: AccrualPosition) => string, raw: (p: AccrualPosition) => bigint | null | undefined, toneFor?: (p: AccrualPosition) => string | undefined, precise?: (p: AccrualPosition, digits: number) => string): PreviewRow => {
     const before = position ? read(position) : '—'
     const after = next ? read(next) : undefined
     const changed = !!position && !!next && (after !== before || raw(position) !== raw(next))
-    // A real change that still renders identically gets two more decimals so the difference is visible.
+    // A real change that still renders identically gets decimals added until the two values differ.
     if (changed && after === before && precise && position && next) {
-      return { label, before: precise(position), after: precise(next), changed, tone: toneFor ? toneFor(next) : undefined }
+      const [b, a] = revealDifference(position, next, precise)
+      return { label, before: b, after: a, changed, tone: toneFor ? toneFor(next) : undefined }
     }
     return { label, before, after, changed, tone: next && toneFor ? toneFor(next) : undefined }
   }
@@ -55,8 +65,8 @@ export function positionRows(detail: Detail, position: AccrualPosition | undefin
     supplied,
     row('Collateral', (p) => `${fmt.exact(p.collateral, collateral?.decimals, 4)} ${collateral?.symbol ?? ''}`, (p) => p.collateral),
     row('Borrowed', (p) => `${fmt.exact(p.borrowAssets, loan?.decimals, 4)} ${loan?.symbol ?? ''}`, (p) => p.borrowAssets),
-    row('LTV / LLTV', (p) => ltvText(p), (p) => p.ltv, undefined, (p) => ltvText(p, 5)),
-    row('Health factor', (p) => hfText(p), (p) => (p.borrowShares === 0n ? undefined : p.healthFactor), hfTone, (p) => hfText(p, 5)),
+    row('LTV / LLTV', (p) => ltvText(p), (p) => p.ltv, undefined, (p, d) => ltvText(p, d)),
+    row('Health factor', (p) => hfText(p), (p) => (p.borrowShares === 0n ? undefined : p.healthFactor), hfTone, (p, d) => hfText(p, d)),
   ]
 }
 

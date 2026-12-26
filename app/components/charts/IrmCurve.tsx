@@ -46,7 +46,7 @@ export function IrmCurve({ market, height = 220 }: { market: Market; height?: nu
       <LineChart data={points} margin={{ top: 12, right: 12, bottom: 0, left: 0 }}>
         <CartesianGrid vertical={false} strokeDasharray="2 4" />
         <XAxis dataKey="u" type="number" domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tickFormatter={(v) => `${v}%`} tick={tickStyle} tickLine={false} axisLine={false} tickMargin={6} />
-        <YAxis tickFormatter={yAxis} tick={tickStyle} tickLine={false} axisLine={false} width={56} />
+        <YAxis tickFormatter={yAxis} tick={tickStyle} tickLine={false} axisLine={false} width="auto" />
         {/* Labels sit at opposite ends (target at the bottom, current at the top) so they never collide. */}
         <ReferenceLine x={90} stroke="var(--muted-foreground)" strokeOpacity={0.6} strokeDasharray="3 3" label={{ value: 'Target 90%', position: 'insideBottomRight', fontSize: 10, fill: 'var(--muted-foreground)' }} />
         <ReferenceLine x={current} stroke="var(--foreground)" strokeOpacity={0.7} label={{ value: `Now ${current.toFixed(1)}%`, position: current > 50 ? 'insideTopRight' : 'insideTopLeft', fontSize: 10, fill: 'var(--foreground)' }} />

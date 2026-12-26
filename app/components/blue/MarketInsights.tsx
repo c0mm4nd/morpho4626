@@ -44,7 +44,7 @@ export function MarketHistory({ chainId, marketId, tokens, idle = false }: { cha
     <Section title="History" actions={<RangeToggle value={lookback} onChange={setLookback} />}>
       <div className="grid gap-3 xl:grid-cols-2 [&>*]:min-w-0">
         <TimeSeriesChart title={`Total supply & borrow (${symbol})`} data={points} lookback={lookback} loading={history.isFetching} error={history.stateError} onRetry={history.retry}
-          series={[{ key: 'supply', label: 'Supply', slot: 1 }, { key: 'borrow', label: 'Borrow', slot: 2 }]} format={amount} axisFormat={(v) => fmt.num(v, 1)} />
+          series={[{ key: 'supply', label: 'Supply', slot: 1 }, { key: 'borrow', label: 'Borrow', slot: 2 }]} format={amount} axisFormat={fmt.compact} />
         {!idle && <TimeSeriesChart title="Supply & borrow APY" data={points} lookback={lookback} loading={history.isFetching} error={history.apyError} onRetry={history.retry}
           series={[{ key: 'supplyApy', label: 'Supply APY', slot: 1 }, { key: 'borrowApy', label: 'Borrow APY', slot: 2 }]} format={(v) => fmt.pct(v)} axisFormat={percentAxis(maxOf(points, ['supplyApy', 'borrowApy']))} />}
         {!idle && <TimeSeriesChart title="Utilization" kind="area" data={points} lookback={lookback} loading={history.isFetching} error={history.stateError} onRetry={history.retry}

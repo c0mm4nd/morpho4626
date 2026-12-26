@@ -2,9 +2,12 @@ import { format } from '@morpho-org/morpho-ts'
 import { formatUnits } from 'viem'
 
 const dash = '—'
+const compactFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 
 export const fmt = {
   usd: (value: number | null | undefined) => (value == null ? dash : format.short.digits(2).unit('$').of(value)),
+  /** Axis-friendly compact number with consistent units across ticks (2.5K, 7.5K, 10K). */
+  compact: (value: number) => compactFormat.format(value),
   /** Compact plain number, e.g. 1.23M */
   num: (value: number | null | undefined, digits = 2) => (value == null || !Number.isFinite(value) ? dash : format.short.digits(digits).of(value)),
   usdExact: (value: number | null | undefined) => (value == null ? dash : format.commas.digits(2).unit('$').of(value)),
@@ -31,6 +34,8 @@ export const fmt = {
    */
   ltv: (value: bigint | null | undefined, lltv?: bigint, digits?: number) => {
     if (value == null) return dash
+    // blue-sdk returns MaxUint256 when there is debt but the collateral is worth nothing.
+    if (value >= MAX_UINT_256) return '∞ (no collateral value)'
     const near = lltv != null && lltv - value < 10_000_000_000_000_000n
     return `${roundWad(value, 16, digits ?? (near ? 3 : 2), 'up')}%`
   },
@@ -82,3 +87,5 @@ export function decimalRound(value: number, digits: number) {
   }
   return formatter.format(value.toPrecision(15) as unknown as number)
 }
+
+const MAX_UINT_256 = 2n ** 256n - 1n

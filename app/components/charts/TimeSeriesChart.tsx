@@ -63,6 +63,8 @@ export function percentAxis(max: number) {
 export const maxOf = (points: Point[] | undefined, keys: string[]) =>
   Math.max(0, ...(points ?? []).flatMap((p) => keys.map((k) => p[k] ?? 0)).filter((v): v is number => Number.isFinite(v)))
 
+type AxisDomain = [number | 'auto', number | 'auto']
+
 export const tickStyle = { fill: 'var(--muted-foreground)', fontSize: 11 }
 
 /** Line (rates) or area (single magnitude) over time with a crosshair tooltip and a data-table view. */
@@ -92,13 +94,16 @@ export function TimeSeriesChart({
   // Series without a single value (e.g. a failed APY request) are dropped instead of drawing empty axes.
   const visible = useMemo(() => series.filter((s) => data?.some((p) => p[s.key] != null)), [series, data])
   const tick = tickFormat(data)
-  // Size the y-axis to its widest label so long low-rate ticks (e.g. 0.000000062%) are never clipped.
-  const axisWidth = useMemo(() => {
+  // Domain from both extremes: anchor at zero, follow negatives down, and give an all-zero series [0, 1]
+  // instead of Recharts' default 0–4 ("400%").
+  // Only pin an end where it must be pinned; 'auto' keeps Recharts' nice, rounded ticks.
+  const domain = useMemo<AxisDomain>(() => {
     const values = (data ?? []).flatMap((p) => visible.map((s) => p[s.key])).filter((v): v is number => v != null && Number.isFinite(v))
-    const extremes = values.length ? [Math.min(...values), Math.max(...values)] : [0]
-    const longest = Math.max(...extremes.map((v) => axisFormat(v).length))
-    return Math.min(140, Math.max(40, Math.round(longest * 6.6 + 10)))
-  }, [data, visible, axisFormat])
+    const min = values.length ? Math.min(...values) : 0
+    const max = values.length ? Math.max(...values) : 0
+    if (min === 0 && max === 0) return [0, 1]
+    return [min < 0 ? 'auto' : 0, max > 0 ? 'auto' : 0]
+  }, [data, visible])
   const empty = !loading && (!data || data.length === 0 || visible.length === 0)
 
   return (
@@ -131,7 +136,7 @@ export function TimeSeriesChart({
                       </linearGradient>
                     ))}
                   </defs>
-                  <Axes tick={tick} format={axisFormat} width={axisWidth} />
+                  <Axes tick={tick} format={axisFormat} domain={domain} />
                   <ChartTooltip cursor content={<ChartTooltipContent indicator="line" labelFormatter={(_, p) => fullDate(Number(p?.[0]?.payload?.t))} formatter={tooltipFormatter(config, format, visible.length === 1)} />} />
                   {visible.map((s) => (
                     <Area key={s.key} dataKey={s.key} type="monotone" stroke={`var(--color-${s.key})`} strokeWidth={2} fill={`url(#fill-${s.key})`} dot={false} activeDot={{ r: 4 }} connectNulls isAnimationActive={false} />
@@ -140,7 +145,7 @@ export function TimeSeriesChart({
                 </AreaChart>
               ) : (
                 <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-                  <Axes tick={tick} format={axisFormat} width={axisWidth} />
+                  <Axes tick={tick} format={axisFormat} domain={domain} />
                   <ChartTooltip cursor content={<ChartTooltipContent indicator="line" labelFormatter={(_, p) => fullDate(Number(p?.[0]?.payload?.t))} formatter={tooltipFormatter(config, format, visible.length === 1)} />} />
                   {visible.map((s) => (
                     <Line key={s.key} dataKey={s.key} type="monotone" stroke={`var(--color-${s.key})`} strokeWidth={2} dot={false} activeDot={{ r: 4 }} connectNulls isAnimationActive={false} />
@@ -155,17 +160,13 @@ export function TimeSeriesChart({
   )
 }
 
-function Axes({ tick, format, width }: { tick: (t: number) => string; format: (v: number) => string; width: number }) {
+function Axes({ tick, format, domain }: { tick: (t: number) => string; format: (v: number) => string; domain: AxisDomain }) {
   return (
     <>
       <CartesianGrid vertical={false} strokeDasharray="2 4" />
       <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']} scale="time" tickFormatter={tick} tick={tickStyle} tickLine={false} axisLine={false} minTickGap={56} tickMargin={6} />
-      {/* Anchor at zero, follow negative values down, and give an all-zero series a [0, 1] domain instead of
-          Recharts' default 0–4 (e.g. "400%"). */}
-      <YAxis
-        tickFormatter={format} tick={tickStyle} tickLine={false} axisLine={false} width={width} tickMargin={4}
-        domain={[(min: number) => Math.min(0, min), (max: number) => (max > 0 ? max : max < 0 ? 0 : 1)]}
-      />
+      {/* width="auto": Recharts measures the rendered tick labels, so no label is ever clipped. */}
+      <YAxis tickFormatter={format} tick={tickStyle} tickLine={false} axisLine={false} width="auto" tickMargin={4} domain={domain} />
     </>
   )
 }
