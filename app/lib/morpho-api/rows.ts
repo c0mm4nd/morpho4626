@@ -44,14 +44,16 @@ export function buildMarketRows(
   prices: Map<string, number>,
   loading: (api: ApiMarket) => boolean = () => false,
   priceFailed: (api: ApiMarket) => boolean = () => false,
+  rateMissing: Set<string> = new Set(),
 ): MarketRow[] {
   return markets.map((api) => {
     const chainId = api.chain_id
     const market = states.get(chainKey(chainId, api.market_id))
     const loan = lookupOn(tokens, chainId, api.loan_token)
     const loanPrice = lookupOn(prices, chainId, api.loan_token)
+    const rateKnown = !rateMissing.has(chainKey(chainId, api.market_id))
     return {
-      data: loading(api) ? 'loading' : market && loan && lookupOn(tokens, chainId, api.collateral_token) && !priceFailed(api) ? 'ready' : 'missing',
+      data: loading(api) ? 'loading' : market && rateKnown && loan && lookupOn(tokens, chainId, api.collateral_token) && !priceFailed(api) ? 'ready' : 'missing',
       id: api.market_id,
       chainId,
       api,
@@ -65,8 +67,8 @@ export function buildMarketRows(
       borrowUsd: toUsd(market?.totalBorrowAssets, loan?.decimals, loanPrice),
       liquidityUsd: toUsd(market?.liquidity, loan?.decimals, loanPrice),
       utilization: market?.utilization,
-      supplyApy: market?.supplyApy,
-      borrowApy: market?.borrowApy,
+      supplyApy: rateKnown ? market?.supplyApy : undefined,
+      borrowApy: rateKnown ? market?.borrowApy : undefined,
     }
   })
 }
@@ -88,8 +90,8 @@ export function useMarketRows(chains: number | number[]) {
   const rows = useMemo(() => {
     const pending = new Set([...states.pendingChains, ...tokens.pendingChains])
     const loading = (api: ApiMarket) => pending.has(api.chain_id) || prices.pending.has(chainKey(api.chain_id, api.loan_token))
-    return buildMarketRows(markets ?? [], states.byKey, tokens, prices, loading, (api) => prices.failed.has(chainKey(api.chain_id, api.loan_token)))
-  }, [markets, states.byKey, states.pendingChains, tokens, prices])
+    return buildMarketRows(markets ?? [], states.byKey, tokens, prices, loading, (api) => prices.failed.has(chainKey(api.chain_id, api.loan_token)), states.rateMissing)
+  }, [markets, states.byKey, states.rateMissing, states.pendingChains, tokens, prices])
   // Rows whose state or loan-token decimals are missing once reads settled have no size: call them out.
   const incomplete = useMemo(() => incompleteByChain(rows), [rows])
   const retry = useCallback((chainIds: number[]) => {

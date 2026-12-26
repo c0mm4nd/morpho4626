@@ -75,7 +75,9 @@ const marketColumns: Columns<MarketPositionRow> = [
   mcol.accessor((row) => row.position.market.borrowApy, {
     id: 'rate', header: 'Supply / Borrow APY', sortFn: 'basic', meta: { align: 'right' },
     cell: ({ row }) => (
-      <span><Apy value={row.original.position.market.supplyApy} className="text-success" /> / <Apy value={row.original.position.market.borrowApy} /></span>
+      row.original.apyKnown
+        ? <span><Apy value={row.original.position.market.supplyApy} className="text-success" /> / <Apy value={row.original.position.market.borrowApy} /></span>
+        : <span className="text-muted-foreground" title="The interest rate could not be read">— / —</span>
     ),
   }),
 ]
@@ -87,7 +89,7 @@ export function Dashboard() {
   const watched = params.get('address')
   const user = (watched && isAddress(watched) ? watched : connected) as Address | undefined
   const [draft, setDraft] = useState('')
-  const { markets, vaults, summary, isLoading, error } = useDashboard(user)
+  const { markets, vaults, summary, gaps, isLoading, error } = useDashboard(user)
 
   const watch = (
     <form
@@ -124,13 +126,15 @@ export function Dashboard() {
         actions={watch}
       />
       {error && <Alert variant="destructive"><AlertDescription>{error.message}</AlertDescription></Alert>}
+      {!isLoading && <DashboardGaps gaps={gaps} />}
       <StatGrid>
-        <Stat label="Net worth" value={fmt.usd(summary.netUsd)} hint="Vault deposits + market supply + collateral − debt" />
-        <Stat label="Earning" value={fmt.usd(summary.earningUsd)} sub={summary.avgEarnApy != null ? `${fmt.pct(summary.avgEarnApy)} avg APY` : undefined} />
-        <Stat label="Collateral" value={fmt.usd(summary.collateralUsd)} />
-        <Stat label="Debt" value={fmt.usd(summary.borrowUsd)} />
-        <Stat label="Lowest health" value={<HealthFactor value={summary.lowestHf} />} hint="Health factor below 1.0 is liquidatable" />
-        <Stat label="Positions" value={vaults.length + markets.length} sub={`${vaults.length} vaults · ${markets.length} markets`} />
+        <Stat label="Net worth" value={fmt.usd(summary.netUsd)} sub={summary.partial ? 'Partial: see notice' : undefined} hint="Vault deposits + market supply + collateral − debt" />
+        <Stat label="Earning" value={fmt.usd(summary.earningUsd)}
+          sub={summary.avgEarnApy != null ? `${fmt.pct(summary.avgEarnApy)} avg APY${summary.avgApyPartial ? ' (known rates only)' : ''}` : summary.earningUsd > 0 ? 'Avg APY unknown' : undefined} />
+        <Stat label="Collateral" value={fmt.usd(summary.collateralUsd)} sub={summary.marketsPartial ? 'Partial' : undefined} />
+        <Stat label="Debt" value={fmt.usd(summary.borrowUsd)} sub={summary.marketsPartial ? 'Partial' : undefined} />
+        <Stat label="Lowest health" value={<HealthFactor value={summary.lowestHf} />} sub={gaps.healthUnknown ? `${gaps.healthUnknown} position${gaps.healthUnknown === 1 ? '' : 's'} unknown` : undefined} hint="Health factor below 1.0 is liquidatable" />
+        <Stat label="Positions" value={vaults.length + markets.length + gaps.missingMarkets} sub={`${vaults.length} vaults · ${markets.length + gaps.missingMarkets} markets${gaps.missingMarkets ? ` (${gaps.missingMarkets} unreadable)` : ''}`} />
       </StatGrid>
       <Section title="Market positions">
         <DataTable
@@ -155,5 +159,26 @@ export function Dashboard() {
         />
       </Section>
     </div>
+  )
+}
+
+/** Says exactly which parts of the summary are incomplete, so a partial total never reads as final. */
+function DashboardGaps({ gaps }: { gaps: ReturnType<typeof useDashboard>['gaps'] }) {
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+  const have = (n: number) => (n === 1 ? 'has' : 'have')
+  const are = (n: number) => (n === 1 ? 'is' : 'are')
+  const lines = [
+    gaps.healthUnknown > 0 && `${plural(gaps.healthUnknown, 'borrowing position')} without a health factor (oracle read failed): the real lowest health may be lower.`,
+    gaps.missingMarkets > 0 && `${plural(gaps.missingMarkets, 'market position')} could not be read on-chain and ${are(gaps.missingMarkets)} left out of the table and totals.`,
+    gaps.unpriced > 0 && `${plural(gaps.unpriced, 'position')} ${have(gaps.unpriced)} no USD price and ${are(gaps.unpriced)} left out of the USD totals.`,
+    gaps.apyUnknown > 0 && `${plural(gaps.apyUnknown, 'position')} ${have(gaps.apyUnknown)} an unknown APY and ${are(gaps.apyUnknown)} left out of the average.`,
+  ].filter(Boolean) as string[]
+  if (!lines.length) return null
+  return (
+    <Alert variant={gaps.healthUnknown > 0 ? 'destructive' : 'default'}>
+      <AlertDescription>
+        <ul className="list-disc space-y-0.5 pl-4">{lines.map((line) => <li key={line}>{line}</li>)}</ul>
+      </AlertDescription>
+    </Alert>
   )
 }

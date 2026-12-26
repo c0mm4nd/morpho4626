@@ -41,7 +41,7 @@ const needsRead = (query: { queryKey: readonly unknown[]; state: { status: strin
  * holds back the others. Results come back aligned with `calls` (undefined while that chain is loading).
  * - A batch in which every call failed is an RPC outage: it throws so react-query retries and never caches it.
  * - A batch with some required calls failed is kept but treated as stale and re-read every 20 s until whole;
- *   a batch that failed outright is re-tried every 30 s, so a recovered RPC heals without a click.
+ *   a batch that failed outright is re-tried with backoff from 30 s, so a recovered RPC heals without a click.
  */
 export function useChainReads(scope: string, calls: ChainCall[], staleTime: number) {
   const config = useConfig()
@@ -79,16 +79,17 @@ export function useChainReads(scope: string, calls: ChainCall[], staleTime: numb
         return results
       },
       staleTime: (query: { queryKey: readonly unknown[]; state: { status: string; data?: unknown } }) => (needsRead(query) ? 0 : staleTime),
-      refetchInterval: (query: { queryKey: readonly unknown[]; state: { status: string; data?: unknown } }) =>
-        (query.state.status === 'error' ? 30_000 : needsRead(query) ? 20_000 : false),
-      retry: 2,
+      // A sustained outage backs off (30 s, 60 s, … up to 5 min) instead of hammering the RPC every round.
+      refetchInterval: (query: { queryKey: readonly unknown[]; state: { status: string; data?: unknown; errorUpdateCount: number } }) =>
+        (query.state.status === 'error' ? Math.min(300_000, 30_000 * 2 ** Math.max(0, query.state.errorUpdateCount - 1)) : needsRead(query) ? 20_000 : false),
+      retry: 1,
     })),
     combine,
   })
   const client = useQueryClient()
   const retry = useCallback((chainIds?: number[]) => {
     for (const { chainId } of groups) {
-      if (!chainIds || chainIds.includes(chainId)) void client.refetchQueries({ queryKey: ['chain-reads', scope, chainId], predicate: needsRead })
+      if (!chainIds || chainIds.includes(chainId)) void client.refetchQueries({ queryKey: ['chain-reads', scope, chainId], type: 'active', predicate: needsRead })
     }
   }, [client, groups, scope])
   return { ...queries, retry }
@@ -101,16 +102,20 @@ export function useOnchainMarketsMulti(markets: ApiMarket[] | undefined) {
     const addresses = chainAddresses(market.chain_id)!
     return [
       { address: addresses.morpho, abi: blueAbi, functionName: 'market', args: [market.market_id], chainId: market.chain_id },
-      { address: addresses.adaptiveCurveIrm, abi: adaptiveCurveIrmAbi, functionName: 'rateAtTarget', args: [market.market_id], chainId: market.chain_id, optional: true },
+      // Required for Adaptive Curve markets (without it the SDK would compute a 0% rate); informational otherwise.
+      { address: addresses.adaptiveCurveIrm, abi: adaptiveCurveIrmAbi, functionName: 'rateAtTarget', args: [market.market_id], chainId: market.chain_id, optional: market.irm_address !== addresses.adaptiveCurveIrm },
     ]
   }), [list])
   const reads = useChainReads('markets', calls, minute)
-  const byKey = useMemo(() => {
+  const { byKey, rateMissing } = useMemo(() => {
     const result = new Map<string, Market>()
+    /** Adaptive Curve markets whose `rateAtTarget()` failed: their rates are unknown, not 0. */
+    const rateMissing = new Set<string>()
     list.forEach((api, index) => {
       const state = reads.data[index * 2]
       const rate = reads.data[index * 2 + 1]
       if (state?.status !== 'success') return
+      if (api.irm_address === chainAddresses(api.chain_id)!.adaptiveCurveIrm && rate?.status !== 'success') rateMissing.add(chainKey(api.chain_id, api.market_id))
       const [totalSupplyAssets, totalSupplyShares, totalBorrowAssets, totalBorrowShares, lastUpdate, fee] = state.result as readonly bigint[]
       result.set(chainKey(api.chain_id, api.market_id), new Market({
         params: toMarketParams(api),
@@ -123,10 +128,11 @@ export function useOnchainMarketsMulti(markets: ApiMarket[] | undefined) {
         rateAtTarget: api.irm_address === chainAddresses(api.chain_id)!.adaptiveCurveIrm && rate?.status === 'success' ? (rate.result as bigint) : undefined,
       }))
     })
-    return result
+    return { byKey: result, rateMissing }
   }, [reads.data, list])
   return {
     byKey,
+    rateMissing,
     isLoading: reads.isLoading,
     error: reads.failedChains.length && reads.failedChains.length === new Set(list.map((m) => m.chain_id)).size ? new Error('On-chain reads failed') : null,
     failedChains: reads.failedChains,
@@ -138,14 +144,16 @@ export function useOnchainMarketsMulti(markets: ApiMarket[] | undefined) {
 /** Single-chain view keyed by market id (detail pages, vault allocations). */
 export function useOnchainMarkets(chainId: number, markets: ApiMarket[] | undefined) {
   const multi = useOnchainMarketsMulti(markets)
-  const byId = useMemo(() => {
+  const { byId, rateMissing } = useMemo(() => {
     const result = new Map<MarketId, Market>()
+    const missing = new Set<string>()
     multi.byKey.forEach((market, key) => {
       if (key.startsWith(`${chainId}:`)) result.set(key.slice(key.indexOf(':') + 1) as MarketId, market)
     })
-    return result
-  }, [multi.byKey, chainId])
-  return { byId, isLoading: multi.isLoading, error: multi.error, refetch: () => multi.retry() }
+    multi.rateMissing.forEach((key) => key.startsWith(`${chainId}:`) && missing.add(key.slice(key.indexOf(':') + 1)))
+    return { byId: result, rateMissing: missing }
+  }, [multi.byKey, multi.rateMissing, chainId])
+  return { byId, /** Market ids (lowercase) whose rate is unknown. */ rateMissing, isLoading: multi.isLoading, error: multi.error, refetch: () => multi.retry() }
 }
 
 export type TokenMeta = Pick<ApiToken, 'address' | 'symbol' | 'decimals' | 'logo_uri'>

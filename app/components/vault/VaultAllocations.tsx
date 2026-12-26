@@ -13,6 +13,8 @@ type Row = {
   id: string
   api?: ApiMarket
   market?: Market
+  /** False when the Adaptive Curve rate could not be read: APY unknown, not 0. */
+  rateKnown: boolean
   loan?: TokenMeta
   collateral?: TokenMeta
   assets: bigint
@@ -44,6 +46,7 @@ export function VaultAllocations({ chainId, vault, version, total, decimals, pri
       id: allocation.marketId,
       api,
       market: states.byId.get(allocation.marketId as MarketId),
+      rateKnown: !states.rateMissing.has(allocation.marketId.toLowerCase()),
       loan: lookup(tokens, api?.loan_token),
       collateral: api && api.collateral_token !== zeroAddress ? lookup(tokens, api.collateral_token) : undefined,
       assets: allocation.supplyAssets,
@@ -51,7 +54,7 @@ export function VaultAllocations({ chainId, vault, version, total, decimals, pri
       share: total ? Number((allocation.supplyAssets * 10_000n) / total) / 10_000 : 0,
       usd: toUsd(allocation.supplyAssets, decimals, price),
     }
-  }).filter((row) => row.assets > 0n || (row.cap ?? 0n) > 0n), [allocations.data, markets.data, states.byId, tokens, total, decimals, price])
+  }).filter((row) => row.assets > 0n || (row.cap ?? 0n) > 0n), [allocations.data, markets.data, states.byId, states.rateMissing, tokens, total, decimals, price])
 
   const columns: Columns<Row> = [
     col.accessor((row) => row.collateral?.symbol ?? 'Idle', {
@@ -88,9 +91,9 @@ export function VaultAllocations({ chainId, vault, version, total, decimals, pri
       id: 'utilization', header: 'Utilization', sortFn: 'basic', meta: { align: 'right' },
       cell: ({ row }) => <Utilization value={row.original.market?.utilization} />,
     }),
-    col.accessor((row) => row.market?.supplyApy ?? 0, {
+    col.accessor((row) => (row.rateKnown ? row.market?.supplyApy ?? 0 : -1), {
       id: 'apy', header: 'Supply APY', sortFn: 'basic', meta: { align: 'right' },
-      cell: ({ row }) => <Apy value={row.original.market?.supplyApy} className="text-success" />,
+      cell: ({ row }) => <Apy value={row.original.rateKnown ? row.original.market?.supplyApy : undefined} className="text-success" />,
     }),
   ]
 

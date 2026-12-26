@@ -22,6 +22,8 @@ export type MarketPositionRow = {
   supplyUsd: number | null
   borrowUsd: number | null
   collateralUsd: number | null
+  /** False when the market uses the Adaptive Curve IRM but `rateAtTarget()` failed: its APYs are unknown, not 0. */
+  apyKnown: boolean
 }
 
 export type VaultPositionRow = {
@@ -33,6 +35,7 @@ export type VaultPositionRow = {
   assets: bigint
   usd: number | null
   apy: number | null
+  apyFailed: boolean
 }
 
 const supported = new Set<number>(chains.map((chain) => chain.id))
@@ -57,13 +60,18 @@ async function fetchTokens(config: Config, chainId: number, addresses: Address[]
   return tokens
 }
 
+/**
+ * Prices through the shared price cache. A failed request must stay an error in that cache (never `null`,
+ * which means "this token has no price"), or every list would treat the token as unpriced until reload.
+ */
 async function fetchPrices(queryClient: QueryClient, chainId: number, addresses: Address[]) {
   const unique = [...new Set(addresses.map((a) => a.toLowerCase() as Address))]
   const values = await Promise.all(unique.map((address) => queryClient.fetchQuery({
     queryKey: ['morpho-api', 'price', chainId, address],
-    queryFn: ({ signal }) => fetchTokenPrice(chainId, address, signal).catch(() => null),
+    queryFn: ({ signal }) => fetchTokenPrice(chainId, address, signal),
     staleTime: 5 * 60_000,
-  })))
+    retry: 1,
+  }).catch(() => null)))
   return new Map<string, number>(unique.flatMap((address, i) => (values[i] == null ? [] : [[address, values[i]!] as const])))
 }
 
@@ -81,11 +89,15 @@ async function loadMarketPositions(config: Config, queryClient: QueryClient, cha
   const tokenAddresses = markets.flatMap((m) => [m.loan_token, m.collateral_token]).filter((a) => a !== zeroAddress)
   const [tokens, prices] = await Promise.all([fetchTokens(config, chainId, tokenAddresses), fetchPrices(queryClient, chainId, tokenAddresses)])
   const now = BigInt(Math.floor(Date.now() / 1000))
-  return positions.flatMap<MarketPositionRow>((p) => {
+  let missing = 0
+  const rows = positions.flatMap<MarketPositionRow>((p) => {
     const index = markets.findIndex((m) => m.market_id.toLowerCase() === p.market_id.toLowerCase())
     const api = markets[index]
     const state = reads[index * 3]
-    if (!api || state?.status !== 'success') return []
+    if (!api || state?.status !== 'success') {
+      missing++
+      return []
+    }
     const [totalSupplyAssets, totalSupplyShares, totalBorrowAssets, totalBorrowShares, lastUpdate, fee] = state.result as readonly bigint[]
     const rate = reads[index * 3 + 1]
     const price = reads[index * 3 + 2]
@@ -109,8 +121,10 @@ async function loadMarketPositions(config: Config, queryClient: QueryClient, cha
       supplyUsd: toUsd(position.supplyAssets, loan?.decimals, loanPrice),
       borrowUsd: toUsd(position.borrowAssets, loan?.decimals, loanPrice),
       collateralUsd: toUsd(position.collateral, collateral?.decimals, prices.get(api.collateral_token.toLowerCase())),
+      apyKnown: api.irm_address !== adaptiveCurveIrm || rate?.status === 'success',
     }]
   })
+  return { rows, missing }
 }
 
 async function loadVaultPositions(config: Config, queryClient: QueryClient, chainId: number, positions: ApiVaultPosition[]) {
@@ -130,7 +144,7 @@ async function loadVaultPositions(config: Config, queryClient: QueryClient, chai
   const [tokens, prices, apys] = await Promise.all([
     fetchTokens(config, chainId, defined),
     fetchPrices(queryClient, chainId, defined),
-    Promise.all(positions.map((p) => fetchVaultApy(p.version, chainId, p.vault_address).catch(() => null))),
+    Promise.all(positions.map((p) => fetchVaultApy(p.version, chainId, p.vault_address).then((apy) => ({ apy }), () => ({ apy: null, failed: true })))),
   ])
   return positions.map<VaultPositionRow>((p, i) => {
     const asset = assets[i] ? tokens.get(assets[i]!.toLowerCase()) : undefined
@@ -140,7 +154,8 @@ async function loadVaultPositions(config: Config, queryClient: QueryClient, chai
       name: listing?.name ?? (meta[i * 2]?.status === 'success' ? String(meta[i * 2]!.result) : p.vault_address),
       asset, assets: p.assets,
       usd: toUsd(p.assets, asset?.decimals, assets[i] ? prices.get(assets[i]!.toLowerCase()) : undefined),
-      apy: apys[i] ?? null,
+      apy: apys[i]?.apy ?? null,
+      apyFailed: 'failed' in (apys[i] ?? {}),
     }
   })
 }
@@ -163,7 +178,8 @@ export function useDashboard(user: Address | undefined) {
     queryFn: async () => {
       const active = (blue.data ?? []).filter((p) => p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n)
       const groups = groupByChain(active)
-      return (await Promise.all([...groups].map(([chainId, list]) => loadMarketPositions(config, queryClient, chainId, list)))).flat()
+      const results = await Promise.all([...groups].map(([chainId, list]) => loadMarketPositions(config, queryClient, chainId, list)))
+      return { rows: results.flatMap((r) => r.rows), missing: results.reduce((n, r) => n + r.missing, 0) }
     },
   })
   const vaultRows = useQuery({
@@ -175,7 +191,7 @@ export function useDashboard(user: Address | undefined) {
     },
   })
 
-  const marketList = markets.data ?? []
+  const marketList = markets.data?.rows ?? []
   const vaultList = vaultRows.data ?? []
   const sum = (values: (number | null)[]) => values.reduce<number>((acc, v) => acc + (v ?? 0), 0)
   const borrowing = marketList.filter((row) => row.position.borrowShares > 0n)
@@ -187,19 +203,42 @@ export function useDashboard(user: Address | undefined) {
   const supplyUsd = sum(marketList.map((m) => m.supplyUsd))
   const collateralUsd = sum(marketList.map((m) => m.collateralUsd))
   const borrowUsd = sum(marketList.map((m) => m.borrowUsd))
-  const earning = vaultList.map((v) => ({ usd: v.usd ?? 0, apy: v.apy ?? 0 }))
-    .concat(marketList.map((m) => ({ usd: m.supplyUsd ?? 0, apy: m.position.market.supplyApy })))
+  // Average APY only over positions whose value and rate are both known; what was left out is reported.
+  const earning = vaultList.map((v) => ({ usd: v.usd, apy: v.apy }))
+    .concat(marketList.filter((m) => m.position.supplyShares > 0n).map((m) => ({ usd: m.supplyUsd, apy: m.apyKnown ? m.position.market.supplyApy : null })))
+  const rated = earning.filter((e): e is { usd: number; apy: number } => e.usd != null && e.apy != null)
+  const ratedUsd = rated.reduce((acc, e) => acc + e.usd, 0)
   const earningUsd = sum(earning.map((e) => e.usd))
+
+  // Anything that makes a total or the risk summary incomplete, so the page never presents it as final.
+  const unpricedMarkets = marketList.filter((m) => (m.position.supplyAssets > 0n && m.supplyUsd == null)
+      || (m.position.collateral > 0n && m.collateralUsd == null)
+      || (m.position.borrowAssets > 0n && m.borrowUsd == null)).length
+  const unpriced = vaultList.filter((v) => v.assets > 0n && v.usd == null).length + unpricedMarkets
+  const gaps = {
+    /** Positions found by the API whose on-chain market state could not be read (not shown in the table). */
+    missingMarkets: markets.data?.missing ?? 0,
+    unpriced,
+    apyUnknown: vaultList.filter((v) => v.apyFailed).length + marketList.filter((m) => !m.apyKnown).length,
+    /** Borrowing positions without a health factor (oracle read failed): the lowest health may be lower. */
+    healthUnknown: borrowing.filter((row) => row.position.healthFactor == null).length,
+  }
 
   return {
     markets: marketList,
     vaults: vaultList,
     isLoading: blue.isLoading || vaults.isLoading || markets.isLoading || vaultRows.isLoading,
     error: blue.error ?? vaults.error ?? markets.error ?? vaultRows.error,
+    gaps,
     summary: {
       netUsd: vaultUsd + supplyUsd + collateralUsd - borrowUsd,
+      /** Net worth, collateral and debt leave out unpriced or unread positions. */
+      partial: gaps.unpriced > 0 || gaps.missingMarkets > 0,
+      /** Collateral and debt are only affected by market positions. */
+      marketsPartial: unpricedMarkets > 0 || gaps.missingMarkets > 0,
       earningUsd,
-      avgEarnApy: earningUsd > 0 ? earning.reduce((acc, e) => acc + e.usd * e.apy, 0) / earningUsd : null,
+      avgEarnApy: ratedUsd > 0 ? rated.reduce((acc, e) => acc + e.usd * e.apy, 0) / ratedUsd : null,
+      avgApyPartial: rated.length < earning.length,
       collateralUsd,
       borrowUsd,
       lowestHf,
