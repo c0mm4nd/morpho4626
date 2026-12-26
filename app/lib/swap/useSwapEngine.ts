@@ -1,4 +1,6 @@
 import { getChainAddresses, type MarketId } from '@morpho-org/blue-sdk'
+import { blueBorrow } from '../blue/marketActions'
+import { checkOutcomes } from '../tx/outcomes'
 import { accrualTimestamp } from '@/lib/blue/accrual'
 import { blueAbi, fetchAccrualPosition, getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
 import { useOnline } from '@/hooks/use-online'
@@ -115,6 +117,12 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
 
   function buildSteps(): TxStep[] {
     if (!user || !market || !quoteRequest || !addresses || !generalAdapter1) return []
+    const checkBorrow = (current: NonNullable<typeof position>, fresh: SwapPlan) => {
+      if (!leverage) return
+      if (!position || !plan.result) throw new Error('Review the new borrow preview.')
+      checkOutcomes(blueBorrow(position, plan.result.flashAssets, plan.result.finalPosition.borrowAssets),
+        blueBorrow(current, fresh.flashAssets, fresh.finalPosition.borrowAssets))
+    }
     const approve: TxStep[] = leverage && walletAssets && walletAssets > 0n
       ? [{ kind: 'approve', label: `Approve ${loan?.symbol ?? 'loan token'} to GeneralAdapter1`, token: market.params.loanToken, spender: generalAdapter1, amount: walletAssets }]
       : []
@@ -141,6 +149,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
         // A full exit sells the collateral that exists now, not the amount shown in the earlier preview.
         const swap = await fetchSellQuote(fullExit ? { ...quoteRequest, amount: freshPosition.collateral } : quoteRequest)
         const fresh = build(swap, freshNonce as bigint, freshAuthorized as boolean, freshPosition, fullExit ? freshPosition.collateral : undefined)
+        checkBorrow(freshPosition, fresh)
         if (fullExit && (fresh.finalPosition.collateral !== 0n || fresh.finalPosition.borrowShares !== 0n)) {
           throw new Error('The position changed and this exit would not close it fully; review the preview and retry.')
         }
@@ -162,7 +171,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
         const freshPosition = raw.accrueInterest(accrualTimestamp(raw.market.lastUpdate))
         const fullExit = !leverage && form.withdrawAll
         const swap = await fetchSellQuote(fullExit ? { ...quoteRequest, amount: freshPosition.collateral } : quoteRequest)
-        build(swap, nonce ?? 0n, isAuthorized ?? false, freshPosition, fullExit ? freshPosition.collateral : undefined)
+        checkBorrow(freshPosition, build(swap, nonce ?? 0n, isAuthorized ?? false, freshPosition, fullExit ? freshPosition.collateral : undefined))
         return [...approve, sign]
       },
     }]

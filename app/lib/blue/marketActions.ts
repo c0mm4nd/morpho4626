@@ -1,6 +1,8 @@
 import { MathLib, type AccrualPosition, type MarketParams } from '@morpho-org/blue-sdk'
 import { blueAbi } from '@morpho-org/blue-sdk-viem'
 import type { Abi, Address } from 'viem'
+import type { ActionPlan } from '../tx/guarded'
+import { borrowOutcome } from '../tx/outcomes'
 import type { TxStep } from '@/lib/tx/useTxFlow'
 import { cloneAccrualPosition } from '../../../sdk/morphoBundlerOfficial.js'
 
@@ -40,10 +42,12 @@ export type MarketActionInput = {
   collateralBalance?: bigint
 }
 
-export type MarketActionPlan = {
-  steps: TxStep[]
+export type MarketActionPlan = ActionPlan & {
   next?: AccrualPosition
-  error?: string
+}
+
+export function blueBorrow(position: Pick<AccrualPosition, 'borrowAssets' | 'borrowShares'>, principal: bigint, debtAfter: bigint) {
+  return { borrow: borrowOutcome(position.borrowAssets, principal, debtAfter), scaledPrincipal: position.borrowShares, debtAfter }
 }
 
 /** Upper bound the MAX button fills for each action. */
@@ -114,7 +118,10 @@ export function planMarketAction(input: MarketActionInput): MarketActionPlan {
         if (amount > market.liquidity) return { steps: [], error: 'Exceeds available market liquidity' }
         const next = position.borrow(amount, 0n).position
         if (next.isHealthy === false) return { steps: [], next, error: 'Exceeds borrow capacity (LLTV)' }
-        return { next, steps: [call('borrow', [params, amount, 0n, user, user], 'Borrow')] }
+        return {
+          next, health: next.healthFactor, assetsReceived: amount, ...blueBorrow(position, amount, next.borrowAssets),
+          steps: [call('borrow', [params, amount, 0n, user, user], 'Borrow')],
+        }
       }
       case 'repay': {
         const fullRepay = isMax && amount >= position.borrowAssets

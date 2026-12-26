@@ -4,6 +4,7 @@ import { min, WAD } from '../pool/math'
 import { accountLensAbi, lens } from '../protocols/positions/euler'
 import type { LendingRow } from '../protocols/types'
 import { latestBlock } from '../tx/guarded'
+import { borrowOutcome } from '../tx/outcomes'
 import type { TxStep } from '../tx/useTxFlow'
 import { subAccount } from '../vault/earnActions'
 import { roundingRisk } from '../vault/shareProtection'
@@ -143,12 +144,17 @@ export async function readEuler(client: PublicClient, row: LendingRow, user: Add
   ])
   // EVC batchSimulation executes the same deferred checks as batch. The trailing lens
   // read runs in the simulated post-state only and is never included in signed calldata.
-  async function simulate(items: ReturnType<typeof eulerItems>) {
+  async function simulate(items: ReturnType<typeof eulerItems>, principal?: bigint) {
     const probe = item(lensCall.address, user, encodeFunctionData(lensCall))
     const { result: [results, accounts, vaults] } = await client.simulateContract({ ...base, account: user, blockNumber,
       functionName: 'batchSimulation', args: [[...items, probe]] })
     if (accounts.some(r => !r.valid)) throw new Error('Controller liquidity check failed. Reduce the borrow or withdrawal.')
     if (vaults.some(r => !r.valid) || results.length !== items.length + 1 || results.some(r => !r.success)) throw new Error('EVC simulation failed. Check limits and vault status.')
+    if (principal != null) {
+      // The borrow is the last item before the lens, even when enabling a controller.
+      const received = decodeFunctionResult({ abi: evk, functionName: 'borrow', data: results[items.length - 1]!.result })
+      if (received !== principal) throw new Error('Simulated borrowing differs from your input.')
+    }
     const after = decodeFunctionResult({ ...lensCall, data: results.at(-1)!.result })
     return { health: verify(after), debtAfter: after.borrowed }
   }
@@ -183,14 +189,14 @@ export async function readEuler(client: PublicClient, row: LendingRow, user: Add
       reportFill(steps, withdraw ? collateral : loan, user, input)
       const needsApproval = funding && await client.readContract({ address: funding.address, abi: erc20Abi, blockNumber,
         functionName: 'allowance', args: [user, funding.spender] }) < (budget ?? amount)
-      const simulated = await simulate(needsApproval ? [] : items)
+      const simulated = await simulate(needsApproval ? [] : items, action === 'borrow' ? amount : undefined)
       // Without allowance the funding transfer cannot be simulated yet. These two
       // operations only add cover or reduce debt. Keep the current HF as a lower
       // bound until the exact simulation after approval, before signing batch.
       const outcome = needsApproval ? { health: repay && full ? unleveraged : simulated.health,
         debtAfter: repay ? full ? 0n : debt - amount : debt } : simulated
       return risk({ ...outcome, steps, budget, collateralAfter, sharesReceived: minted, sharesSpent: burned,
-        redeemable,
+        redeemable, borrow: action === 'borrow' ? borrowOutcome(debt, amount) : undefined,
         scaledPrincipal: exact * 10n ** 27n / accumulator >> 31n, repayAll: repay && full ? debt : undefined,
         assetsReceived: withdraw ? full ? deposited : amount : action === 'borrow' ? amount : undefined,
         note: [rounding && 'Rounding loss ≥ 0.1%.', needsApproval && 'Health is a lower bound until the funded batch is simulated after approval.',

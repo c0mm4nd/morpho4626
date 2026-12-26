@@ -1,12 +1,13 @@
 import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
-import { BaseError, encodeFunctionData, erc20Abi, hexToBigInt, type Abi, type Address, type Hex } from 'viem'
+import { BaseError, erc20Abi, type Abi, type Address, type Hex } from 'viem'
 import { useAccount, useConfig } from 'wagmi'
 import {
-  call, getAccount, readContract, sendTransaction, simulateContract, switchChain, waitForTransactionReceipt, writeContract,
+  call, getAccount, getPublicClient, readContract, sendTransaction, simulateContract, switchChain, waitForTransactionReceipt, writeContract,
 } from 'wagmi/actions'
 import { explorerUrl } from '@/components/data/display'
+import { approveData, checkApproval, preflight } from './preflight'
 import type { Settlement } from './settlement'
 
 export type ContractCall = {
@@ -77,6 +78,9 @@ export function useTxFlow(chainId: number) {
       approvals.delete(key)
       setRecovery(current => current.filter(a => approvalKey(a) !== key))
     }
+    const allowanceOf = (a: Approval) => readContract(config, {
+      chainId: a.chainId, account: a.account, address: a.token, abi: erc20Abi, functionName: 'allowance', args: [a.account, a.spender],
+    })
     const queue = [...plan]
     setSteps(queue.map((step) => ({ label: step.label, status: 'idle' })))
     setRunning(true)
@@ -95,20 +99,20 @@ export function useTxFlow(chainId: number) {
         }
         let hash: Hex | undefined
         if (step.kind === 'approve') {
-          const standalone = step.standalone && step.exact && step.amount === 0n
-          const allowance = standalone ? undefined : await readContract(config, {
-            chainId, account, address: step.token, abi: erc20Abi, functionName: 'allowance', args: [account, step.spender],
-          })
-          if (allowance != null && (step.exact ? allowance === step.amount || allowance === step.unlessAllowance : allowance >= step.amount)) {
+          const allowance = await allowanceOf({ account, chainId, token: step.token, spender: step.spender })
+          if (step.exact ? allowance === step.amount || allowance === step.unlessAllowance : allowance >= step.amount) {
             if (allowance === 0n) clearRecovery(step)
             update(index, { status: 'skipped' })
             continue
           }
+          const next = queue[index + 1]
+          if (step.amount && next && (next.kind === 'call' || next.kind === 'raw')) {
+            await preflight(getPublicClient(config, { chainId })!, account, step, next)
+          }
           if (step.exact) {
-            // Some ERC-20s (including mainnet USDT) return no bytes on success.
-            const data = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [step.spender, step.amount] })
+            const data = approveData(step)
             const result = await call(config, { chainId, account, to: step.token, data })
-            if (result.data && result.data !== '0x' && hexToBigInt(result.data) !== 1n) throw new Error('Approval refused')
+            checkApproval(result.data)
             await step.beforeSign?.()
             checkWallet()
             hash = await sendTransaction(config, { chainId, account, to: step.token, data })
@@ -162,9 +166,7 @@ export function useTxFlow(chainId: number) {
           approvals.set(approvalKey(approval), approval)
         }
         if (step.kind === 'approve' && step.exact) {
-          const actual = await readContract(config, {
-            chainId, account, address: step.token, abi: erc20Abi, functionName: 'allowance', args: [account, step.spender],
-          }).catch(error => {
+          const actual = await allowanceOf({ account, chainId, token: step.token, spender: step.spender }).catch(error => {
             if (!step.standalone || step.amount !== 0n) throw error
             toast.warning('Revoke confirmed. Unable to verify the new allowance.')
             return undefined
@@ -186,6 +188,15 @@ export function useTxFlow(chainId: number) {
         } else toast.success(`${step.label} confirmed`, url ? { action: { label: 'View', onClick: () => window.open(url, '_blank') } } : undefined)
         update(index, { status: 'done' })
       }
+      // A retry can skip the approval and consume the entire previous grant.
+      // Keep unknown balances recoverable if an RPC read fails after settlement.
+      if (recovery.length) {
+        const cleared = new Set<string>()
+        await Promise.all(recovery.map(async a => {
+          if (await allowanceOf(a).catch(() => undefined) === 0n) cleared.add(approvalKey(a))
+        }))
+        setRecovery(current => current.filter(a => !cleared.has(approvalKey(a))))
+      }
       if (successMessage && !settled) toast.success(successMessage)
       return true
     } catch (error) {
@@ -199,7 +210,7 @@ export function useTxFlow(chainId: number) {
       setRunning(false)
       await queryClient.invalidateQueries()
     }
-  }, [account, walletChainId, chainId, config, queryClient])
+  }, [account, walletChainId, chainId, config, queryClient, recovery])
 
   const cleanup: StepState[] = running ? [] : recovery
     .filter(a => a.account === account && a.chainId === chainId)

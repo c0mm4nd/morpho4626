@@ -2,7 +2,8 @@ import { AccrualPosition, Market, MarketParams } from '@morpho-org/blue-sdk'
 import type { Address } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { planVaultAction } from '@/lib/vault/vaultActions'
-import { maxAmount, planMarketAction } from './marketActions'
+import { checkOutcomes } from '../tx/outcomes'
+import { blueBorrow, maxAmount, planMarketAction } from './marketActions'
 
 const user = '0x1111111111111111111111111111111111111111' as Address
 const morpho = '0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb' as Address
@@ -39,6 +40,16 @@ describe('market actions', () => {
     expect(planMarketAction({ ...base, action: 'borrow', position: levered, amount: 200n }).error).toMatch(/LLTV|liquidatable/)
     expect(planMarketAction({ ...base, action: 'withdrawCollateral', position: levered, amount: 200n }).error).toMatch(/liquidatable/)
     expect(maxAmount('borrow', levered)).toBe(100n)
+  })
+
+  it('binds Blue and leverage borrow amounts independently of existing interest', () => {
+    const p = position({ collateral: 10000n, borrowShares: 2000000000n })
+    const plan = planMarketAction({ ...base, action: 'borrow', amount: 3000n, position: p })
+    expect(plan.borrow).toMatchObject({ existing: 2000n, principal: 3000n, fees: 0n })
+    const confirmed = blueBorrow(p, 3000n, 5000n)
+    expect(() => checkOutcomes(confirmed, blueBorrow(p, 3001n, 5001n))).toThrow(/principal/)
+    expect(() => checkOutcomes(confirmed, blueBorrow({ borrowShares: p.borrowShares, borrowAssets: 2002n }, 3000n, 5002n))).not.toThrow()
+    expect(() => checkOutcomes(confirmed, blueBorrow({ borrowShares: p.borrowShares, borrowAssets: 2003n }, 3000n, 5003n))).toThrow(/interest/)
   })
 
   it('repays and withdraws everything by shares when MAX is used', () => {

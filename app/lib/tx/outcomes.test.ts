@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { WAD, WARNING } from '../pool/math'
-import { checkOutcomes } from './outcomes'
+import { borrowOutcome, checkOutcomes } from './outcomes'
 
 describe('confirmed outcomes in base units', () => {
   it.each([
@@ -19,6 +19,23 @@ describe('confirmed outcomes in base units', () => {
       { sharesReceived: 9998n, assetsReceived: 200n })).toThrow(/Share/)
     expect(() => checkOutcomes({ debtAfter: 0n }, { debtAfter: 1n })).toThrow(/Debt/)
   })
+  it('uses only existing debt for interest and never nets new fees against it', () => {
+    const loan = (existing: bigint, principal = 1000000000000n, fees = 100n) => ({
+      borrow: borrowOutcome(existing, principal, existing + principal + fees, fees), debtAfter: existing + principal + fees,
+      scaledPrincipal: 9000n, assetsReceived: principal,
+    })
+    const preview = loan(10000n)
+    expect(() => checkOutcomes(preview, loan(10010n))).not.toThrow()
+    expect(() => checkOutcomes(preview, loan(10011n))).toThrow(/interest/)
+    expect(() => checkOutcomes(preview, loan(9999n, 1000000000000n, 101n))).toThrow(/fee/)
+    expect(() => checkOutcomes(preview, { ...preview, debtAfter: preview.debtAfter + 1n })).toThrow(/Debt/)
+    expect(() => checkOutcomes(preview, { ...preview, assetsReceived: preview.assetsReceived - 1n })).toThrow(/principal/)
+    expect(() => checkOutcomes(preview, { ...preview, borrow: undefined })).toThrow(/principal/)
+    for (const n of [999999999999n, 1000000000001n]) {
+      expect(() => checkOutcomes(preview, loan(10000n, n))).toThrow(/principal/)
+    }
+  })
+
   it('enforces relative HF and both absolute thresholds independently', () => {
     const check = (a: bigint, b: bigint) => () => checkOutcomes({ health: a }, { health: b })
     expect(check(WAD, WARNING)).not.toThrow()

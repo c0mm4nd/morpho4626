@@ -8,6 +8,7 @@ import { subAccount } from '../vault/earnActions'
 import { repaymentBudget, risk, type Input } from './common'
 import { eulerHealth, eulerItems, evcAbi, evk, validateAccount } from './euler'
 import { planFluid } from './fluid'
+import { liquidityMinimum } from './fluidLiquidity'
 import { fullCost, projectFluid, unpackPosition } from './fluidMath'
 import { listaRestriction, planLista } from './lista'
 
@@ -45,7 +46,7 @@ describe('Moolah', () => {
   })
   it('binds wallet, health and share outcomes', () => {
     const p = planLista(state, input('borrow', 80000n))
-    expect(p).toMatchObject({ health: WAD, warning: true })
+    expect(p).toMatchObject({ health: WAD, warning: true, borrow: { existing: 0n, principal: 80000n, fees: 0n } })
     expect(p.steps[0]).toMatchObject({ call: { address: vault, args: [expect.anything(), 80000n, 0n, user, user] } })
     expect(() => checkPlan(p, { ...p, health: WAD - 1n })).toThrow(/Health/)
     const supply = planLista(state, input('supply', 10000n))
@@ -89,7 +90,7 @@ describe('Fluid T1', () => {
   const state = { vault, nft: 89n, owner: user, user, debt: 50000n, deposited: 100000n, loan, collateral,
     collateralRaw: 100000n, debtRaw: 50001n, supplyIndex: 10n ** 12n, borrowIndex: 10n ** 12n,
     price: 10n ** 27n, operatePrice: 10n ** 27n, lt: 8000, maxLimit: 9000, factor: 7500, fee: 0,
-    minimum: 12000n, withdrawable: 100000n, borrowable: 100000n }
+    collateralMinimum: 1000n, loanMinimum: 10000n, minimum: 12000n, withdrawable: 100000n, borrowable: 100000n }
   it('opens only by deposit, operates only owned NFTs and uses the wallet as recipient', () => {
     const open = { ...state, nft: 0n, deposited: 0n, debt: 0n, collateralRaw: 0n, debtRaw: 0n }
     expect(planFluid(open, input('borrow', 20000n)).error).toMatch(/create/)
@@ -117,6 +118,57 @@ describe('Fluid T1', () => {
   const micro = { ...state, ...indices, deposited: 7999999999999n, debt: 0n, debtRaw: 0n,
     collateralRaw: unpackPosition(71562308212014124986699612161n).collateral,
     price: 1963058575318172322n, operatePrice: 1963058575318172322n, lt: 8800, factor: 8200, minimum: 11890n }
+
+  it('checks the #55 underlying token threshold before creating approval steps', () => {
+    const min = liquidityMinimum(18n << 44n, 18)
+    const wstETH = { ...collateral, decimals: 18, symbol: 'wstETH', balance: 10n ** 18n }
+    const open = { ...micro, nft: 0n, deposited: 0n, collateralRaw: 0n, collateral: wstETH, collateralMinimum: min }
+    for (const amount of [100000n, 999999999999n]) {
+      expect(planFluid(open, input('supplyCollateral', amount))).toMatchObject({
+        steps: [], error: expect.stringMatching(/Liquidity minimum of 0.000001 wstETH/),
+      })
+    }
+    expect(planFluid(open, input('supplyCollateral', 1000000000000n)).steps).toHaveLength(2)
+    expect(liquidityMinimum(8n << 44n, 8)).toBe(1000n)
+    expect(liquidityMinimum((6n << 44n) | (4n << 49n), 6)).toBe(10000n)
+    const loanMinimum = liquidityMinimum((18n << 44n) | (16n << 49n), 18)
+    expect(loanMinimum).toBe(10n ** 16n)
+    for (const action of ['repay', 'borrow'] as const) {
+      expect(planFluid({ ...state, loanMinimum }, input(action, 20000n)).error).toMatch(/Liquidity minimum/)
+    }
+    expect(planFluid({ ...state, loanMinimum }, input('repay', 50000n, true)).steps).toEqual([])
+    expect(planFluid({ ...state, collateralMinimum: min }, input('withdrawCollateral', 10000n)).error).toMatch(/Liquidity minimum/)
+  })
+
+  it.each([
+    [447264426325102980986425057476609n, 42000017n, 42000018n, 42004218n],
+    [545977082916385479536119908401153n, 1000000000017n, 1000000001018n, 1000100001018n],
+  ])('blocks a 0 to 1 bp fee change after simulation for T1 #14 (%s)', async (word, amount, before, after) => {
+    const quote = (fee: number) => planFluid({ ...micro, ...fromStorage(word), fee, borrowable: amount }, input('borrow', amount))
+    const plan = quote(0)
+    expect(plan).toMatchObject({ debtAfter: before, borrow: { existing: 0n, principal: amount, fees: 0n } })
+    let fee = 0
+    const [task] = guardedSteps(plan, async () => quote(fee))
+    if (task?.kind !== 'task') throw Error()
+    const calls = await task.run()
+    const call = calls && calls[0]
+    if (!call || call.kind !== 'call') throw Error()
+    fee = 1
+    expect(quote(fee).debtAfter).toBe(after)
+    await expect(call.beforeSign!()).rejects.toThrow(/fee increased/)
+    expect(() => checkPlan(quote(1), plan)).not.toThrow()
+  })
+
+  it('allows index accrual at 17 bps even when re-ticking changes rounding by one unit', () => {
+    const raw = fromStorage(121994208006254968123465296127350642109897148n)
+    const quote = (debt: bigint, supplyIndex: bigint, borrowIndex: bigint) =>
+      planFluid({ ...micro, ...raw, borrowable: 42000017n, debt, supplyIndex, borrowIndex, fee: 17 }, input('borrow', 42000017n))
+    const before = quote(1001700001019n, 1006921043190n, 1188913396461n)
+    const after = quote(1001700049884n, 1006921043451n, 1188913454459n)
+    expect(before).toMatchObject({ debtAfter: 1001742073440n, borrow: { fees: 71401n, rounding: 1003n } })
+    expect(after).toMatchObject({ debtAfter: 1001742122306n, borrow: { fees: 71401n, rounding: 1004n } })
+    expect(() => checkPlan(before, after)).not.toThrow()
+  })
 
   function fromStorage(word: bigint) {
     const { collateral, gross, dust } = unpackPosition(word)

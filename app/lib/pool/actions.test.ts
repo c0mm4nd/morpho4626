@@ -37,7 +37,10 @@ describe.each([true, false])('Pool (Aave v3.5+ rounding = %s)', modern => {
 
   it('bounds borrowing and withdrawals, including the two exact safety boundaries', () => {
     const s = snapshot(modern)
-    expect(planPool(s, borrow).next?.debt).toBe(4100n)
+    const loan = planPool(s, borrow)
+    expect(loan.next?.debt).toBe(4100n)
+    expect(loan.borrow).toMatchObject({ existing: 4000n, principal: 100n, fees: 0n })
+    expect(() => checkPlan(loan, { ...loan, debtAfter: 4101n })).toThrow(/Debt/)
     expect(planPool(s, { ...borrow, amount: 3501n }).steps).toEqual([])
     expect(poolMax(s, 'withdraw')).toBe(5000n)
     expect(planPool(s, { ...withdraw, amount: 4750n })).toMatchObject({ health: 105n * WAD / 100n, warning: false })

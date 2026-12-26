@@ -34,7 +34,7 @@ export function planLista(s: State, input: Input, confirmed?: Plan): Plan {
     return deny('This collateral requires a Lista provider. Direct collateral transfers disabled.')
   }
   const amount = full && action === 'repay' ? p.borrowAssets : full && action === 'withdraw' ? p.supplyAssets : input.amount
-  const { steps, next, error } = planMarketAction({ action, position: p, user: p.user, morpho: loan.spender, amount,
+  const { steps, next, error, borrow } = planMarketAction({ action, position: p, user: p.user, morpho: loan.spender, amount,
     isMax: full, loanBalance: loan.balance, collateralBalance: collateral.balance })
   if (!next || error) return deny(error ?? 'Enter a positive amount.')
   // Moolah checks assets rounded DOWN after updating both market totals and position shares.
@@ -49,7 +49,7 @@ export function planLista(s: State, input: Input, confirmed?: Plan): Plan {
     steps.push(approve(loan, 0n))
   }
   reportFill(steps, action === 'withdrawCollateral' ? collateral : loan, p.user, input)
-  return risk({ steps, health: next.healthFactor, budget, debtAfter: next.borrowAssets, scaledPrincipal: p.borrowShares,
+  return risk({ steps, borrow, health: next.healthFactor, budget, debtAfter: next.borrowAssets, scaledPrincipal: p.borrowShares,
     collateralAfter: next.collateral, suppliedAfter: next.supplyAssets, repayAll: all ? amount : undefined,
     sharesReceived: action === 'supply' ? next.supplyShares - p.supplyShares : undefined,
     sharesSpent: action === 'withdraw' ? p.supplyShares - next.supplyShares : undefined,

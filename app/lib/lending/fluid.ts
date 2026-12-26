@@ -5,9 +5,11 @@ import { fluidResolverAbi as abi, oracleAbi, resolver, verifiedLiquidationRate }
 import type { LendingRow } from '../protocols/types'
 import { latestBlock } from '../tx/guarded'
 import { filled } from '../tx/settlement'
+import { borrowOutcome } from '../tx/outcomes'
 import type { TxStep } from '../tx/useTxFlow'
 import { approve, deny, readToken, repaymentBudget, risk, unleveraged, type Input, type MarketState, type Plan, type Token } from './common'
-import { fullCost, projectFluid, unpackPosition, type RawPosition } from './fluidMath'
+import { minimumMessage, readLiquidityMinimum } from './fluidLiquidity'
+import { fluidFee, fullCost, projectFluid, unpackPosition, type RawPosition } from './fluidMath'
 
 const operate = parseAbi([
   'function fetchLatestPosition(int256,uint256,uint256,uint256) view returns (int256,uint256,uint256,uint256,uint256)',
@@ -18,6 +20,7 @@ const operate = parseAbi([
 type FluidState = RawPosition & {
   user: Address; owner: Address; nft: bigint; vault: Address; deposited: bigint; debt: bigint
   loan: Token; collateral: Token; price: bigint; operatePrice: bigint; lt: number; maxLimit: number; factor: number; fee: number
+  collateralMinimum: bigint; loanMinimum: bigint
   minimum: bigint; withdrawable: bigint; borrowable: bigint
 }
 
@@ -32,13 +35,16 @@ export function planFluid(s: FluidState, input: Input, confirmed?: Plan): Plan {
   const all = full && (repay || withdraw)
   const cost = all && repay ? fullCost(s) : undefined
   const amount = cost ?? (all ? deposited : input.amount)
-  if (amount <= 0n || amount > maxInt128 || (!all && amount < 10000n)) return deny('Below minimum operation (10,000 base units) or outside signed range.')
+  if (amount <= 0n || amount > maxInt128) return deny('Amount outside signed range.')
+  const token = deposit || withdraw ? collateral : loan
+  const minimum = deposit || withdraw ? s.collateralMinimum : s.loanMinimum
+  if (amount < minimum) return deny(minimumMessage(minimum, token.decimals, token.symbol))
+  if (!all && amount < 10000n) return deny('Below T1 minimum operation (10,000 base units).')
   if (borrow && amount > s.borrowable) return deny('Exceeds Fluid borrow limit or available cash.')
   // Resolver deducts the withdrawal gap from the Liquidity allowance, then caps at available cash.
   if (withdraw && amount > s.withdrawable) return deny('Exceeds Fluid withdrawal gap or cash limit.')
   if (withdraw && amount > deposited) return deny('Exceeds deposited collateral.')
   if (repay && !full && amount >= debt) return deny('Use Max to settle all accrued debt.')
-  const token = deposit || withdraw ? collateral : loan
   if (cost != null && cost > loan.balance) {
     return deny(`Insufficient wallet balance. Full repayment requires ${formatUnits(cost, loan.decimals)} ${loan.symbol} including Fluid rounding.`)
   }
@@ -75,6 +81,7 @@ export function planFluid(s: FluidState, input: Input, confirmed?: Plan): Plan {
   })
   if (repay) steps.push(approve(loan, 0n))
   return risk({ steps, budget, health, debtAfter, collateralAfter, scaledPrincipal: s.debtRaw,
+    borrow: borrow ? borrowOutcome(debt, amount, debtAfter, fluidFee(s, amount, s.fee), s.fee) : undefined,
     repayAll: cost, assetsReceived: withdraw || borrow ? amount : undefined })
 }
 
@@ -107,6 +114,10 @@ export async function readFluid(client: PublicClient, row: LendingRow, user: Add
     readToken(client, blockNumber, user, c.supplyToken.token0, vault, row.collateral),
     client.readContract({ address: configs.oracle, abi: oracleAbi, blockNumber, functionName: 'getExchangeRateLiquidate' }),
   ])
+  const [collateralMinimum, loanMinimum] = await Promise.all([
+    readLiquidityMinimum(client, blockNumber, c.liquidity, collateral.address, collateral.decimals),
+    readLiquidityMinimum(client, blockNumber, c.liquidity, loan.address, loan.decimals),
+  ])
   const price = verifiedLiquidationRate(configs.oraclePriceLiquidate, direct)
   if (!price || !configs.oraclePriceOperate || !configs.liquidationThreshold) throw new Error('Fluid liquidation or operate price unavailable.')
   const debt = p?.borrow ?? 0n, deposited = p?.supply ?? 0n
@@ -131,5 +142,5 @@ export async function readFluid(client: PublicClient, row: LendingRow, user: Add
     description: `T1 · Withdrawal gap ${configs.withdrawalGap / 100}% · Liquidation max ${configs.liquidationMaxLimit / 100}%. Final amounts include protocol rounding.`,
     quote: async (input, confirmed) => planFluid({ user, owner: p?.owner ?? user, vault, nft, deposited, debt, price, lt, loan, collateral,
       factor: configs.collateralFactor, operatePrice: configs.oraclePriceOperate, maxLimit: configs.liquidationMaxLimit,
-      fee: configs.borrowFee, withdrawable, borrowable, minimum, ...rawPosition }, input, confirmed) }
+      fee: configs.borrowFee, collateralMinimum, loanMinimum, withdrawable, borrowable, minimum, ...rawPosition }, input, confirmed) }
 }

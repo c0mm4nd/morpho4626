@@ -2,6 +2,7 @@ import {
   encodeFunctionData, erc20Abi, erc4626Abi, getAddress, isAddressEqual, maxUint256, parseAbi, toHex, zeroAddress,
   type Address, type PublicClient,
 } from 'viem'
+import { minimumMessage, readLiquidityMinimum } from '../lending/fluidLiquidity'
 import { latestBlock, type ActionPlan } from '@/lib/tx/guarded'
 import { vaultSettlement } from '@/lib/tx/settlement'
 import { protectedSteps, roundingRisk, shareLimits, vaultBundler, type Conversion } from './shareProtection'
@@ -11,6 +12,7 @@ const extraAbi = parseAbi([
   'function withdrawQueueLength() view returns (uint256)',
   'function MOOLAH() view returns (address)',
   'function paused() view returns (bool)',
+  'function getData() view returns (address liquidity)',
   'function minDeposit() view returns (uint256)',
   'function EVC() view returns (address)',
   'function getAccountOwner(address) view returns (address)',
@@ -53,12 +55,14 @@ export async function readEarn(client: PublicClient, target: EarnTarget) {
     ],
   })
   if (!isAddressEqual(asset, underlying) || decimals !== scale) throw new Error('Listed asset or decimals do not match this vault.')
-  const [userAssets, queue, evc, minimum, moolah] = await Promise.all([
+  const [userAssets, queue, evc, minimum, moolah, liquidityMinimum] = await Promise.all([
     shares ? client.readContract({ ...base, blockNumber, functionName: 'previewRedeem', args: [shares] }) : 0n,
     queued ? client.readContract({ blockNumber, address: vault, abi: extraAbi, functionName: 'withdrawQueueLength' }) : undefined,
     euler ? client.readContract({ blockNumber, address: vault, abi: extraAbi, functionName: 'EVC' }) : undefined,
     kind === 'Fluid fToken' ? client.readContract({ blockNumber, address: vault, abi: extraAbi, functionName: 'minDeposit' }) : 0n,
     kind === 'Lista vault' ? client.readContract({ blockNumber, address: vault, abi: extraAbi, functionName: 'MOOLAH' }) : undefined,
+    kind === 'Fluid fToken' ? client.readContract({ blockNumber, address: vault, abi: extraAbi, functionName: 'getData' })
+      .then(liquidity => readLiquidityMinimum(client, blockNumber, liquidity, asset, decimals)) : undefined,
   ])
   if (moolah && await client.readContract({ blockNumber, address: moolah, abi: extraAbi, functionName: 'paused' })) {
     throw new Error('Lista Moolah is paused.')
@@ -86,7 +90,7 @@ export async function readEarn(client: PublicClient, target: EarnTarget) {
   // down twice. Accept only this exact shortfall, never a zero or illiquid redemption.
   const rounded = (queued || kind === 'Morpho V1') && maxRedeem > 0n && maxRedeem < shares && maxWithdraw === userAssets &&
     maxRedeem === await client.readContract({ ...base, blockNumber, functionName: 'convertToShares', args: [userAssets] })
-  return { ...target, owner, shareDecimals, assetBalance, shares, maxDeposit, maxWithdraw, maxRedeem, userAssets, queue, evc, minimum, controlled, rounded, blockNumber }
+  return { ...target, owner, shareDecimals, assetBalance, shares, maxDeposit, maxWithdraw, maxRedeem, userAssets, queue, evc, minimum, liquidityMinimum, controlled, rounded, blockNumber }
 }
 
 export type EarnState = Awaited<ReturnType<typeof readEarn>>
@@ -98,6 +102,9 @@ export function planEarn(state: EarnState, input: EarnInput): ActionPlan {
   const { action } = input
   const all = action === 'withdraw' && input.isMax
   const amount = all ? userAssets : input.amount
+  if (amount && state.liquidityMinimum && amount < state.liquidityMinimum) {
+    return deny(minimumMessage(state.liquidityMinimum, state.decimals, input.symbol ?? 'tokens'))
+  }
   if (action === 'deposit') {
     if (amount && amount < state.minimum) return deny('Below Fluid minimum deposit.')
     if (amount > maxDeposit || !maxDeposit) return deny('Deposits disabled or above maxDeposit.')

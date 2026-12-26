@@ -18,7 +18,7 @@ function snapshot(kind: string): EarnState {
   return {
     user, vault, asset, decimals: 6, kind, subId, owner: subAccount(user, subId), evc: euler ? evc : undefined,
     chainId: 1, shareDecimals: 6, assetBalance: 100n, shares: 91n, maxDeposit: 100n, maxWithdraw: 100n, maxRedeem: 91n, userAssets: 100n,
-    minimum: 0n, controlled: false, rounded: false, blockNumber: 1n, queue: kind === 'Lista vault' || kind === 'Euler Earn' ? 2n : undefined,
+    liquidityMinimum: undefined, minimum: 0n, controlled: false, rounded: false, blockNumber: 1n, queue: kind === 'Lista vault' || kind === 'Euler Earn' ? 2n : undefined,
   }
 }
 
@@ -61,6 +61,9 @@ it('preserves the EVC prefix and blocks controller restrictions', () => {
 
 it('rejects insignificant Fluid deposits and never silently changes a full exit to a partial withdrawal', () => {
   const s = snapshot('Fluid fToken')
+  for (const input of [deposit, exit]) {
+    expect(planEarn({ ...s, liquidityMinimum: 101n }, input).error).toMatch(/Liquidity minimum/)
+  }
   expect(planEarn({ ...s, minimum: 101n }, deposit).error).toMatch(/minimum/)
   expect(planEarn({ ...s, userAssets: 101n, maxWithdraw: 101n }, exit).steps[0]).toMatchObject({ call: { functionName: 'redeem' } })
 })

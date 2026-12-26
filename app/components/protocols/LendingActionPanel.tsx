@@ -130,6 +130,7 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
       ...(row.lista ? [{ label: 'Supplied', before: units(state?.supplied), after: units(plan?.suppliedAfter), changed: plan?.suppliedAfter != null && plan.suppliedAfter !== state?.supplied }] : []),
       { label: 'Debt', before: units(state?.debt), after: units(plan?.debtAfter), changed: plan?.debtAfter != null && plan.debtAfter !== state?.debt },
       { label: 'Health factor', before: fmt.hf(state?.health, 6), after: fmt.hf(plan?.health, 6), changed: plan?.health != null && plan.health !== state?.health },
+      ...(fluid && plan?.borrow ? [{ label: `Borrow fee bound (${plan.borrow.feeBps} bps)`, before: units(plan.borrow.fees) }] : []),
       ...(state?.minimum ? [{ label: 'Minimum borrowing', before: units(state.minimum) }] : []),
       ...(plan?.redeemable != null ? [{ label: 'Redeemable after deposit', before: units(plan.redeemable, true) }] : []),
       ...(fluid && plan?.repayAll != null ? [{ label: 'Full repayment cost', before: units(plan.repayAll) }] : []),

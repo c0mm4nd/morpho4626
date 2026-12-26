@@ -95,6 +95,17 @@ function resolvedDebt(col: bigint, net: bigint) {
   return (ratioAtTick(tick) * stored(col) >> 96n) - stored(dust)
 }
 
+function rawChange(p: RawPosition, delta: bigint) {
+  // Signed division truncates toward zero, so +1 also reduces partial payback.
+  return delta ? delta * INDEX / p.borrowIndex + 1n : 0n
+}
+
+// Bound the higher of the two deployed fee rounding modes, in loan base units.
+export function fluidFee(p: RawPosition, principal: bigint, fee: number) {
+  const raw = (rawChange(p, principal) * BigInt(fee) + 9999n) / 10000n
+  return (raw * p.borrowIndex + INDEX - 1n) / INDEX
+}
+
 export function projectFluid(p: RawPosition, colDelta: bigint, debtDelta: bigint, fee: number) {
   let col = p.collateralRaw
   if (colDelta === minInt256) col = 0n
@@ -102,8 +113,7 @@ export function projectFluid(p: RawPosition, colDelta: bigint, debtDelta: bigint
   else if (colDelta < 0n) col += colDelta * INDEX / p.supplyIndex - 1n
   const collateralAfter = col > 0n ? stored(col) * p.supplyIndex / INDEX : 0n
   if (debtDelta === minInt256) return { collateralAfter, debtAfter: 0n }
-  // Signed division truncates toward zero, so +1 also reduces partial payback.
-  const change = debtDelta ? debtDelta * INDEX / p.borrowIndex + 1n : 0n
+  const change = rawChange(p, debtDelta)
   const feeNumerator = change > 0n ? change * BigInt(fee) : 0n
   const net = p.debtRaw + change + feeNumerator / 10000n
   if (col <= 0n && net) throw new Error('Cannot withdraw all collateral with outstanding debt.')

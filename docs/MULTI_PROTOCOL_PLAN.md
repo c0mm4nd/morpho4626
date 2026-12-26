@@ -40,8 +40,16 @@ rounding down.
 |---|---|
 | Shares minted or burned | 1 bp fewer received or 1 bp more spent |
 | Assets received or redeemable for newly minted shares | 1 bp less |
-| Variable debt after the action or cost to repay all | Interest only, at most 10 bps. Additional principal cannot use this budget. |
+| Existing debt or cost to repay all | Interest only, at most 10 bps of the confirmed existing balance or repayment cost |
+| New principal | Exactly the confirmed input |
+| New borrowing charges | New fees: no increase allowed |
 | Health factor after the action | 1 bp relative decline. Crossing below 1.05 requires explicit risk acceptance. Below 1.0 is blocked. |
+
+Recompute share and tick rounding at the fresh index. Bind the borrow amount and any new fee
+independently, including the Fluid fee rate. Only the existing debt can fund the 10 bps allowance.
+When the next call is available, simulate the approval and operation together with `eth_simulateV1`.
+If the RPC lacks this method, retain the protocol checks and the mandatory simulation after approval.
+After success, re-read all recovery allowances and discard confirmed zero balances. Recheck before revoking.
 
 For ERC-4626, display the minted or burned shares, their immediate redemption quote and the remaining deposit
 value at the same block. Use `previewDeposit`, `previewWithdraw` and `previewRedeem`. Warn at a rounding loss
@@ -97,6 +105,9 @@ Pre-sign checks cannot enforce a price or health bound at inclusion unless the p
   [resolver](https://github.com/Instadapp/fluid-contracts-public/blob/main/contracts/periphery/resolvers/vault/main.sol).
   Use the resolver's gap-adjusted withdrawable amount, available borrowing after caps, minimum borrowing,
   operate collateral factor, liquidation maximum and independently verified liquidation price × LT.
+  Check each underlying amount against the [Liquidity minimum](https://etherscan.io/address/0xbabdde2060797e135b79616920ca350ad7c88e94#code)
+  before requesting approval. Error 11024 applies to all four directions. An explicit token exponent overrides
+  the decimal-based minimum. Apply the same check to fToken deposits and withdrawals.
   Only ERC-20 pairs are enabled. Native payments require separate value and refund handling. T2–T4 stay read-only.
 
 See [fork results and transaction records](MULTI_PROTOCOL_2B_FORK.md).

@@ -6,7 +6,14 @@ export const minimumOut = (value: bigint) => value - lossBudget(value)
 export const maximumIn = (value: bigint) => value + lossBudget(value)
 export const debtLimit = (value: bigint) => value + lossBudget(value, 10n)
 
+// Only pass a projected debt computed locally from the protocol's share/index
+// math. A simulated balance (Euler) must be checked against the expected sum.
+export function borrowOutcome(existing: bigint, principal: bigint, projected = existing + principal, fees = 0n, feeBps = 0) {
+  return { existing, principal, fees, feeBps, rounding: projected - existing - principal - fees }
+}
+
 export type Outcomes = {
+  borrow?: ReturnType<typeof borrowOutcome>
   sharesReceived?: bigint
   sharesSpent?: bigint
   redeemable?: bigint
@@ -32,7 +39,26 @@ export function checkOutcomes(confirmed: Outcomes, fresh: Outcomes) {
   if (worse(confirmed.scaledPrincipal, fresh.scaledPrincipal, n => n)) {
     throw new Error('Debt principal increased. Review the new preview.')
   }
-  if (worse(confirmed.debtAfter, fresh.debtAfter, debtLimit) || worse(confirmed.repayAll, fresh.repayAll, debtLimit)) {
+  const before = confirmed.borrow, after = fresh.borrow
+  if (before || after) {
+    if (!before || !after || after.principal !== before.principal ||
+        confirmed.assetsReceived !== fresh.assetsReceived ||
+        (after.principal !== fresh.assetsReceived && fresh.assetsReceived != null)) {
+      throw new Error('New debt principal changed. Review the new preview.')
+    }
+    if (after.feeBps > before.feeBps || after.fees > before.fees) {
+      throw new Error('Borrow fee increased. Review the new preview.')
+    }
+    // Index movement can change deterministic rounding by a base unit. Never
+    // give an unexplained increase (even one unit) the interest allowance.
+    if (confirmed.debtAfter == null || fresh.debtAfter == null ||
+        fresh.debtAfter > after.existing + after.principal + after.fees + after.rounding) {
+      throw new Error('Debt exceeds the projected principal, fees and rounding. Review the new preview.')
+    }
+  }
+  if (before && worse(confirmed.debtAfter, fresh.debtAfter, n => n + lossBudget(before.existing, 10n)) ||
+      worse(before?.existing ?? confirmed.debtAfter, after?.existing ?? fresh.debtAfter, debtLimit) ||
+      worse(confirmed.repayAll, fresh.repayAll, debtLimit)) {
     throw new Error('Debt exceeded the 10 bps interest allowance. Review the new preview.')
   }
   if (confirmed.health != null && (fresh.health == null || fresh.health < WAD ||

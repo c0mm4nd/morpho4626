@@ -175,7 +175,7 @@ export async function prepareBundle({
     if (!rawPlan.loop.completed) {
       throw new Error(rawPlan.loop.message || 'The redeem plan could not complete the requested exit.')
     }
-    return { plan: buildRedeemExecutionPlan({ plan: rawPlan }), freshBaseSnapshot, freshVaultSnapshot, walletAssets: 0n, finalBorrowAssets: undefined, additionalBorrowAssets: undefined }
+    return { plan: buildRedeemExecutionPlan({ plan: rawPlan }), freshBaseSnapshot, freshVaultSnapshot, walletAssets: 0n }
   }
 
   const freshDepositRoute = freshVaultMetadataSnapshot.depositAssetRoute
@@ -249,7 +249,5 @@ export async function prepareBundle({
     chainId, account, marketParams, vault: assertAddress(vaultAddress), depositStrategy, depositAssetRoute, autoRevoke,
     previewDepositShares: freshVaultSnapshot.previewDepositShares, slippageBps: parseBps(depositSlippageBps),
   })
-  return { plan, freshBaseSnapshot, freshVaultSnapshot, walletAssets: walletAssetsValue, finalBorrowAssets: solvedDepositSizing.finalBorrowAssets,
-    /** New debt this bundle takes on (final debt minus the debt accrued to now). */
-    additionalBorrowAssets: solvedDepositSizing.finalBorrowAssets - freshBaseSnapshot.borrowAssets }
+  return { plan, freshBaseSnapshot, freshVaultSnapshot, walletAssets: walletAssetsValue }
 }

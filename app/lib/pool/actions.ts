@@ -1,6 +1,6 @@
 import { maxUint256, parseAbi, type Address } from 'viem'
 import type { ActionPlan } from '@/lib/tx/guarded'
-import { debtLimit } from '@/lib/tx/outcomes'
+import { borrowOutcome, debtLimit } from '@/lib/tx/outcomes'
 import { poolSettlement } from '@/lib/tx/settlement'
 import type { TxStep } from '@/lib/tx/useTxFlow'
 import { accountData, balance, min, scaled, WAD, WARNING, type Position, type reserveConfig } from './math'
@@ -145,6 +145,7 @@ export function planPool(s: PoolState, input: PoolInput, confirmedLimit?: bigint
     sharesReceived: action === 'supply' ? delta : undefined,
     sharesSpent: action === 'withdraw' ? delta : undefined,
     assetsReceived: action === 'withdraw' || action === 'borrow' ? amount : undefined,
+    borrow: action === 'borrow' ? borrowOutcome(r.debt, amount, next.debt) : undefined,
     debtAfter: next.debt, scaledPrincipal: s.scaledDebt, repayAll: full && action === 'repay' ? amount : undefined,
   }
 }

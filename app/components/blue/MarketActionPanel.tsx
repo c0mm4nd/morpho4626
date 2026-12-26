@@ -1,4 +1,7 @@
 import type { AccrualPosition } from '@morpho-org/blue-sdk'
+import { fetchAccrualPosition } from '@morpho-org/blue-sdk-viem'
+import { usePublicClient } from 'wagmi'
+import { guardedSteps, latestBlock } from '@/lib/tx/guarded'
 import { ChartNoAxesCombined } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
@@ -77,6 +80,7 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
   const [value, setValue] = useState('')
   const [isMax, setIsMax] = useState(false)
   const flow = useTxFlow(chainId)
+  const client = usePublicClient({ chainId })
   const { position, user, morpho, loan, collateral } = detail
 
   const usesCollateral = action === 'supplyCollateral' || action === 'withdrawCollateral'
@@ -109,8 +113,16 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
   }
 
   const submit = async () => {
-    if (!plan?.steps.length) return
-    const ok = await flow.run(plan.steps, { successMessage: `${marketActionLabels[action]} complete` })
+    if (!plan?.steps.length || !position || !user || !client || !amount) return
+    const steps = action === 'borrow' ? guardedSteps(plan, async () => {
+      const blockNumber = await latestBlock(client)
+      const [fresh, block] = await Promise.all([
+        fetchAccrualPosition(user, position.market.id, client, { chainId, blockNumber }),
+        client.getBlock({ blockNumber }),
+      ])
+      return planMarketAction({ action, position: fresh.accrueInterest(block.timestamp), user, morpho, amount, isMax })
+    }) : plan.steps
+    const ok = await flow.run(steps, { successMessage: `${marketActionLabels[action]} complete` })
     if (ok) {
       setValue('')
       setIsMax(false)

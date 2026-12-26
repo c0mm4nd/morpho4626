@@ -1,4 +1,6 @@
 import { getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
+import { blueBorrow } from '../blue/marketActions'
+import { checkOutcomes } from '../tx/outcomes'
 import { isFirstLoad } from '@/lib/query'
 import { useOnline } from '@/hooks/use-online'
 import { onlineManager, useQuery } from '@tanstack/react-query'
@@ -330,7 +332,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
    * Rebuild the plan from fresh on-chain state and quotes, and re-check redeemability and the user's risk
    * limits. Runs before the first wallet request (the ERC-20 approval) and again right before signing.
    */
-  async function freshPlan({ checkAllowance = true, confirmed }: { checkAllowance?: boolean; confirmed?: { walletAssets: bigint; finalBorrowAssets: bigint; additionalBorrowAssets: bigint } } = {}) {
+  async function freshPlan({ checkAllowance = true, confirmed }: { checkAllowance?: boolean; confirmed?: { walletAssets: bigint; debt: ReturnType<typeof blueBorrow> } } = {}) {
     if (!address || !params) throw new Error('Not ready')
     if (!onlineManager.isOnline()) throw new Error('You are offline; reconnect and retry.')
     if (form.mode === 'redeem' && morphoAddress) {
@@ -343,7 +345,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
       })
       if (maxRedeem === 0n && held > 0n) throw new Error('This vault does not allow synchronous redemption right now.')
     }
-    const { plan, walletAssets, finalBorrowAssets, additionalBorrowAssets } = await prepareBundle({
+    const { plan, walletAssets, freshBaseSnapshot } = await prepareBundle({
       checkAllowance,
       publicClient: client!, account: address, chainId, marketIdInput: form.marketId,
       loanToken: params.loanToken, collateralToken: params.collateralToken, oracle: params.oracle, irm: params.irm,
@@ -365,20 +367,12 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
         throw new Error('Fresh state violates your risk limits; review the preview and retry.')
       }
     }
-    // The rebuilt plan must spend and borrow what the user confirmed in the preview. Both sides are accrued to
-    // the latest block, so only interest accrued since the preview may move them, bounded by 10 bps of the
-    // confirmed final debt. Checked separately: wallet input, new borrow, and final debt.
-    if (form.mode === 'deposit' && confirmed) {
-      const tolerance = confirmed.finalBorrowAssets / 1000n
-      if (walletAssets !== confirmed.walletAssets) {
-        throw new Error('The wallet amount changed since the preview; review the preview and confirm again.')
+    if (form.mode === 'deposit') {
+      if (!confirmed || !('summary' in plan) || walletAssets !== confirmed.walletAssets) {
+        throw new Error('Deposit inputs changed. Review the new preview.')
       }
-      if (additionalBorrowAssets != null && additionalBorrowAssets > confirmed.additionalBorrowAssets + tolerance) {
-        throw new Error('This would borrow more than the preview showed; review the preview and confirm again.')
-      }
-      if (finalBorrowAssets != null && finalBorrowAssets > confirmed.finalBorrowAssets + tolerance) {
-        throw new Error('The resulting debt is higher than in the preview; review the preview and confirm again.')
-      }
+      // Use the actual sum of borrow calls. Final debt also includes share rounding.
+      checkOutcomes(confirmed.debt, blueBorrow(freshBaseSnapshot, plan.summary.additionalBorrowAssets, plan.summary.finalBorrowAssets))
     }
     return { plan, walletAssets }
   }
@@ -391,8 +385,9 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
   function buildSteps(): TxStep[] {
     if (!address || !snapshot || !params) return []
     // What the user is looking at when they click: every rebuild is held to these amounts.
-    const confirmed = debounced.mode === 'deposit' && activeSizing
-      ? { walletAssets: activeSizing.walletAssets, finalBorrowAssets: activeSizing.finalBorrowAssets, additionalBorrowAssets: activeSizing.finalBorrowAssets - snapshot.borrowAssets }
+    const summary = strategy.result?.solvedPlan.summary
+    const confirmed = debounced.mode === 'deposit' && activeSizing && summary
+      ? { walletAssets: activeSizing.walletAssets, debt: blueBorrow(snapshot, summary.additionalBorrowAssets, summary.finalBorrowAssets) }
       : undefined
     const sign: TxStep = {
       kind: 'task',
