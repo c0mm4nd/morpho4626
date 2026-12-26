@@ -1,5 +1,5 @@
 import { ExternalLink, Gift } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import type { Address } from 'viem'
 import { useAccount, useConfig, useReadContracts } from 'wagmi'
 import { getBytecode, readContracts } from 'wagmi/actions'
@@ -12,6 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { fmt, toUsd } from '@/lib/format'
 import { fetchUserRewards, MERKL_DISTRIBUTOR, merklDistributorAbi, type MerklReward } from '@/lib/merkl/api'
+import { claimKey, rememberClaimed, useRememberedClaims } from '@/lib/merkl/claimed'
 import { useUserRewards } from '@/lib/merkl/hooks'
 import { useTxFlow, type TxStep } from '@/lib/tx/useTxFlow'
 
@@ -58,17 +59,18 @@ function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; u
   })
   // Amounts this page has just claimed (from the confirmed receipt), so a lagging API or a failed on-chain
   // re-read cannot bring them back as claimable.
-  // Keyed by chain, account and token: state never carries over to another watched address.
-  const [justClaimed, setJustClaimed] = useState<Record<string, bigint>>({})
-  const claimKey = (token: string) => `${chainId}:${user.toLowerCase()}:${token.toLowerCase()}`
+  // Confirmed claims, shared across components and reloads, keyed by chain + account + token.
+  const remembered = useRememberedClaims()
   const paid = (index: number) => {
     const result = onchain.data?.[index]
     const chain = result?.status === 'success' ? (result.result as readonly [bigint, number, string])[0] : undefined
-    const local = justClaimed[claimKey(rewards[index]!.token.address)]
+    const stored = remembered[claimKey(chainId, user, rewards[index]!.token.address)]
+    const local = stored ? BigInt(stored) : undefined
     return chain != null && local != null ? (chain > local ? chain : local) : chain ?? local
   }
-  /** The on-chain claimed amounts could not be read: claimable figures are unverified and claiming waits. */
-  const unverified = rewards.some((r, i) => paid(i) == null && !(onchain.isPending && onchain.fetchStatus !== 'idle'))
+  /** On-chain claimed amounts not (yet) read: figures are unverified and claiming waits (loading or failed). */
+  const unverified = onchain.data == null || onchain.data.some((r) => r.status !== 'success')
+  const verifying = unverified && onchain.isFetching
   const claimableOf = (r: MerklReward, index: number) => {
     const done = paid(index)
     const claimedSoFar = done != null && done > r.claimed ? done : r.claimed
@@ -104,7 +106,7 @@ function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; u
           args: [fresh.map(() => user), fresh.map((r) => r.token.address), fresh.map((r) => r.amount), fresh.map((r) => r.proofs), fresh.map(() => user), fresh.map(() => '0x' as const)],
         },
         // Recorded the moment the receipt confirms, so the old amounts never reappear while reads catch up.
-        onConfirmed: () => setJustClaimed((current) => ({ ...current, ...Object.fromEntries(fresh.map((r) => [claimKey(r.token.address), r.amount])) })),
+        onConfirmed: () => rememberClaimed(fresh.map((r) => ({ key: claimKey(chainId, user, r.token.address), amount: r.amount }))),
       }]
     },
   }]
@@ -114,9 +116,9 @@ function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; u
       <div className="flex items-center justify-between border-b px-3 py-2 text-xs">
         <span className="font-medium">{chainName(chainId)}</span>
         <span className="flex items-center gap-2">
-          {ready.length > 0 && <span className="num text-muted-foreground">{fmt.usd(totalUsd)} claimable{unverified ? ' (unverified: on-chain read failed)' : ''}</span>}
+          {ready.length > 0 && <span className="num text-muted-foreground">{fmt.usd(totalUsd)} claimable{unverified ? (verifying ? ' (verifying on-chain…)' : ' (unverified: on-chain read failed)') : ''}</span>}
           {canClaim && ready.length > 0 && (
-            <Button size="sm" className="h-7 text-xs" disabled={flow.running || unverified} onClick={claimAll} title={unverified ? 'Could not verify what was already claimed on-chain; retrying' : undefined}>
+            <Button size="sm" className="h-7 text-xs" disabled={flow.running || unverified} onClick={claimAll} title={unverified ? 'Waiting to verify what was already claimed on-chain' : undefined}>
               <Gift /> {flow.running ? 'Confirm in wallet…' : 'Claim all'}
             </Button>
           )}
