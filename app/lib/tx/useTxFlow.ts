@@ -18,7 +18,7 @@ export type ContractCall = {
 
 export type TxStep =
   | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint }
-  | { kind: 'call'; label: string; call: ContractCall }
+  | { kind: 'call'; label: string; call: ContractCall; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
   | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint }
   /** Runs arbitrary async work (e.g. typed-data signatures) and may return extra steps to append. */
   | { kind: 'task'; label: string; run: () => Promise<TxStep[] | void>; /** The task asks the wallet for something (e.g. a signature). */ wallet?: boolean }
@@ -108,6 +108,7 @@ export function useTxFlow(chainId: number) {
         update(index, { hash })
         const receipt = await waitForTransactionReceipt(config, { chainId, hash })
         if (receipt.status !== 'success') throw new Error(`${step.label} reverted`)
+        if (step.kind === 'call') step.onConfirmed?.()
         const url = explorerUrl(chainId, `tx/${hash}`)
         toast.success(`${step.label} confirmed`, url ? { action: { label: 'View', onClick: () => window.open(url, '_blank') } } : undefined)
         update(index, { status: 'done' })

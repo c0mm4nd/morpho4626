@@ -1,5 +1,5 @@
 import { ExternalLink, Gift } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Address } from 'viem'
 import { useAccount, useConfig, useReadContracts } from 'wagmi'
 import { getBytecode, readContracts } from 'wagmi/actions'
@@ -38,7 +38,7 @@ export function MerklRewards({ user }: { user: Address }) {
         : byChain.length === 0 ? <p className="rounded-md border bg-card p-3 text-xs text-muted-foreground">No Merkl rewards to claim.</p>
         : (
           <div className="space-y-3">
-            {byChain.map(([chainId, list]) => <ChainRewards key={chainId} chainId={chainId} user={user} rewards={list} canClaim={canClaim} />)}
+            {byChain.map(([chainId, list]) => <ChainRewards key={`${user.toLowerCase()}:${chainId}`} chainId={chainId} user={user} rewards={list} canClaim={canClaim} />)}
             {!canClaim && <p className="text-[11px] text-muted-foreground">Connect this address to claim.</p>}
           </div>
         )}
@@ -58,11 +58,13 @@ function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; u
   })
   // Amounts this page has just claimed (from the confirmed receipt), so a lagging API or a failed on-chain
   // re-read cannot bring them back as claimable.
+  // Keyed by chain, account and token: state never carries over to another watched address.
   const [justClaimed, setJustClaimed] = useState<Record<string, bigint>>({})
+  const claimKey = (token: string) => `${chainId}:${user.toLowerCase()}:${token.toLowerCase()}`
   const paid = (index: number) => {
     const result = onchain.data?.[index]
     const chain = result?.status === 'success' ? (result.result as readonly [bigint, number, string])[0] : undefined
-    const local = justClaimed[rewards[index]!.token.address.toLowerCase()]
+    const local = justClaimed[claimKey(rewards[index]!.token.address)]
     return chain != null && local != null ? (chain > local ? chain : local) : chain ?? local
   }
   /** The on-chain claimed amounts could not be read: claimable figures are unverified and claiming waits. */
@@ -77,12 +79,7 @@ function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; u
 
   // Proofs and cumulative amounts are fetched again right before the claim (a new root may have been
   // published), filtered against what the distributor has already paid, and paid only to the user itself.
-  const pendingClaim = useRef<MerklReward[]>([])
-  const claimAll = async () => {
-    if (await flow.run(steps(), { successMessage: 'Rewards claimed' })) {
-      setJustClaimed((current) => ({ ...current, ...Object.fromEntries(pendingClaim.current.map((r) => [r.token.address.toLowerCase(), r.amount])) }))
-    }
-  }
+  const claimAll = () => flow.run(steps(), { successMessage: 'Rewards claimed' })
   const steps = (): TxStep[] => [{
     kind: 'task',
     label: 'Check the Merkl distributor and fetch fresh proofs',
@@ -96,7 +93,6 @@ function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; u
       })
       const fresh = candidates.filter((r, i) => r.amount > (claimedOnchain[i] as readonly [bigint, number, string])[0])
       if (!fresh.length) throw new Error('Nothing left to claim on this chain (already claimed on-chain; Merkl may take a while to reflect it).')
-      pendingClaim.current = fresh
       return [{
         kind: 'call',
         label: `Claim ${fresh.map((r) => r.token.symbol).join(', ')}`,
@@ -107,6 +103,8 @@ function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; u
           // users[i] = recipients[i] = the connected account: overrides any recipient set on the distributor.
           args: [fresh.map(() => user), fresh.map((r) => r.token.address), fresh.map((r) => r.amount), fresh.map((r) => r.proofs), fresh.map(() => user), fresh.map(() => '0x' as const)],
         },
+        // Recorded the moment the receipt confirms, so the old amounts never reappear while reads catch up.
+        onConfirmed: () => setJustClaimed((current) => ({ ...current, ...Object.fromEntries(fresh.map((r) => [claimKey(r.token.address), r.amount])) })),
       }]
     },
   }]
