@@ -189,6 +189,8 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
     isLoading: listed.isLoading,
     error: listed.error,
     partialError: listed.partialError,
+    /** Listing versions still arriving: rows and counts are incomplete, an empty result is not final. */
+    listingWaiting: listed.waiting,
     apyLoaded: apys.loaded,
     apyTotal: apyVaults?.length ?? 0,
     apyFailed: apys.failed.size,

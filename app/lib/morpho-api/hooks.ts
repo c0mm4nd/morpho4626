@@ -51,7 +51,8 @@ export function useListedMarketsMulti(chainIds: number[]) {
     return query.data?.filter((m) => set.has(m.chain_id))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query.data, wanted])
-  return { data, isLoading: query.isLoading, error: query.error }
+  // isPending, not isLoading: a request paused while offline has no data yet and must not read as "no markets".
+  return { data, isLoading: query.isPending, error: query.error }
 }
 
 export const useListedMarkets = (chainId: number) => useListedMarketsMulti([chainId])
@@ -180,9 +181,13 @@ export function useListedVaultsMulti(chainIds: number[]) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v1.data, v2.data, wanted])
   const failed = [v1.isError && 'V1', v2.isError && 'V2'].filter(Boolean) as string[]
+  /** One version is in while the other is still pending (slow or paused offline): the list is not complete yet. */
+  const waiting = data ? ([v1.isPending && 'V1', v2.isPending && 'V2'].filter(Boolean) as string[]) : []
   return {
     data,
-    isLoading: v1.isLoading || v2.isLoading,
+    // Nothing to show until a version lands (isPending covers requests paused offline).
+    isLoading: !data && (v1.isPending || v2.isPending),
+    waiting,
     /** Still resolving (first load or retries) — a vault missing from `data` may yet appear. */
     isPending: v1.isPending || v2.isPending,
     isError: v1.isError && v2.isError,

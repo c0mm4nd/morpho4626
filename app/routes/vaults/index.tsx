@@ -103,7 +103,7 @@ export function Vaults() {
     (vault: { tvlUsd: number | null }) => flags.small || flags.mine || rawNumbers.minApy != null || vault.tvlUsd == null || vault.tvlUsd >= SMALL_VAULT_USD,
     [flags.small, flags.mine, rawNumbers.minApy],
   )
-  const { rows, isLoading, error, partialError, apyLoaded, apyTotal, apyFailed, retryApy, incomplete, retry, settling } = useVaultRows(chainIds, apyFor)
+  const { rows, isLoading, error, partialError, listingWaiting, apyLoaded, apyTotal, apyFailed, retryApy, incomplete, retry, settling } = useVaultRows(chainIds, apyFor)
   const { vaults: positions } = useUserPositions(address)
   const mine = useMemo(() => new Set((positions.data ?? [])
     .filter((p) => p.shares > 0n)
@@ -150,6 +150,7 @@ export function Vaults() {
       <PageHeader title="Vaults" description={`Listed MetaMorpho (V1) and Vault V2 on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Deposit to earn curated yield.`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load vaults: {String(error.message)}</AlertDescription></Alert>}
       {!error && partialError && <Alert><AlertDescription>{partialError}</AlertDescription></Alert>}
+      {listingWaiting.length > 0 && <Alert><AlertDescription>The {listingWaiting.join(' and ')} vault list is still loading, so this list and its counts are incomplete.</AlertDescription></Alert>}
       <MineNotice state={mineMode} noun="deposits" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
       <ChainReadNotice incomplete={incomplete} noun="vault" onRetry={retry} />
       {apyFailed > 0 && (
@@ -169,7 +170,7 @@ export function Vaults() {
           <FacetedFilter title="Curator" options={facets.curator} selected={lists.curator} onChange={(curator) => filters.update({ curator })} />
           <FacetedFilter title="Version" options={facets.version} selected={lists.version} onChange={(version) => filters.update({ version })} />
           <RangeFilters fields={rangeFields} values={rawNumbers} onChange={(values) => filters.update(values)} />
-          <MineToggle label="My deposits" state={mineMode} connected={!!address} count={mineCount} partial={!!address && positions.isError} onChange={(mine) => filters.update({ mine })} />
+          <MineToggle label="My deposits" state={mineMode} connected={!!address} count={mineCount} partial={!!address && (positions.isError || listingWaiting.length > 0)} onChange={(mine) => filters.update({ mine })} />
           <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs" title={`Vaults under $${SMALL_VAULT_USD / 1000}k in deposits`}>
             <Switch checked={flags.small} onCheckedChange={(small) => filters.update({ small })} className="scale-90" /> Show small{hiddenSmall ? ` (+${hiddenSmall})` : ''}
           </label>
@@ -180,7 +181,7 @@ export function Vaults() {
       <DataTable
         columns={tableColumns}
         data={filtered}
-        loading={isLoading || mineMode === 'loading' || ((settling || (numbers.minApy != null && apyLoaded < apyTotal)) && filtered.length === 0)}
+        loading={isLoading || mineMode === 'loading' || ((settling || listingWaiting.length > 0 || (numbers.minApy != null && apyLoaded < apyTotal)) && filtered.length === 0)}
         initialSorting={[{ id: 'tvl', desc: true }]}
         empty={mineMode === 'error' ? 'Your deposits could not be loaded.' : rows.length > 0 ? (
           <span className="inline-flex flex-col items-center gap-2">

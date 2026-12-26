@@ -138,7 +138,7 @@ export function Dashboard() {
       />
       {/* API errors carry the full request URL (with every market id); the path is enough here. */}
       {error && <Alert variant="destructive"><AlertDescription>Some position data could not be loaded: {error.message.split('?')[0]}</AlertDescription></Alert>}
-      {offline && <Alert variant="destructive"><AlertDescription>You appear to be offline. Positions are still loading and will update when the connection returns; nothing below is final yet.</AlertDescription></Alert>}
+      {offline && <Alert><AlertDescription>Positions are still loading and will update when the connection returns; nothing below is final yet.</AlertDescription></Alert>}
       {!isLoading && <DashboardGaps gaps={gaps} />}
       <StatGrid>
         <Stat label="Net worth" value={loadingValue ?? fmt.usd(summary.netUsd)} sub={!isLoading && summary.partial ? 'Partial: see notice' : undefined} hint="Vault deposits + market supply + collateral − debt" />

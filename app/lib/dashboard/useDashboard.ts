@@ -187,6 +187,9 @@ export function useDashboard(user: Address | undefined) {
   const markets = useQuery({
     queryKey: ['dashboard', 'markets', user, blue.dataUpdatedAt],
     enabled: !!blue.data,
+    // Token metadata read mid-outage comes back as per-call failures inside a "successful" load: re-read
+    // until every position has its tokens, so amounts and USD values heal without a reload.
+    refetchInterval: (query) => (query.state.data?.some((r) => !r.loan || (r.position.collateral > 0n && !r.collateral)) ? 20_000 : false),
     queryFn: async () => {
       const active = (blue.data ?? []).filter((p) => p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n)
       const groups = groupByChain(active)
@@ -199,6 +202,7 @@ export function useDashboard(user: Address | undefined) {
   const vaultRows = useQuery({
     queryKey: ['dashboard', 'vaults', user, vaults.dataUpdatedAt],
     enabled: !!vaults.data,
+    refetchInterval: (query) => (query.state.data?.some((v) => !v.asset) ? 20_000 : false),
     queryFn: async () => {
       const groups = groupByChain((vaults.data ?? []).filter((p) => p.shares > 0n))
       const results = await Promise.allSettled([...groups].map(([chainId, list]) => loadVaultPositions(config, queryClient, chainId, list)))

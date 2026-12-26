@@ -1,10 +1,12 @@
-import { Suspense, type CSSProperties } from 'react'
+import { onlineManager } from '@tanstack/react-query'
+import { Suspense, useSyncExternalStore, type CSSProperties } from 'react'
 import { ChartNoAxesCombined, Landmark, LayoutDashboard, Settings, Vault } from 'lucide-react'
 import { Link, Outlet, useLocation } from 'react-router'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu,
   SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, useSidebar,
 } from '@/components/ui/sidebar'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Topbar } from './Topbar'
 
@@ -72,6 +74,7 @@ export function ConsoleLayout() {
       <SidebarInset className="min-w-0">
         <Topbar path={path} />
         <div className="mx-auto w-full max-w-[1600px] p-4 lg:p-5">
+          <OfflineBanner />
           <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense>
         </div>
       </SidebarInset>
@@ -86,5 +89,16 @@ function PageSkeleton() {
       <Skeleton className="h-20 w-full" />
       <Skeleton className="h-96 w-full" />
     </div>
+  )
+}
+
+/** Requests pause while offline (react-query's onlineManager); say so on every page instead of showing stale or empty data as final. */
+function OfflineBanner() {
+  const online = useSyncExternalStore(onlineManager.subscribe.bind(onlineManager), () => onlineManager.isOnline())
+  if (online) return null
+  return (
+    <Alert variant="destructive" className="mb-4">
+      <AlertDescription>You are offline. Data may be missing or out of date; loading resumes when the connection returns.</AlertDescription>
+    </Alert>
   )
 }
