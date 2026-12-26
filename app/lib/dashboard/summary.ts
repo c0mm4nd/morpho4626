@@ -9,8 +9,9 @@ export type SummaryMarketRow = {
     supplyAssets: bigint
     borrowAssets: bigint
     healthFactor?: bigint
-    market: { supplyApy: number }
   }
+  /** Instantaneous supply APY (read at a safe timestamp by the caller). */
+  supplyApy: number
   supplyUsd: number | null
   borrowUsd: number | null
   collateralUsd: number | null
@@ -64,7 +65,7 @@ export function summarizeDashboard({ markets, vaults, missingMarkets, missingVau
   const collateralUsd = sum(priced.map((m) => m.collateralUsd))
   const borrowUsd = sum(priced.map((m) => m.borrowUsd))
   const earning = vaults.map((v) => ({ usd: v.usd, apy: v.apy }))
-    .concat(priced.filter((m) => m.position.supplyShares > 0n).map((m) => ({ usd: m.supplyUsd, apy: m.apyKnown ? m.position.market.supplyApy : null })))
+    .concat(priced.filter((m) => m.position.supplyShares > 0n).map((m) => ({ usd: m.supplyUsd, apy: m.apyKnown ? m.supplyApy : null })))
   const rated = earning.filter((e): e is { usd: number; apy: number } => e.usd != null && e.apy != null)
   const ratedUsd = rated.reduce((acc, e) => acc + e.usd, 0)
 

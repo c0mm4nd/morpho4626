@@ -1,4 +1,5 @@
 import type { Market, MarketId } from '@morpho-org/blue-sdk'
+import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { isFirstLoad } from '@/lib/query'
 import { useMemo } from 'react'
 import { useNavigate } from 'react-router'
@@ -92,9 +93,9 @@ export function VaultAllocations({ chainId, vault, version, total, decimals, pri
       id: 'utilization', header: 'Utilization', sortFn: 'basic', meta: { align: 'right' },
       cell: ({ row }) => <Utilization value={row.original.market?.utilization} />,
     }),
-    col.accessor((row) => (row.rateKnown ? row.market?.supplyApy ?? 0 : -1), {
+    col.accessor((row) => (row.rateKnown ? (row.market ? supplyApyOf(row.market) : 0) : -1), {
       id: 'apy', header: 'Supply APY', sortFn: 'basic', meta: { align: 'right' },
-      cell: ({ row }) => <Apy value={row.original.rateKnown ? row.original.market?.supplyApy : undefined} className="text-success" />,
+      cell: ({ row }) => <Apy value={row.original.rateKnown ? row.original.market && supplyApyOf(row.original.market) : undefined} className="text-success" />,
     }),
   ]
 

@@ -1,4 +1,5 @@
 import type { AccrualPosition } from '@morpho-org/blue-sdk'
+import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { AlertTriangle, ArrowRightLeft, ChevronDown, Info, Loader2, Repeat } from 'lucide-react'
 import { useEffect, useMemo, useRef } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
@@ -63,7 +64,7 @@ function positionCompare(before: AccrualPosition | undefined, after: AccrualPosi
     row('LTV / LLTV', (p) => ltvText(p), (p) => p.ltv, undefined, (p, d) => ltvText(p, d)),
     row('Health factor', (p) => hfText(p), (p) => (p.borrowShares === 0n ? undefined : p.healthFactor), (p) => (p.borrowShares === 0n ? undefined : toneClass[healthTone(p.healthFactor)]), (p, d) => hfText(p, d)),
     row('Liquidation price', (p) => (p.borrowShares === 0n ? '—' : formatPrice(oraclePrice(p.liquidationPrice, loan.decimals, collateral.decimals))), (p) => p.liquidationPrice),
-    row('Borrow APY', (p) => fmt.pct(p.market.borrowApy), (p) => p.market.borrowApy),
+    row('Borrow APY', (p) => fmt.pct(borrowApyOf(p.market)), (p) => borrowApyOf(p.market)),
   ]
 }
 

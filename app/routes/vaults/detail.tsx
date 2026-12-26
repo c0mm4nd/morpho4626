@@ -31,7 +31,8 @@ function VaultDetailView({ chainId }: { chainId: number }) {
   const vault = (isAddress(params.address ?? '') ? params.address : '0x0000000000000000000000000000000000000000') as Address
   const detail = useVaultDetail(chainId, vault)
   const { assetToken, assetPrice, meta } = detail
-  const rewards = useMerklRewards().vault(chainId, vault)
+  const merkl = useMerklRewards()
+  const rewards = merkl.vault(chainId, vault)
   const fees = useVaultFees(chainId, vault, detail.version, meta)
 
   if (detail.error) return <Alert variant="destructive"><AlertDescription>{detail.error.message}</AlertDescription></Alert>
@@ -84,6 +85,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
             <TabsTrigger value="governance" className="px-3 text-xs">Governance</TabsTrigger>
           </TabsList>
           <TabsContent value="overview" className="space-y-4">
+            {merkl.error && <p className="text-[11px] text-muted-foreground">Merkl rewards are unavailable right now; this vault may have incentives.</p>}
             {rewards.campaigns.length > 0 && (
               <Section title="Rewards (Merkl)">
                 <Card className="py-0"><CardContent className="p-3 text-xs"><RewardList campaigns={rewards.campaigns} /></CardContent></Card>

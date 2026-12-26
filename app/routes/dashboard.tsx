@@ -1,4 +1,5 @@
 import { Eye } from 'lucide-react'
+import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { MerklRewards } from '@/components/rewards/MerklRewards'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
@@ -83,11 +84,11 @@ const marketColumns: Columns<MarketPositionRow> = [
       : !row.original.riskKnown ? <span className="text-destructive" title="Oracle price or interest rate could not be read">Unknown</span>
       : <HealthFactor value={row.original.position.healthFactor} />,
   }),
-  mcol.accessor((row) => row.position.market.borrowApy, {
+  mcol.accessor((row) => borrowApyOf(row.position.market), {
     id: 'rate', header: 'Supply / Borrow APY', sortFn: 'basic', meta: { align: 'right' },
     cell: ({ row }) => (
       row.original.apyKnown
-        ? <span><Apy value={row.original.position.market.supplyApy} className="text-success" /> / <Apy value={row.original.position.market.borrowApy} /></span>
+        ? <span><Apy value={supplyApyOf(row.original.position.market)} className="text-success" /> / <Apy value={borrowApyOf(row.original.position.market)} /></span>
         : <span className="text-muted-foreground" title="The interest rate could not be read">— / —</span>
     ),
   }),

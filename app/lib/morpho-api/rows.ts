@@ -1,4 +1,5 @@
 import type { Market } from '@morpho-org/blue-sdk'
+import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { useCallback, useMemo, useRef } from 'react'
 import { zeroAddress, type Address, type Hex } from 'viem'
 import { toUsd } from '@/lib/format'
@@ -71,8 +72,8 @@ export function buildMarketRows(
       borrowUsd: toUsd(market?.totalBorrowAssets, loan?.decimals, loanPrice),
       liquidityUsd: toUsd(market?.liquidity, loan?.decimals, loanPrice),
       utilization: market?.utilization,
-      supplyApy: rateKnown ? market?.supplyApy : undefined,
-      borrowApy: rateKnown ? market?.borrowApy : undefined,
+      supplyApy: rateKnown && market ? supplyApyOf(market) : undefined,
+      borrowApy: rateKnown && market ? borrowApyOf(market) : undefined,
     }
   })
 }
@@ -122,6 +123,8 @@ export function useMarketRows(chains: number | number[]) {
     error: listed.error ?? states.error,
     incomplete,
     retry,
+    /** Merkl incentives could not be loaded: reward badges are missing, not absent. */
+    rewardsError: !!merkl.error,
   }
 }
 
@@ -216,5 +219,6 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
     settling: rows.some((row) => row.data === 'loading'),
     incomplete,
     retry,
+    rewardsError: !!merkl.error,
   }
 }

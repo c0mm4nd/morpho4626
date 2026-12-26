@@ -2,7 +2,7 @@ import { getChainAddresses, Market, type MarketId } from '@morpho-org/blue-sdk'
 import { adaptiveCurveIrmAbi, blueAbi } from '@morpho-org/blue-sdk-viem'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import { erc20Abi, erc4626Abi, type Address } from 'viem'
+import { BaseError, ContractFunctionRevertedError, ContractFunctionZeroDataError, erc20Abi, erc4626Abi, type Address } from 'viem'
 import { useConfig } from 'wagmi'
 import { readContracts } from 'wagmi/actions'
 import { hashFn } from 'wagmi/query'
@@ -27,6 +27,9 @@ type ChainCall = { chainId: number; address: Address; abi: readonly unknown[]; f
 type CallResult = { status: 'success'; result: unknown } | { status: 'failure'; error: Error }
 
 type KeyedCall = Omit<ChainCall, 'abi'>
+
+/** The node answered and the contract reverted (as opposed to an HTTP / network / timeout failure). */
+const isRevert = (error: Error) => error instanceof BaseError && !!error.walk((e) => e instanceof ContractFunctionRevertedError || e instanceof ContractFunctionZeroDataError)
 
 /** A batch with a failed required call (optional calls are flagged in the key, so this works off the cache). */
 const incomplete = (keyCalls: KeyedCall[], data: CallResult[] | undefined) =>
@@ -75,7 +78,11 @@ export function useChainReads(scope: string, calls: ChainCall[], staleTime: numb
           return call
         })
         const results = await readContracts(config, { contracts: contracts as never, allowFailure: true }) as CallResult[]
-        if (results.length > 0 && results.every((r) => r.status === 'failure')) throw results[0]!.status === 'failure' ? results[0]!.error : new Error('RPC failed')
+        // Every call failing is an outage, unless every failure is a contract revert (e.g. probing asset() on
+        // collateral that simply is not ERC-4626): those are answers, not transport errors.
+        if (results.length > 0 && results.every((r) => r.status === 'failure') && !results.every((r) => r.status === 'failure' && isRevert(r.error))) {
+          throw results[0]!.status === 'failure' ? results[0]!.error : new Error('RPC failed')
+        }
         return results
       },
       staleTime: (query: { queryKey: readonly unknown[]; state: { status: string; data?: unknown } }) => (needsRead(query) ? 0 : staleTime),

@@ -1,4 +1,5 @@
 import { Suspense, type CSSProperties } from 'react'
+import { ErrorBoundary, type FallbackProps } from 'react-error-boundary'
 import { useOnline } from '@/hooks/use-online'
 import { ChartNoAxesCombined, Landmark, LayoutDashboard, Settings, Vault } from 'lucide-react'
 import { Link, Outlet, useLocation } from 'react-router'
@@ -7,6 +8,7 @@ import {
   SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, useSidebar,
 } from '@/components/ui/sidebar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Topbar } from './Topbar'
 
@@ -75,7 +77,10 @@ export function ConsoleLayout() {
         <Topbar path={path} />
         <div className="mx-auto w-full max-w-[1600px] p-4 lg:p-5">
           <OfflineBanner />
-          <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense>
+          {/* A render error in one page shows a message instead of a blank console; navigating resets it. */}
+          <ErrorBoundary FallbackComponent={PageError} resetKeys={[pathname]}>
+            <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense>
+          </ErrorBoundary>
         </div>
       </SidebarInset>
     </SidebarProvider>
@@ -99,6 +104,18 @@ function OfflineBanner() {
   return (
     <Alert variant="destructive" className="mb-4">
       <AlertDescription>You are offline. Data may be missing or out of date; loading resumes when the connection returns.</AlertDescription>
+    </Alert>
+  )
+}
+
+function PageError({ error, resetErrorBoundary }: FallbackProps) {
+  return (
+    <Alert variant="destructive">
+      <AlertDescription className="space-y-2">
+        <p>This page hit an unexpected error and stopped rendering. Your funds are not affected; nothing was sent.</p>
+        <p className="font-mono text-[11px] opacity-80">{error instanceof Error ? error.message : String(error)}</p>
+        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={resetErrorBoundary}>Reload this page</Button>
+      </AlertDescription>
     </Alert>
   )
 }

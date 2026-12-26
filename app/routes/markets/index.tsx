@@ -113,7 +113,7 @@ export function Markets() {
   const filters = useUrlFilters<FilterKey>(filterKeys)
   const chainIds = useMemo(() => resolveNetwork(filters.text.network, chainId), [filters.text.network, chainId])
   const allChains = chainIds.length > 1
-  const { rows, isLoading, error, incomplete, retry, settling } = useMarketRows(chainIds)
+  const { rows, isLoading, error, incomplete, retry, settling, rewardsError } = useMarketRows(chainIds)
   const { blue: positions } = useUserPositions(address)
   const mine = useMemo(() => new Set((positions.data ?? [])
     .filter((p) => p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n)
@@ -166,6 +166,7 @@ export function Markets() {
       <PageHeader title="Markets" description={`Morpho Blue markets listed on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Supply, borrow and manage collateral directly.`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load markets: {String(error.message)}</AlertDescription></Alert>}
       <MineNotice state={mineMode} noun="positions" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
+      {rewardsError && <p className="text-[11px] text-muted-foreground">Merkl rewards are unavailable right now, so reward APRs are not shown.</p>}
       <ChainReadNotice incomplete={incomplete} noun="market" onRetry={retry} />
       <div className="space-y-2">
         <ListToolbar status={isLoading ? 'Loading…' : mineMode === 'loading' ? 'Loading your positions…' : mineMode === 'error' ? 'Your positions could not be loaded' : `${filtered.length} of ${rows.length} markets${settling ? ' · loading on-chain data…' : ''}`}>

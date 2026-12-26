@@ -1,4 +1,5 @@
 import { getChainAddresses } from '@morpho-org/blue-sdk'
+import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { RewardBadge, RewardList } from '@/components/rewards/RewardBadge'
 import { useMerklRewards } from '@/lib/merkl/hooks'
 import { useParams } from 'react-router'
@@ -72,8 +73,8 @@ function MarketDetailView({ chainId }: { chainId: number }) {
           <Stat label="Total borrow" value={usd(market.totalBorrowAssets)} sub={amount(market.totalBorrowAssets)} />
           <Stat label="Liquidity" value={usd(market.liquidity)} sub={amount(market.liquidity)} />
           <Stat label="Utilization" value={<Utilization value={market.utilization} />} />
-          <Stat label="Supply APY" value={<Apy value={market.supplyApy} className="text-success" />} sub={<RewardBadge rewards={supplyRewards} className="-ml-1" />} hint="Instantaneous rate, compounded, net of market fee" />
-          <Stat label="Borrow APY" value={<Apy value={market.borrowApy} />} sub={<RewardBadge rewards={borrowRewards} className="-ml-1" />} hint={market.params.irm === zeroAddress ? 'No interest rate model (idle market: no borrowing)' : 'Instantaneous rate from the market IRM, compounded'} />
+          <Stat label="Supply APY" value={<Apy value={supplyApyOf(market)} className="text-success" />} sub={<RewardBadge rewards={supplyRewards} className="-ml-1" />} hint="Instantaneous rate, compounded, net of market fee" />
+          <Stat label="Borrow APY" value={<Apy value={borrowApyOf(market)} />} sub={<RewardBadge rewards={borrowRewards} className="-ml-1" />} hint={market.params.irm === zeroAddress ? 'No interest rate model (idle market: no borrowing)' : 'Instantaneous rate from the market IRM, compounded'} />
         </StatGrid>
       )}
 
@@ -94,6 +95,7 @@ function MarketDetailView({ chainId }: { chainId: number }) {
                 </CardContent>
               </Card>
             </Section>
+            {merkl.error && <p className="text-[11px] text-muted-foreground">Merkl rewards are unavailable right now; this market may have incentives.</p>}
             {allCampaigns.length > 0 && (
               <Section title="Rewards (Merkl)">
                 <Card className="py-0"><CardContent className="p-3 text-xs"><RewardList campaigns={allCampaigns} /></CardContent></Card>

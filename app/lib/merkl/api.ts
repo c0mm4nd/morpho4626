@@ -9,13 +9,21 @@ const baseUrl = () => (typeof window !== 'undefined' && window.location.protocol
 export const MERKL_DISTRIBUTOR: Address = '0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae'
 
 export const merklDistributorAbi = [{
-  type: 'function', name: 'claim', stateMutability: 'nonpayable', outputs: [],
+  // `claim()` pays a recipient the user may have set earlier (`setClaimRecipient`); `claimWithRecipient`
+  // lets msg.sender (claiming for itself) name the recipient explicitly, so we always use it with itself.
+  type: 'function', name: 'claimWithRecipient', stateMutability: 'nonpayable', outputs: [],
   inputs: [
     { name: 'users', type: 'address[]' },
     { name: 'tokens', type: 'address[]' },
     { name: 'amounts', type: 'uint256[]' },
     { name: 'proofs', type: 'bytes32[][]' },
+    { name: 'recipients', type: 'address[]' },
+    { name: 'datas', type: 'bytes[]' },
   ],
+}, {
+  type: 'function', name: 'claimed', stateMutability: 'view',
+  inputs: [{ name: 'user', type: 'address' }, { name: 'token', type: 'address' }],
+  outputs: [{ name: 'amount', type: 'uint208' }, { name: 'timestamp', type: 'uint48' }, { name: 'merkleRoot', type: 'bytes32' }],
 }] as const
 
 export class MerklApiError extends Error {

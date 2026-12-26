@@ -3,14 +3,14 @@ import { summarizeDashboard, type SummaryInput, type SummaryMarketRow } from './
 
 const WAD = 10n ** 18n
 const row = (over: Omit<Partial<SummaryMarketRow>, 'position'> & { position?: Partial<SummaryMarketRow['position']> } = {}): SummaryMarketRow => ({
-  supplyUsd: null, borrowUsd: null, collateralUsd: null, apyKnown: true, riskKnown: true, fullyPriced: true, accrued: true,
+  supplyUsd: null, borrowUsd: null, collateralUsd: null, supplyApy: 0, apyKnown: true, riskKnown: true, fullyPriced: true, accrued: true,
   ...over,
-  position: { supplyShares: 0n, borrowShares: 0n, collateral: 0n, supplyAssets: 0n, borrowAssets: 0n, market: { supplyApy: 0 }, ...over.position },
+  position: { supplyShares: 0n, borrowShares: 0n, collateral: 0n, supplyAssets: 0n, borrowAssets: 0n, ...over.position },
 })
 const borrow = (hf: bigint, over: Partial<SummaryMarketRow> = {}) =>
   row({ collateralUsd: 49_390, borrowUsd: 42_400, ...over, position: { collateral: 1n, borrowShares: 1n, borrowAssets: 1n, healthFactor: hf } })
 const supply = (over: Partial<SummaryMarketRow> = {}) =>
-  row({ supplyUsd: 1000, ...over, position: { supplyShares: 1n, supplyAssets: 1n, market: { supplyApy: 0.05 } } })
+  row({ supplyUsd: 1000, supplyApy: 0.05, ...over, position: { supplyShares: 1n, supplyAssets: 1n } })
 const run = (input: Partial<SummaryInput>) => summarizeDashboard({ markets: [], vaults: [], missingMarkets: [], missingVaults: 0, discoveryFailed: [], debtsUnknown: false, ...input })
 
 describe('dashboard summary completeness', () => {

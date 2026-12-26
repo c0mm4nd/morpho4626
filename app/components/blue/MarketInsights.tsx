@@ -1,4 +1,5 @@
 import { MarketUtils, MathLib, type Market } from '@morpho-org/blue-sdk'
+import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { useMemo, useState, type ReactNode } from 'react'
 import { formatUnits, zeroAddress, type Hex } from 'viem'
 import { IrmCurve } from '@/components/charts/IrmCurve'
@@ -206,8 +207,8 @@ export function MarketIrm({ chainId, market }: { chainId: number; market: Market
       <div className="rounded-md border bg-card px-3 py-1">
         <Param label="IRM" value={<AddressLink chainId={chainId} address={market.params.irm} />} />
         <Param label="Rate at target (90%)" value={market.apyAtTarget != null ? `${fmt.pct(market.apyAtTarget)} APY` : '—'} hint="Adapts continuously: rises while utilization sits above 90%, falls below it" />
-        <Param label="Borrow APY now" value={fmt.pct(market.borrowApy)} />
-        <Param label="Supply APY now" value={fmt.pct(market.supplyApy)} />
+        <Param label="Borrow APY now" value={fmt.pct(borrowApyOf(market))} />
+        <Param label="Supply APY now" value={fmt.pct(supplyApyOf(market))} />
         <Param label="Market fee" value={fmt.wadPct(market.fee, 1)} />
       </div>
     </div>

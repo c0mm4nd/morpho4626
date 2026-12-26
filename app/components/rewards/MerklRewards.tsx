@@ -1,8 +1,8 @@
 import { ExternalLink, Gift } from 'lucide-react'
 import { useMemo } from 'react'
 import type { Address } from 'viem'
-import { useAccount, useConfig } from 'wagmi'
-import { getBytecode } from 'wagmi/actions'
+import { useAccount, useConfig, useReadContracts } from 'wagmi'
+import { getBytecode, readContracts } from 'wagmi/actions'
 import { AddressLink, chainName, Section } from '@/components/data/display'
 import { Badge } from '@/components/ui/badge'
 import { TxSteps } from '@/components/tx/TxSteps'
@@ -49,28 +49,49 @@ export function MerklRewards({ user }: { user: Address }) {
 function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; user: Address; rewards: MerklReward[]; canClaim: boolean }) {
   const config = useConfig()
   const flow = useTxFlow(chainId)
-  const ready = rewards.filter((r) => claimable(r) > 0n)
-  const totalUsd = ready.reduce((sum, r) => sum + (toUsd(claimable(r), r.token.decimals, r.token.price ?? undefined) ?? 0), 0)
 
-  // Proofs and cumulative amounts are fetched again right before the claim: a new root may have been
-  // published since the page loaded, and a stale proof would just revert.
+  // What the distributor has already paid, read on-chain: Merkl's index can lag a claim, and the API's
+  // `claimed` alone would offer (and send) a claim that transfers nothing.
+  const onchain = useReadContracts({
+    contracts: rewards.map((r) => ({ chainId, address: MERKL_DISTRIBUTOR, abi: merklDistributorAbi, functionName: 'claimed', args: [user, r.token.address] } as const)),
+    query: { enabled: rewards.length > 0 },
+  })
+  const paid = (index: number) => {
+    const result = onchain.data?.[index]
+    return result?.status === 'success' ? (result.result as readonly [bigint, number, string])[0] : undefined
+  }
+  const claimableOf = (r: MerklReward, index: number) => {
+    const done = paid(index)
+    const claimedSoFar = done != null && done > r.claimed ? done : r.claimed
+    return r.amount > claimedSoFar ? r.amount - claimedSoFar : 0n
+  }
+  const ready = rewards.filter((r, i) => claimableOf(r, i) > 0n)
+  const totalUsd = rewards.reduce((sum, r, i) => sum + (toUsd(claimableOf(r, i), r.token.decimals, r.token.price ?? undefined) ?? 0), 0)
+
+  // Proofs and cumulative amounts are fetched again right before the claim (a new root may have been
+  // published), filtered against what the distributor has already paid, and paid only to the user itself.
   const steps = (): TxStep[] => [{
     kind: 'task',
     label: 'Check the Merkl distributor and fetch fresh proofs',
     run: async () => {
       const code = await getBytecode(config, { chainId, address: MERKL_DISTRIBUTOR })
       if (!code || code === '0x') throw new Error(`The Merkl distributor is not deployed on ${chainName(chainId)}; claim on merkl.xyz.`)
-      const fresh = (await fetchUserRewards(user, [chainId])).filter((r) => r.distributionChainId === chainId && claimable(r) > 0n && r.proofs.length > 0)
-      if (!fresh.length) throw new Error('Nothing left to claim on this chain.')
+      const candidates = (await fetchUserRewards(user, [chainId])).filter((r) => r.distributionChainId === chainId && r.amount > r.claimed && r.proofs.length > 0)
+      const claimedOnchain = await readContracts(config, {
+        allowFailure: false,
+        contracts: candidates.map((r) => ({ chainId, address: MERKL_DISTRIBUTOR, abi: merklDistributorAbi, functionName: 'claimed', args: [user, r.token.address] } as const)),
+      })
+      const fresh = candidates.filter((r, i) => r.amount > (claimedOnchain[i] as readonly [bigint, number, string])[0])
+      if (!fresh.length) throw new Error('Nothing left to claim on this chain (already claimed on-chain; Merkl may take a while to reflect it).')
       return [{
         kind: 'call',
         label: `Claim ${fresh.map((r) => r.token.symbol).join(', ')}`,
         call: {
           address: MERKL_DISTRIBUTOR,
           abi: merklDistributorAbi,
-          functionName: 'claim',
-          // Rewards are always paid to `users[i]`: only ever the connected account itself.
-          args: [fresh.map(() => user), fresh.map((r) => r.token.address), fresh.map((r) => r.amount), fresh.map((r) => r.proofs)],
+          functionName: 'claimWithRecipient',
+          // users[i] = recipients[i] = the connected account: overrides any recipient set on the distributor.
+          args: [fresh.map(() => user), fresh.map((r) => r.token.address), fresh.map((r) => r.amount), fresh.map((r) => r.proofs), fresh.map(() => user), fresh.map(() => '0x' as const)],
         },
       }]
     },
@@ -99,7 +120,7 @@ function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; u
           </TableRow>
         </TableHeader>
         <TableBody className="num text-xs">
-          {rewards.map((r) => (
+          {rewards.map((r, i) => (
             <TableRow key={r.token.address}>
               <TableCell className="px-3">
                 {/* Several contracts can share a symbol (Merkl wrappers): always show which one this is. */}
@@ -110,11 +131,11 @@ function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; u
                 </span>
               </TableCell>
               <TableCell className="px-3 text-right">
-                {fmt.amount(claimable(r), r.token.decimals)}
-                <span className="ml-1 text-muted-foreground">{fmt.usd(toUsd(claimable(r), r.token.decimals, r.token.price ?? undefined))}</span>
+                {fmt.amount(claimableOf(r, i), r.token.decimals)}
+                <span className="ml-1 text-muted-foreground">{fmt.usd(toUsd(claimableOf(r, i), r.token.decimals, r.token.price ?? undefined))}</span>
               </TableCell>
               <TableCell className="px-3 text-right text-muted-foreground" title="Earned, claimable after the next Merkl root update">{fmt.amount(r.pending, r.token.decimals)}</TableCell>
-              <TableCell className="px-3 text-right text-muted-foreground">{fmt.amount(r.claimed, r.token.decimals)}</TableCell>
+              <TableCell className="px-3 text-right text-muted-foreground">{fmt.amount(paid(i) != null && paid(i)! > r.claimed ? paid(i) : r.claimed, r.token.decimals)}</TableCell>
             </TableRow>
           ))}
         </TableBody>

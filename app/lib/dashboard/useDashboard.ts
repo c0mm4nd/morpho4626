@@ -5,7 +5,7 @@ import { erc20Abi, formatUnits, zeroAddress, type Address, type Hex } from 'viem
 import { useConfig } from 'wagmi'
 import { readContracts } from 'wagmi/actions'
 import { toUsd } from '@/lib/format'
-import { accrualTimestamp } from '@/lib/blue/accrual'
+import { accrualTimestamp, supplyApyOf } from '@/lib/blue/accrual'
 import { summarizeDashboard } from './summary'
 import { toMarketParams, useUserPositions } from '@/lib/morpho-api/hooks'
 import {
@@ -230,7 +230,7 @@ export function useDashboard(user: Address | undefined) {
     : 0
 
   const { gaps, summary } = summarizeDashboard({
-    markets: marketList, vaults: vaultList, missingMarkets: missing, missingVaults, discoveryFailed, debtsUnknown: blue.isError,
+    markets: marketList.map((m) => ({ ...m, supplyApy: supplyApyOf(m.position.market) })), vaults: vaultList, missingMarkets: missing, missingVaults, discoveryFailed, debtsUnknown: blue.isError,
   })
 
   return {

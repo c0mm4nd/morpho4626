@@ -109,7 +109,7 @@ export function Vaults() {
     (vault: { tvlUsd: number | null }) => flags.small || flags.mine || rawNumbers.minApy != null || vault.tvlUsd == null || vault.tvlUsd >= SMALL_VAULT_USD,
     [flags.small, flags.mine, rawNumbers.minApy],
   )
-  const { rows, isLoading, error, partialError, listingWaiting, apyLoaded, apyTotal, apyFailed, retryApy, incomplete, retry, settling } = useVaultRows(chainIds, apyFor)
+  const { rows, isLoading, error, partialError, listingWaiting, apyLoaded, apyTotal, apyFailed, retryApy, incomplete, retry, settling, rewardsError } = useVaultRows(chainIds, apyFor)
   const { vaults: positions } = useUserPositions(address)
   const mine = useMemo(() => new Set((positions.data ?? [])
     .filter((p) => p.shares > 0n)
@@ -158,6 +158,7 @@ export function Vaults() {
       {!error && partialError && <Alert><AlertDescription>{partialError}</AlertDescription></Alert>}
       {listingWaiting.length > 0 && <Alert><AlertDescription>The {listingWaiting.join(' and ')} vault list is still loading, so this list and its counts are incomplete.</AlertDescription></Alert>}
       <MineNotice state={mineMode} noun="deposits" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
+      {rewardsError && <p className="text-[11px] text-muted-foreground">Merkl rewards are unavailable right now, so reward APRs are not shown.</p>}
       <ChainReadNotice incomplete={incomplete} noun="vault" onRetry={retry} />
       {apyFailed > 0 && (
         <Alert>
