@@ -1,4 +1,5 @@
 import { getChainAddresses, type MarketId } from '@morpho-org/blue-sdk'
+import { accrualTimestamp } from '@/lib/blue/accrual'
 import { blueAbi, fetchAccrualPosition, getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
 import { useOnline } from '@/hooks/use-online'
 import { onlineManager, useQuery } from '@tanstack/react-query'
@@ -135,7 +136,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
             ],
           }),
         ])
-        const freshPosition = rawPosition.accrueInterest(BigInt(Math.floor(Date.now() / 1000)))
+        const freshPosition = rawPosition.accrueInterest(accrualTimestamp(rawPosition.market.lastUpdate))
         const fullExit = !leverage && form.withdrawAll
         // A full exit sells the collateral that exists now, not the amount shown in the earlier preview.
         const swap = await fetchSellQuote(fullExit ? { ...quoteRequest, amount: freshPosition.collateral } : quoteRequest)
@@ -157,7 +158,8 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
       kind: 'task',
       label: 'Requote and check the bundle',
       run: async () => {
-        const freshPosition = (await fetchAccrualPosition(user, marketId as MarketId, client!, { chainId })).accrueInterest(BigInt(Math.floor(Date.now() / 1000)))
+        const raw = await fetchAccrualPosition(user, marketId as MarketId, client!, { chainId })
+        const freshPosition = raw.accrueInterest(accrualTimestamp(raw.market.lastUpdate))
         const fullExit = !leverage && form.withdrawAll
         const swap = await fetchSellQuote(fullExit ? { ...quoteRequest, amount: freshPosition.collateral } : quoteRequest)
         build(swap, nonce ?? 0n, isAuthorized ?? false, freshPosition, fullExit ? freshPosition.collateral : undefined)

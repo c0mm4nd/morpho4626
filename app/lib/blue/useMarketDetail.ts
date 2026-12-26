@@ -5,6 +5,7 @@ import { erc20Abi, type Address, type Hex } from 'viem'
 import { useAccount, useReadContracts } from 'wagmi'
 import { lookup, useTokenPrices } from '@/lib/morpho-api/hooks'
 import { useOnchainTokens } from '@/lib/morpho-api/onchain'
+import { accrualTimestamp } from './accrual'
 
 /** Live on-chain view of one market and the connected account's position, balances and allowances. */
 export function useMarketDetail(chainId: number, marketId: Hex) {
@@ -30,7 +31,7 @@ export function useMarketDetail(chainId: number, marketId: Hex) {
     // position, not an empty one: never present it as zero debt / infinite health.
     if (user && !position.data) return undefined
     const base = position.data ?? { user: user ?? ('0x0000000000000000000000000000000000000000' as Address), marketId: market.data.id, supplyShares: 0n, borrowShares: 0n, collateral: 0n }
-    return new AccrualPosition(base, market.data).accrueInterest(BigInt(Math.floor(Date.now() / 1000)))
+    return new AccrualPosition(base, market.data).accrueInterest(accrualTimestamp(market.data.lastUpdate))
   }, [market.data, position.data, user])
 
   return {

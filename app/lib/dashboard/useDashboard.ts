@@ -5,6 +5,7 @@ import { erc20Abi, formatUnits, zeroAddress, type Address, type Hex } from 'viem
 import { useConfig } from 'wagmi'
 import { readContracts } from 'wagmi/actions'
 import { toUsd } from '@/lib/format'
+import { accrualTimestamp } from '@/lib/blue/accrual'
 import { summarizeDashboard } from './summary'
 import { toMarketParams, useUserPositions } from '@/lib/morpho-api/hooks'
 import {
@@ -122,7 +123,7 @@ async function loadMarketPositions(config: Config, queryClient: QueryClient, cha
     const position = new AccrualPosition({
       user: zeroAddress,
       supplyShares: p.supply_shares, borrowShares: p.borrow_shares, collateral: p.collateral_assets,
-    }, market).accrueInterest(now)
+    }, market).accrueInterest(accrualTimestamp(market.lastUpdate, now))
     const loan = tokens.get(api.loan_token.toLowerCase())
     const collateral = tokens.get(api.collateral_token.toLowerCase())
     const loanPrice = prices.get(api.loan_token.toLowerCase())

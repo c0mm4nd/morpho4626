@@ -1,8 +1,6 @@
 import { Check, ChevronsUpDown } from 'lucide-react'
-import { isFirstLoad } from '@/lib/query'
 import { useMemo, useState } from 'react'
 import { erc4626Abi, type Address } from 'viem'
-import { useReadContracts } from 'wagmi'
 import { TokenPair } from '@/components/data/display'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -12,6 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { fmt } from '@/lib/format'
 import { findSupportedLitePsmRouteConfig } from '@/lib/leverage/depositFunding'
 import { loadCustomLitePsmRoutes } from '@/lib/leverage/customRoutes'
+import { useChainReads } from '@/lib/morpho-api/onchain'
 import { useMarketRows, type MarketRow } from '@/lib/morpho-api/rows'
 import { cn } from '@/lib/utils'
 
@@ -19,11 +18,12 @@ export type RouteKind = 'erc4626' | 'psm' | 'none'
 
 /** Classifies each market's collateral: ERC-4626 over the loan token, LitePSM-reachable, or unsupported. */
 function useCollateralRoutes(chainId: number, rows: MarketRow[]) {
-  const collaterals = [...new Set(rows.map((r) => r.api.collateral_token))]
-  const assets = useReadContracts({
-    contracts: collaterals.map((address) => ({ chainId, address, abi: erc4626Abi, functionName: 'asset' } as const)),
-    query: { enabled: collaterals.length > 0, staleTime: Infinity },
-  })
+  const collaterals = useMemo(() => [...new Set(rows.map((r) => r.api.collateral_token))], [rows])
+  // A revert means "not ERC-4626" (optional); a batch where every probe failed is an RPC failure, which
+  // useChainReads turns into an error state with backoff retries instead of "no compatible markets".
+  const calls = useMemo(() => collaterals.map((address) => ({ chainId, address, abi: erc4626Abi, functionName: 'asset', optional: true })), [collaterals, chainId])
+  const reads = useChainReads('asset-probe', calls, Infinity)
+  const assets = { data: reads.data }
   return useMemo(() => {
     const customRoutes = loadCustomLitePsmRoutes()
     const assetOf = new Map(collaterals.map((c, i) => [c.toLowerCase(), assets.data?.[i]?.status === 'success' ? (assets.data[i]!.result as Address) : null]))
@@ -35,9 +35,9 @@ function useCollateralRoutes(chainId: number, rows: MarketRow[]) {
       const psm = findSupportedLitePsmRouteConfig({ chainId, loanToken: row.api.loan_token, vaultAsset: asset, customRoutes })
       kinds.set(row.id, psm ? 'psm' : 'none')
     })
-    return { kinds, isLoading: isFirstLoad(assets) }
+    return { kinds, isLoading: reads.isLoading, probeFailed: reads.failedChains.length > 0, retryProbe: () => reads.retry() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assets.data, rows, chainId])
+  }, [reads.data, reads.isLoading, reads.failedChains, rows, chainId])
 }
 
 export function MarketPicker({ chainId, value, onChange }: { chainId: number; value: string; onChange: (marketId: string) => void }) {
@@ -45,7 +45,7 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
   const [compatibleOnly, setCompatibleOnly] = useState(true)
   const { rows, isLoading: listing, settling, error: listError, incomplete } = useMarketRows(chainId)
   const sized = useMemo(() => rows.filter((r) => (r.supplyUsd ?? 0) >= 10_000).sort((a, b) => (b.supplyUsd ?? 0) - (a.supplyUsd ?? 0)), [rows])
-  const { kinds, isLoading } = useCollateralRoutes(chainId, sized)
+  const { kinds, isLoading, probeFailed } = useCollateralRoutes(chainId, sized)
   const visible = compatibleOnly ? sized.filter((r) => kinds.get(r.id) && kinds.get(r.id) !== 'none') : sized
   const selected = rows.find((r) => r.id.toLowerCase() === value.toLowerCase())
 
@@ -61,11 +61,11 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
         <Command>
           <CommandInput placeholder="Search collateral / loan…" className="h-9 text-xs" />
           <div className="flex items-center justify-between border-b px-3 py-1.5 text-[11px] text-muted-foreground">
-            <span>{listError ? 'Could not load markets' : listing || settling ? 'Loading markets…' : incomplete.length ? `${visible.length} markets (some data missing)` : isLoading ? 'Detecting ERC-4626 collateral…' : `${visible.length} markets`}</span>
+            <span>{listError ? 'Could not load markets' : probeFailed ? 'Could not detect compatible markets (retrying)' : listing || settling ? 'Loading markets…' : incomplete.length ? `${visible.length} markets (some data missing)` : isLoading ? 'Detecting ERC-4626 collateral…' : `${visible.length} markets`}</span>
             <label className="flex items-center gap-1.5">Leverage-compatible only <Switch checked={compatibleOnly} onCheckedChange={setCompatibleOnly} className="scale-75" /></label>
           </div>
           <CommandList className="max-h-80">
-            <CommandEmpty>{listError ? 'Could not load markets; retry later or paste a market id.' : listing || settling || isLoading ? 'Loading markets…' : 'No market found.'}</CommandEmpty>
+            <CommandEmpty>{listError ? 'Could not load markets; retry later.' : probeFailed && compatibleOnly ? 'Could not check which markets are compatible; retrying. Turn off "compatible only" to see all.' : listing || settling || isLoading ? 'Loading markets…' : 'No market found.'}</CommandEmpty>
             <CommandGroup>
               {visible.map((row) => {
                 const kind = kinds.get(row.id)

@@ -10,6 +10,7 @@ import {
 } from './depositFunding'
 import { type BaseSnapshot, type VaultSnapshot, type ResolvedMarketConfig } from './types'
 import { assertAddress } from './utils'
+import { accrualTimestamp } from '@/lib/blue/accrual'
 
 const erc4626InspectorAbi = parseAbi([
   'function previewDeposit(uint256 assets) view returns (uint256 shares)',
@@ -35,10 +36,14 @@ export async function fetchBaseSnapshot(parameters: {
   const marketId = (parameters.marketId ?? buildMarketId(parameters.marketParams)) as unknown as Parameters<
     typeof fetchMarket
   >[0]
-  const [market, user] = await Promise.all([
+  const [lastMarket, user, block] = await Promise.all([
     fetchMarket(marketId, client, { chainId: parameters.chainId }),
     fetchUser(parameters.account, client, { chainId: parameters.chainId }),
+    client.getBlock({ blockTag: 'latest' }),
   ])
+  // Accrue interest up to the latest block: the bundle's borrow settles it before anything else, so sizing
+  // and the debt the user confirms must include it (the stored totals stop at the market's last update).
+  const market = lastMarket.accrueInterest(accrualTimestamp(lastMarket.lastUpdate, block.timestamp))
   const [position, loanTokenInfo, collateralTokenInfo] = await Promise.all([
     fetchPosition(parameters.account, marketId, client, { chainId: parameters.chainId }),
     fetchToken(market.params.loanToken, client, { chainId: parameters.chainId }),
