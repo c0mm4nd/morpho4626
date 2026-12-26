@@ -1,0 +1,12 @@
+{
+	admin off
+	auto_https off
+}
+
+:{$PORT} {
+	root * /app/dist/web
+	encode zstd gzip
+	header X-Content-Type-Options nosniff
+	try_files {path} /index.html
+	file_server
+}
