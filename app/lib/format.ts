@@ -5,6 +5,8 @@ const dash = '—'
 
 export const fmt = {
   usd: (value: number | null | undefined) => (value == null ? dash : format.short.digits(2).unit('$').of(value)),
+  /** Compact plain number, e.g. 1.23M */
+  num: (value: number | null | undefined, digits = 2) => (value == null || !Number.isFinite(value) ? dash : format.short.digits(digits).of(value)),
   usdExact: (value: number | null | undefined) => (value == null ? dash : format.commas.digits(2).unit('$').of(value)),
   /** Compact token amount, e.g. 1.23M */
   amount: (value: bigint | null | undefined, decimals: number | undefined, digits = 2) =>

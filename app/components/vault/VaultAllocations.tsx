@@ -71,7 +71,14 @@ export function VaultAllocations({ chainId, vault, version, total, decimals, pri
     }),
     col.accessor('share', {
       header: 'Share', sortFn: 'basic', meta: { align: 'right' },
-      cell: ({ row }) => fmt.pct(row.original.share, 1),
+      cell: ({ row }) => (
+        <span className="inline-flex items-center justify-end gap-2">
+          <span className="num w-12 text-right">{fmt.pct(row.original.share, 1)}</span>
+          <span className="h-1 w-16 overflow-hidden rounded-full bg-muted">
+            <span className="block h-full rounded-full bg-primary" style={{ width: `${Math.min(100, row.original.share * 100)}%` }} />
+          </span>
+        </span>
+      ),
     }),
     col.accessor((row) => Number(row.cap ?? 0n), {
       id: 'cap', header: 'Supply cap', sortFn: 'basic', meta: { align: 'right' },

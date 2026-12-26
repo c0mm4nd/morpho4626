@@ -1,0 +1,78 @@
+import { useMemo } from 'react'
+import { erc20Abi, parseAbi, zeroAddress, type Address } from 'viem'
+import { useReadContracts } from 'wagmi'
+
+const chainlinkOracleV2Abi = parseAbi([
+  'function BASE_FEED_1() view returns (address)',
+  'function BASE_FEED_2() view returns (address)',
+  'function QUOTE_FEED_1() view returns (address)',
+  'function QUOTE_FEED_2() view returns (address)',
+  'function BASE_VAULT() view returns (address)',
+  'function QUOTE_VAULT() view returns (address)',
+  'function BASE_VAULT_CONVERSION_SAMPLE() view returns (uint256)',
+  'function QUOTE_VAULT_CONVERSION_SAMPLE() view returns (uint256)',
+  'function SCALE_FACTOR() view returns (uint256)',
+])
+const aggregatorAbi = parseAbi([
+  'function description() view returns (string)',
+  'function decimals() view returns (uint8)',
+  'function latestRoundData() view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)',
+])
+
+const slots = ['BASE_FEED_1', 'BASE_FEED_2', 'QUOTE_FEED_1', 'QUOTE_FEED_2', 'BASE_VAULT', 'QUOTE_VAULT', 'BASE_VAULT_CONVERSION_SAMPLE', 'QUOTE_VAULT_CONVERSION_SAMPLE', 'SCALE_FACTOR'] as const
+
+export type OracleFeed = { role: 'Base feed 1' | 'Base feed 2' | 'Quote feed 1' | 'Quote feed 2'; address: Address; description?: string; decimals?: number; answer?: bigint; updatedAt?: number }
+export type OracleVault = { role: 'Base vault' | 'Quote vault'; address: Address; symbol?: string; sample?: bigint }
+export type OracleDetail = { kind: 'chainlink-v2'; feeds: OracleFeed[]; vaults: OracleVault[]; scaleFactor?: bigint } | { kind: 'custom' }
+
+/** Decodes MorphoChainlinkOracleV2 composition (feeds + vault conversions) and each feed's latest round. */
+export function useOracleDetail(chainId: number, oracle: Address | undefined) {
+  const config = useReadContracts({
+    contracts: oracle && oracle !== zeroAddress ? slots.map((functionName) => ({ chainId, address: oracle, abi: chainlinkOracleV2Abi, functionName })) : [],
+    query: { enabled: !!oracle && oracle !== zeroAddress, staleTime: Infinity },
+  })
+  const parsed = useMemo(() => {
+    const data = config.data
+    if (!data) return undefined
+    if (data[0]?.status !== 'success' || data[8]?.status !== 'success') return { kind: 'custom' as const }
+    const at = (i: number) => data[i]?.result
+    const feeds = ([['Base feed 1', 0], ['Base feed 2', 1], ['Quote feed 1', 2], ['Quote feed 2', 3]] as const)
+      .map(([role, i]) => ({ role, address: at(i) as Address }))
+      .filter((f) => f.address && f.address !== zeroAddress)
+    const vaults = ([['Base vault', 4, 6], ['Quote vault', 5, 7]] as const)
+      .map(([role, i, j]) => ({ role, address: at(i) as Address, sample: at(j) as bigint }))
+      .filter((v) => v.address && v.address !== zeroAddress)
+    return { kind: 'chainlink-v2' as const, feeds, vaults, scaleFactor: at(8) as bigint }
+  }, [config.data])
+
+  const feedReads = useReadContracts({
+    contracts: parsed?.kind === 'chainlink-v2' ? [
+      ...parsed.feeds.flatMap((f) => (['description', 'decimals', 'latestRoundData'] as const).map((functionName) => ({ chainId, address: f.address, abi: aggregatorAbi, functionName }))),
+      ...parsed.vaults.map((v) => ({ chainId, address: v.address, abi: erc20Abi, functionName: 'symbol' as const })),
+    ] : [],
+    query: { enabled: parsed?.kind === 'chainlink-v2', refetchInterval: 60_000 },
+  })
+
+  const detail = useMemo<OracleDetail | undefined>(() => {
+    if (!parsed || parsed.kind === 'custom') return parsed
+    const reads = feedReads.data
+    const feeds = parsed.feeds.map((feed, i): OracleFeed => {
+      const round = reads?.[i * 3 + 2]?.status === 'success' ? (reads[i * 3 + 2]!.result as readonly bigint[]) : undefined
+      return {
+        ...feed,
+        description: reads?.[i * 3]?.status === 'success' ? String(reads[i * 3]!.result) : undefined,
+        decimals: reads?.[i * 3 + 1]?.status === 'success' ? Number(reads[i * 3 + 1]!.result) : undefined,
+        answer: round?.[1],
+        updatedAt: round ? Number(round[3]) : undefined,
+      }
+    })
+    const offset = parsed.feeds.length * 3
+    const vaults = parsed.vaults.map((vault, i): OracleVault => ({
+      ...vault,
+      symbol: reads?.[offset + i]?.status === 'success' ? String(reads[offset + i]!.result) : undefined,
+    }))
+    return { kind: 'chainlink-v2', feeds, vaults, scaleFactor: parsed.scaleFactor }
+  }, [parsed, feedReads.data])
+
+  return { detail, isLoading: config.isLoading }
+}

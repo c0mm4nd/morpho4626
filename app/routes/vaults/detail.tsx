@@ -7,6 +7,11 @@ import {
 } from '@/components/data/display'
 import { VaultActionPanel } from '@/components/vault/VaultActionPanel'
 import { VaultAllocations } from '@/components/vault/VaultAllocations'
+import { VaultGovernance, VaultHistory, VaultWithdrawals } from '@/components/vault/VaultInsights'
+import { Param } from '@/components/blue/MarketInsights'
+import { formatPrice } from '@/components/blue/MarketActionPanel'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { formatUnits } from 'viem'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -67,8 +72,29 @@ function VaultDetailView({ chainId }: { chainId: number }) {
       </StatGrid>
 
       <div className="grid items-start gap-4 [&>*]:min-w-0 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="space-y-4">
-          <Section title="Market allocation">
+        <Tabs defaultValue="overview" className="gap-4">
+          <TabsList className="h-8">
+            <TabsTrigger value="overview" className="px-3 text-xs">Overview</TabsTrigger>
+            <TabsTrigger value="allocation" className="px-3 text-xs">Allocation</TabsTrigger>
+            <TabsTrigger value="governance" className="px-3 text-xs">Governance</TabsTrigger>
+          </TabsList>
+          <TabsContent value="overview" className="space-y-4">
+            <VaultHistory chainId={chainId} vault={vault} version={detail.version} asset={assetToken} />
+            <VaultWithdrawals chainId={chainId} vault={vault} version={detail.version} asset={assetToken} />
+            <Section title="Vault">
+              <div className="grid gap-x-6 rounded-md border bg-card px-3 py-1 sm:grid-cols-2">
+                <Param label="Asset" value={detail.asset && <AddressLink chainId={chainId} address={detail.asset} label={assetToken?.symbol ?? undefined} />} />
+                <Param label="Share token" value={detail.symbol} />
+                <Param label="Share price" value={detail.totalSupply && detail.totalAssets != null && detail.shareDecimals != null && assetToken
+                  ? `${formatPrice(Number(formatUnits(detail.totalAssets, assetToken.decimals)) / Number(formatUnits(detail.totalSupply, detail.shareDecimals)))} ${assetToken.symbol ?? ''}`
+                  : '—'} />
+                <Param label="Total shares" value={detail.totalSupply != null ? fmt.amount(detail.totalSupply, detail.shareDecimals) : '—'} />
+                <Param label="Version" value={detail.version === 'v2' ? 'Vault V2' : detail.version === 'v1' ? 'MetaMorpho V1' : 'Unlisted'} />
+                <Param label="Created" value={meta ? new Date(meta.createdAt * 1000).toLocaleDateString() : '—'} />
+              </div>
+            </Section>
+          </TabsContent>
+          <TabsContent value="allocation">
             <VaultAllocations
               chainId={chainId}
               vault={vault}
@@ -77,25 +103,11 @@ function VaultDetailView({ chainId }: { chainId: number }) {
               decimals={assetToken?.decimals}
               price={assetPrice}
             />
-          </Section>
-          <Section title="Vault">
-            <div className="grid gap-x-6 gap-y-1 rounded-md border bg-card p-3 text-xs sm:grid-cols-2">
-              {[
-                ['Asset', detail.asset && <AddressLink chainId={chainId} address={detail.asset} label={assetToken?.symbol ?? undefined} />],
-                ['Share token', detail.symbol],
-                ['Owner', meta?.owner && <AddressLink chainId={chainId} address={meta.owner} />],
-                ['Curator', meta?.curator && <AddressLink chainId={chainId} address={meta.curator} />],
-                ['Version', detail.version === 'v2' ? 'Vault V2' : detail.version === 'v1' ? 'MetaMorpho V1' : 'Unlisted'],
-                ['Created', meta ? new Date(meta.createdAt * 1000).toLocaleDateString() : '—'],
-              ].map(([label, value]) => (
-                <div key={String(label)} className="flex items-center justify-between gap-3 border-b border-dashed py-1">
-                  <span className="text-muted-foreground">{label}</span>
-                  <span className="num truncate">{value ?? '—'}</span>
-                </div>
-              ))}
-            </div>
-          </Section>
-        </div>
+          </TabsContent>
+          <TabsContent value="governance">
+            <VaultGovernance chainId={chainId} vault={vault} meta={meta} asset={assetToken} />
+          </TabsContent>
+        </Tabs>
         <div className="lg:sticky lg:top-16">
           {detail.assetToken ? <VaultActionPanel detail={detail} chainId={chainId} /> : <Skeleton className="h-80 w-full" />}
         </div>

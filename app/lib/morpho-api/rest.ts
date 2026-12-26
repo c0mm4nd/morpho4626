@@ -84,6 +84,7 @@ const vaultV1Schema = z.object({
   symbol: z.string(),
   asset_address: address,
   performance_fee_wad: optionalBigint,
+  performance_fee_recipient: address.nullable().optional(),
   owner: address.nullable().optional(),
   curator: address.nullable().optional(),
   guardian: address.nullable().optional(),
@@ -96,7 +97,9 @@ const vaultV2Schema = z.object({
   symbol: z.string(),
   asset_address: address,
   performance_fee_wad: optionalBigint,
+  performance_fee_recipient: address.nullable().optional(),
   management_fee_wad: optionalBigint,
+  management_fee_recipient: address.nullable().optional(),
   owner: address.nullable().optional(),
   curator: address.nullable().optional(),
   creation_timestamp: z.number(),
@@ -114,6 +117,9 @@ export type ApiVault = {
   managementFee: bigint | null
   owner: Address | null
   curator: Address | null
+  guardian: Address | null
+  performanceFeeRecipient: Address | null
+  managementFeeRecipient: Address | null
   createdAt: number
 }
 
@@ -130,7 +136,7 @@ export async function fetchListedVaults(chainId: number, signal?: AbortSignal): 
   ].filter((vault) => vault.chainId === chainId)
 }
 
-function toVault(version: VaultVersion, vault: z.infer<typeof vaultV1Schema> & { management_fee_wad?: bigint | null }): ApiVault {
+function toVault(version: VaultVersion, vault: z.infer<typeof vaultV1Schema> & { management_fee_wad?: bigint | null; management_fee_recipient?: Address | null }): ApiVault {
   return {
     version,
     chainId: vault.chain_id,
@@ -142,6 +148,9 @@ function toVault(version: VaultVersion, vault: z.infer<typeof vaultV1Schema> & {
     managementFee: vault.management_fee_wad ?? null,
     owner: vault.owner ?? null,
     curator: vault.curator ?? null,
+    guardian: vault.guardian ?? null,
+    performanceFeeRecipient: vault.performance_fee_recipient ?? null,
+    managementFeeRecipient: vault.management_fee_recipient ?? null,
     createdAt: vault.creation_timestamp,
   }
 }

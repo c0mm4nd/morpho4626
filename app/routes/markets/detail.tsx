@@ -1,5 +1,4 @@
 import { getChainAddresses } from '@morpho-org/blue-sdk'
-import type { ReactNode } from 'react'
 import { useParams } from 'react-router'
 import { UnsupportedChain } from '@/components/layout/UnsupportedChain'
 import { isSupportedChain } from '@/lib/wagmi'
@@ -8,7 +7,9 @@ import { formatPrice, MarketActionPanel, positionRows } from '@/components/blue/
 import {
   AddressLink, Apy, chainName, PageHeader, Section, Stat, StatGrid, TokenPair, Utilization,
 } from '@/components/data/display'
+import { MarketApyAverages, MarketHistory, MarketIrm, MarketOracle, MarketRisk, Param } from '@/components/blue/MarketInsights'
 import { Preview } from '@/components/tx/Preview'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
@@ -26,6 +27,7 @@ function MarketDetailView({ chainId }: { chainId: number }) {
   const marketId = (isHex(params.marketId) ? params.marketId : '0x') as Hex
   const detail = useMarketDetail(chainId, marketId)
   const { market, position, loan, collateral, loanPrice } = detail
+  const tokens = { loan, collateral, loanPrice, collateralPrice: detail.collateralPrice }
 
   if (detail.error) {
     return <Alert variant="destructive"><AlertDescription>Could not load market {marketId}: {detail.error.message}</AlertDescription></Alert>
@@ -67,39 +69,49 @@ function MarketDetailView({ chainId }: { chainId: number }) {
       )}
 
       <div className="grid items-start gap-4 [&>*]:min-w-0 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="space-y-4">
-          <Section title="Your position">
-            <Card className="py-0">
-              <CardContent className="p-0">
-                {detail.user ? (
-                  <Preview rows={positionRows(detail, position, undefined)} className="border-0" />
-                ) : <p className="p-3 text-xs text-muted-foreground">Connect a wallet to see your position.</p>}
-              </CardContent>
-            </Card>
-          </Section>
-
-          <Section title="Market parameters">
-            <Card className="py-0">
-              <CardContent className="grid gap-x-6 gap-y-2 p-3 text-xs sm:grid-cols-2">
-                <Param label="Loan token" value={market && <AddressLink chainId={chainId} address={market.params.loanToken} label={loan?.symbol ?? undefined} />} />
-                <Param label="Collateral token" value={market && <AddressLink chainId={chainId} address={market.params.collateralToken} label={collateral?.symbol ?? undefined} />} />
-                <Param label="Oracle" value={market && <AddressLink chainId={chainId} address={market.params.oracle} />} />
-                <Param label="Oracle price" value={price == null ? '—' : `${formatPrice(price)} ${loan?.symbol ?? ''} per ${collateral?.symbol ?? ''}`} />
-                <Param label="IRM" value={market && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <AddressLink chainId={chainId} address={market.params.irm} />
-                    {market.params.irm === adaptiveIrm && <Badge variant="outline" className="h-4 px-1 text-[10px]">AdaptiveCurve</Badge>}
-                  </span>
-                )} />
-                <Param label="Rate at target" value={market?.apyAtTarget != null ? fmt.pct(market.apyAtTarget) : '—'} />
-                <Param label="LLTV" value={market ? fmt.wadPct(market.params.lltv, 1) : '—'} />
-                <Param label="Market fee" value={market ? fmt.wadPct(market.fee, 1) : '—'} />
-                <Param label="Market ID" value={<AddressLink chainId={chainId} address={marketId} className="[&_a]:hidden" />} />
-                <Param label="Last update" value={market ? new Date(Number(market.lastUpdate) * 1000).toLocaleString() : '—'} />
-              </CardContent>
-            </Card>
-          </Section>
-        </div>
+        <Tabs defaultValue="overview" className="gap-4">
+          <TabsList className="h-8">
+            {['overview', 'risk', 'oracle', 'irm'].map((tab) => (
+              <TabsTrigger key={tab} value={tab} className="px-3 text-xs capitalize">{tab === 'irm' ? 'Interest rate' : tab}</TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value="overview" className="space-y-4">
+            <Section title="Your position">
+              <Card className="py-0">
+                <CardContent className="p-0">
+                  {detail.user ? (
+                    <Preview rows={positionRows(detail, position, undefined)} className="border-0" />
+                  ) : <p className="p-3 text-xs text-muted-foreground">Connect a wallet to see your position.</p>}
+                </CardContent>
+              </Card>
+            </Section>
+            <MarketHistory chainId={chainId} marketId={marketId} tokens={tokens} />
+            <MarketApyAverages chainId={chainId} marketId={marketId} />
+            <Section title="Market parameters">
+              <Card className="py-0">
+                <CardContent className="grid gap-x-6 p-3 sm:grid-cols-2">
+                  <Param label="Loan token" value={market && <AddressLink chainId={chainId} address={market.params.loanToken} label={loan?.symbol ?? undefined} />} />
+                  <Param label="Collateral token" value={market && <AddressLink chainId={chainId} address={market.params.collateralToken} label={collateral?.symbol ?? undefined} />} />
+                  <Param label="Oracle" value={market && <AddressLink chainId={chainId} address={market.params.oracle} />} />
+                  <Param label="Oracle price" value={price == null ? '—' : `${formatPrice(price)} ${loan?.symbol ?? ''} per ${collateral?.symbol ?? ''}`} />
+                  <Param label="IRM" value={market && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <AddressLink chainId={chainId} address={market.params.irm} />
+                      {market.params.irm === adaptiveIrm && <Badge variant="outline" className="h-4 px-1 text-[10px]">AdaptiveCurve</Badge>}
+                    </span>
+                  )} />
+                  <Param label="LLTV" value={market ? fmt.wadPct(market.params.lltv, 1) : '—'} />
+                  <Param label="Market fee" value={market ? fmt.wadPct(market.fee, 1) : '—'} />
+                  <Param label="Market ID" value={<AddressLink chainId={chainId} address={marketId} className="[&_a]:hidden" />} />
+                  <Param label="Last update" value={market ? new Date(Number(market.lastUpdate) * 1000).toLocaleString() : '—'} />
+                </CardContent>
+              </Card>
+            </Section>
+          </TabsContent>
+          <TabsContent value="risk">{market ? <MarketRisk chainId={chainId} marketId={marketId} market={market} tokens={tokens} /> : <Skeleton className="h-64 w-full" />}</TabsContent>
+          <TabsContent value="oracle">{market ? <MarketOracle chainId={chainId} market={market} tokens={tokens} /> : <Skeleton className="h-64 w-full" />}</TabsContent>
+          <TabsContent value="irm">{market ? <MarketIrm chainId={chainId} market={market} /> : <Skeleton className="h-64 w-full" />}</TabsContent>
+        </Tabs>
 
         <div className="lg:sticky lg:top-16">
           {market && position ? <MarketActionPanel detail={detail} chainId={chainId} /> : <Skeleton className="h-96 w-full" />}
@@ -108,13 +120,3 @@ function MarketDetailView({ chainId }: { chainId: number }) {
     </div>
   )
 }
-
-function Param({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-3 border-b border-dashed py-1 last:border-0 sm:[&:nth-last-child(2)]:border-0">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="num truncate text-right">{value ?? '—'}</span>
-    </div>
-  )
-}
-
