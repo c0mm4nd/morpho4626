@@ -1,0 +1,125 @@
+import { ExternalLink, Gift } from 'lucide-react'
+import { useMemo } from 'react'
+import type { Address } from 'viem'
+import { useAccount, useConfig } from 'wagmi'
+import { getBytecode } from 'wagmi/actions'
+import { AddressLink, chainName, Section } from '@/components/data/display'
+import { Badge } from '@/components/ui/badge'
+import { TxSteps } from '@/components/tx/TxSteps'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { fmt, toUsd } from '@/lib/format'
+import { fetchUserRewards, MERKL_DISTRIBUTOR, merklDistributorAbi, type MerklReward } from '@/lib/merkl/api'
+import { useUserRewards } from '@/lib/merkl/hooks'
+import { useTxFlow, type TxStep } from '@/lib/tx/useTxFlow'
+
+const claimable = (r: MerklReward) => (r.amount > r.claimed ? r.amount - r.claimed : 0n)
+
+/** Merkl rewards for an account: claimable and pending per token, with a per-chain claim for the connected wallet. */
+export function MerklRewards({ user }: { user: Address }) {
+  const { address: connected } = useAccount()
+  const rewards = useUserRewards(user)
+  const byChain = useMemo(() => {
+    const groups = new Map<number, MerklReward[]>()
+    for (const r of rewards.data ?? []) {
+      if (claimable(r) === 0n && r.pending === 0n) continue
+      groups.set(r.distributionChainId, [...(groups.get(r.distributionChainId) ?? []), r])
+    }
+    return [...groups.entries()]
+  }, [rewards.data])
+  const canClaim = !!connected && connected.toLowerCase() === user.toLowerCase()
+
+  return (
+    <Section title="Rewards (Merkl)" actions={<a href={`https://app.merkl.xyz/users/${user}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground">merkl.xyz <ExternalLink className="size-3" /></a>}>
+      {rewards.isPending && rewards.fetchStatus !== 'idle' ? <Skeleton className="h-16 w-full" />
+        : rewards.isError ? <Alert><AlertDescription>Could not load Merkl rewards; you may have rewards to claim. Retry later or check merkl.xyz.</AlertDescription></Alert>
+        : byChain.length === 0 ? <p className="rounded-md border bg-card p-3 text-xs text-muted-foreground">No Merkl rewards to claim.</p>
+        : (
+          <div className="space-y-3">
+            {byChain.map(([chainId, list]) => <ChainRewards key={chainId} chainId={chainId} user={user} rewards={list} canClaim={canClaim} />)}
+            {!canClaim && <p className="text-[11px] text-muted-foreground">Connect this address to claim.</p>}
+          </div>
+        )}
+    </Section>
+  )
+}
+
+function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; user: Address; rewards: MerklReward[]; canClaim: boolean }) {
+  const config = useConfig()
+  const flow = useTxFlow(chainId)
+  const ready = rewards.filter((r) => claimable(r) > 0n)
+  const totalUsd = ready.reduce((sum, r) => sum + (toUsd(claimable(r), r.token.decimals, r.token.price ?? undefined) ?? 0), 0)
+
+  // Proofs and cumulative amounts are fetched again right before the claim: a new root may have been
+  // published since the page loaded, and a stale proof would just revert.
+  const steps = (): TxStep[] => [{
+    kind: 'task',
+    label: 'Check the Merkl distributor and fetch fresh proofs',
+    run: async () => {
+      const code = await getBytecode(config, { chainId, address: MERKL_DISTRIBUTOR })
+      if (!code || code === '0x') throw new Error(`The Merkl distributor is not deployed on ${chainName(chainId)}; claim on merkl.xyz.`)
+      const fresh = (await fetchUserRewards(user, [chainId])).filter((r) => r.distributionChainId === chainId && claimable(r) > 0n && r.proofs.length > 0)
+      if (!fresh.length) throw new Error('Nothing left to claim on this chain.')
+      return [{
+        kind: 'call',
+        label: `Claim ${fresh.map((r) => r.token.symbol).join(', ')}`,
+        call: {
+          address: MERKL_DISTRIBUTOR,
+          abi: merklDistributorAbi,
+          functionName: 'claim',
+          // Rewards are always paid to `users[i]`: only ever the connected account itself.
+          args: [fresh.map(() => user), fresh.map((r) => r.token.address), fresh.map((r) => r.amount), fresh.map((r) => r.proofs)],
+        },
+      }]
+    },
+  }]
+
+  return (
+    <div className="overflow-hidden rounded-md border bg-card">
+      <div className="flex items-center justify-between border-b px-3 py-2 text-xs">
+        <span className="font-medium">{chainName(chainId)}</span>
+        <span className="flex items-center gap-2">
+          {ready.length > 0 && <span className="num text-muted-foreground">{fmt.usd(totalUsd)} claimable</span>}
+          {canClaim && ready.length > 0 && (
+            <Button size="sm" className="h-7 text-xs" disabled={flow.running} onClick={() => flow.run(steps(), { successMessage: 'Rewards claimed' })}>
+              <Gift /> {flow.running ? 'Confirm in wallet…' : 'Claim all'}
+            </Button>
+          )}
+        </span>
+      </div>
+      <Table>
+        <TableHeader>
+          <TableRow className="text-[11px]">
+            <TableHead className="h-7 px-3">Token</TableHead>
+            <TableHead className="h-7 px-3 text-right">Claimable</TableHead>
+            <TableHead className="h-7 px-3 text-right">Pending</TableHead>
+            <TableHead className="h-7 px-3 text-right">Claimed</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody className="num text-xs">
+          {rewards.map((r) => (
+            <TableRow key={r.token.address}>
+              <TableCell className="px-3">
+                {/* Several contracts can share a symbol (Merkl wrappers): always show which one this is. */}
+                <span className="flex items-center gap-1.5">
+                  <span className="font-sans">{r.token.symbol}</span>
+                  {r.token.underlyingTokenId && <Badge variant="outline" className="h-4 px-1 text-[10px]" title="Merkl wrapper token (a different contract with the same symbol): claiming pays out the underlying token">wrapper</Badge>}
+                  <AddressLink chainId={chainId} address={r.token.address} />
+                </span>
+              </TableCell>
+              <TableCell className="px-3 text-right">
+                {fmt.amount(claimable(r), r.token.decimals)}
+                <span className="ml-1 text-muted-foreground">{fmt.usd(toUsd(claimable(r), r.token.decimals, r.token.price ?? undefined))}</span>
+              </TableCell>
+              <TableCell className="px-3 text-right text-muted-foreground" title="Earned, claimable after the next Merkl root update">{fmt.amount(r.pending, r.token.decimals)}</TableCell>
+              <TableCell className="px-3 text-right text-muted-foreground">{fmt.amount(r.claimed, r.token.decimals)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {flow.steps.length > 0 && <div className="border-t px-3 py-2"><TxSteps steps={flow.steps} chainId={chainId} /></div>}
+    </div>
+  )
+}

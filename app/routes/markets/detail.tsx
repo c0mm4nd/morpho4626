@@ -1,4 +1,6 @@
 import { getChainAddresses } from '@morpho-org/blue-sdk'
+import { RewardBadge, RewardList } from '@/components/rewards/RewardBadge'
+import { useMerklRewards } from '@/lib/merkl/hooks'
 import { useParams } from 'react-router'
 import { UnsupportedChain } from '@/components/layout/UnsupportedChain'
 import { isSupportedChain } from '@/lib/wagmi'
@@ -28,6 +30,11 @@ function MarketDetailView({ chainId }: { chainId: number }) {
   const detail = useMarketDetail(chainId, marketId)
   const { market, position, loan, collateral, loanPrice } = detail
   const tokens = { loan, collateral, loanPrice, collateralPrice: detail.collateralPrice }
+  const merkl = useMerklRewards()
+  const supplyRewards = merkl.market(chainId, marketId, 'supply')
+  const borrowCampaigns = [...merkl.market(chainId, marketId, 'borrow').campaigns, ...merkl.market(chainId, marketId, 'collateral').campaigns]
+  const borrowRewards = { campaigns: borrowCampaigns, apr: borrowCampaigns.reduce((s, c) => s + c.apr, 0), openApr: borrowCampaigns.filter((c) => !c.restricted).reduce((s, c) => s + c.apr, 0) }
+  const allCampaigns = [...supplyRewards.campaigns, ...borrowCampaigns]
 
   if (detail.error) {
     return <Alert variant="destructive"><AlertDescription>Could not load market {marketId}: {detail.error.message}</AlertDescription></Alert>
@@ -65,8 +72,8 @@ function MarketDetailView({ chainId }: { chainId: number }) {
           <Stat label="Total borrow" value={usd(market.totalBorrowAssets)} sub={amount(market.totalBorrowAssets)} />
           <Stat label="Liquidity" value={usd(market.liquidity)} sub={amount(market.liquidity)} />
           <Stat label="Utilization" value={<Utilization value={market.utilization} />} />
-          <Stat label="Supply APY" value={<Apy value={market.supplyApy} className="text-success" />} hint="Instantaneous rate, compounded, net of market fee" />
-          <Stat label="Borrow APY" value={<Apy value={market.borrowApy} />} hint={market.params.irm === zeroAddress ? 'No interest rate model (idle market: no borrowing)' : 'Instantaneous rate from the market IRM, compounded'} />
+          <Stat label="Supply APY" value={<Apy value={market.supplyApy} className="text-success" />} sub={<RewardBadge rewards={supplyRewards} className="-ml-1" />} hint="Instantaneous rate, compounded, net of market fee" />
+          <Stat label="Borrow APY" value={<Apy value={market.borrowApy} />} sub={<RewardBadge rewards={borrowRewards} className="-ml-1" />} hint={market.params.irm === zeroAddress ? 'No interest rate model (idle market: no borrowing)' : 'Instantaneous rate from the market IRM, compounded'} />
         </StatGrid>
       )}
 
@@ -87,6 +94,11 @@ function MarketDetailView({ chainId }: { chainId: number }) {
                 </CardContent>
               </Card>
             </Section>
+            {allCampaigns.length > 0 && (
+              <Section title="Rewards (Merkl)">
+                <Card className="py-0"><CardContent className="p-3 text-xs"><RewardList campaigns={allCampaigns} /></CardContent></Card>
+              </Section>
+            )}
             <MarketHistory chainId={chainId} marketId={marketId} tokens={tokens} tokenFailed={detail.loanTokenFailed} onRetryToken={detail.retryTokens} idle={market?.params.collateralToken === zeroAddress} />
             <MarketApyAverages chainId={chainId} marketId={marketId} />
             <Section title="Market parameters">

@@ -1,4 +1,5 @@
 import { Eye } from 'lucide-react'
+import { MerklRewards } from '@/components/rewards/MerklRewards'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { isAddress, zeroAddress, type Address } from 'viem'
@@ -177,6 +178,7 @@ export function Dashboard() {
           onRowClick={(row) => navigate(`/vaults/${row.chainId}/${row.vault}`)}
         />
       </Section>
+      <MerklRewards user={user} />
     </div>
   )
 }
