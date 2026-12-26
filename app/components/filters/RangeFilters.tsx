@@ -105,15 +105,41 @@ export function RangeFilters({ fields, values, onChange }: {
   )
 }
 
+/**
+ * Drops min/max pairs that cannot both hold (a hand-edited `?minUtil=0.9&maxUtil=0.2`): they are reported
+ * as `ignored` for the chips instead of silently emptying the list.
+ */
+export function sanitizeRanges<K extends string>(fields: RangeField[], values: Record<K, number | undefined>) {
+  const out: Record<string, number | undefined> = { ...values }
+  const ignored = new Set<string>()
+  for (const min of fields.filter((f) => f.bound === 'min')) {
+    const max = fields.find((f) => f.bound === 'max' && f.label === min.label)
+    const lo = values[min.key as K]
+    const hi = max ? values[max.key as K] : undefined
+    if (max && lo != null && hi != null && lo > hi) {
+      out[min.key] = undefined
+      out[max.key] = undefined
+      ignored.add(min.key).add(max.key)
+    }
+  }
+  return { values: out as Record<K, number | undefined>, ignored }
+}
+
 /** One removable chip per active range threshold. */
-export function RangeChips({ fields, values, onRemove }: { fields: RangeField[]; values: Record<string, number | undefined>; onRemove: (key: string) => void }) {
+export function RangeChips({ fields, values, ignored, onRemove }: {
+  fields: RangeField[]
+  values: Record<string, number | undefined>
+  ignored?: Set<string>
+  onRemove: (key: string) => void
+}) {
   const active = fields.filter((f) => values[f.key] != null)
   if (!active.length) return null
   return (
     <div className="flex flex-wrap gap-1.5">
       {active.map((f) => (
-        <Badge key={f.key} variant="secondary" className="h-6 gap-1 pr-1 text-[11px] font-normal">
-          {describeRange(f, values[f.key]!)}
+        <Badge key={f.key} variant="secondary" className={cn('h-6 gap-1 pr-1 text-[11px] font-normal', ignored?.has(f.key) && 'text-destructive')}
+          title={ignored?.has(f.key) ? 'Minimum is above maximum, so this pair is ignored' : undefined}>
+          <span className={cn(ignored?.has(f.key) && 'line-through')}>{describeRange(f, values[f.key]!)}</span>
           <button type="button" aria-label={`Remove ${f.label} filter`} onClick={() => onRemove(f.key)} className="rounded-sm p-0.5 hover:bg-background"><X className="size-3" /></button>
         </Badge>
       ))}

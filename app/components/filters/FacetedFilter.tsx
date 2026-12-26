@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator'
+import { chainKey } from '@/lib/morpho-api/onchain'
 import { cn } from '@/lib/utils'
 
 /** `stale`: selected (e.g. from the URL or another network) but absent from the current rows. */
@@ -118,4 +119,17 @@ export function facetOptions<T>(
 export function ResetFilters({ active, onReset }: { active: boolean; onReset: () => void }) {
   if (!active) return null
   return <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={onReset}>Reset <X /></Button>
+}
+
+/**
+ * Token facet values are `chainId:address`: the same address on two chains is two different tokens. Plain
+ * addresses (older links) are qualified with the chain when the scope is a single chain, else match on any.
+ */
+export function qualifyTokens(list: string[], chainIds: number[]) {
+  return list.map((v) => (v.includes(':') || chainIds.length !== 1 ? v : chainKey(chainIds[0]!, v)))
+}
+
+export function inTokenList(list: string[], chainId: number, address: string) {
+  const qualified = chainKey(chainId, address)
+  return list.length === 0 || list.some((v) => (v.includes(':') ? v.toLowerCase() === qualified : v.toLowerCase() === address.toLowerCase()))
 }

@@ -1,5 +1,5 @@
 import { Market, MarketParams, type MarketId } from '@morpho-org/blue-sdk'
-import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { useQueries, useQueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import type { Address, Hex } from 'viem'
 import {
@@ -133,7 +133,10 @@ export function useTokenPricesMulti(tokens: (ChainToken | undefined)[]) {
   const unique = [...new Map(tokens.filter((t): t is ChainToken => !!t?.address).map((t) => [chainKey(t.chainId, t.address), t])).values()]
     .sort((a, b) => chainKey(a.chainId, a.address).localeCompare(chainKey(b.chainId, b.address)))
   const keys = unique.map((t) => chainKey(t.chainId, t.address))
-  const combine = useCallback(combineByAddress<number | null>(keys as Address[]), [keys.join()])
+  const combine = useCallback((results: UseQueryResult<number | null>[]) => Object.assign(combineByAddress<number | null>(keys as Address[])(results), {
+    /** Every price request has finished (succeeded, 404'd or failed). */
+    settled: results.every((r) => !r.isPending),
+  }), [keys.join()])
   return useQueries({
     queries: unique.map(({ chainId, address }) => ({
       queryKey: ['morpho-api', 'price', chainId, key(address)],
@@ -142,7 +145,7 @@ export function useTokenPricesMulti(tokens: (ChainToken | undefined)[]) {
       retry: 1,
     })),
     combine,
-  }) as Map<string, number>
+  }) as Map<string, number> & { settled: boolean }
 }
 
 export const lookup = <T,>(map: Map<string, T>, address: string | undefined) => (address ? map.get(key(address)) : undefined)
@@ -191,11 +194,17 @@ export function useVaultApys(vaults: Pick<ApiVault, 'address' | 'version' | 'cha
   const list = vaults ?? []
   const combine = useCallback((results: UseQueryResult<number | null>[]) => {
     const byKey = new Map<string, number | null>()
-    results.forEach((result, index) => result.isSuccess && byKey.set(chainKey(list[index]!.chainId, list[index]!.address), result.data))
-    return { byKey, loaded: results.filter((r) => !r.isPending).length }
+    const failed = new Set<string>()
+    results.forEach((result, index) => {
+      const k = chainKey(list[index]!.chainId, list[index]!.address)
+      if (result.isSuccess) byKey.set(k, result.data)
+      else if (result.isError) failed.add(k)
+    })
+    return { byKey, failed, loaded: results.filter((r) => !r.isPending).length }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vaults])
-  return useQueries({
+  const client = useQueryClient()
+  const result = useQueries({
     queries: list.map((vault) => ({
       queryKey: ['morpho-api', 'vault-apy', vault.chainId, vault.address],
       queryFn: ({ signal }: { signal: AbortSignal }) => fetchVaultApy(vault.version, vault.chainId, vault.address, 'one_day', signal),
@@ -204,6 +213,8 @@ export function useVaultApys(vaults: Pick<ApiVault, 'address' | 'version' | 'cha
     })),
     combine,
   })
+  const retry = useCallback(() => void client.refetchQueries({ queryKey: ['morpho-api', 'vault-apy'], type: 'active', predicate: (q) => q.state.status === 'error' }), [client])
+  return { ...result, retry }
 }
 
 export function useVaultAllocations(version: VaultVersion | undefined, chainId: number, vault: Address | undefined) {

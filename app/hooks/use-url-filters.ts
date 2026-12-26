@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
 /**
@@ -39,8 +39,13 @@ export function useUrlFilters<K extends string>(keys: {
 
   const sticky = useMemo(() => new Set<string>(keys.sticky ?? []), [keys.sticky])
   const resettable = useMemo(() => all.filter((k) => !sticky.has(k)), [all, sticky])
-  const reset = useCallback(() => update(Object.fromEntries(resettable.map((k) => [k, undefined])) as Partial<Record<K, undefined>>), [resettable, update])
+  // Bumped on reset so inputs holding unsent local state (a debounced search box) can remount with it.
+  const [epoch, setEpoch] = useState(0)
+  const reset = useCallback(() => {
+    setEpoch((e) => e + 1)
+    update(Object.fromEntries(resettable.map((k) => [k, undefined])) as Partial<Record<K, undefined>>)
+  }, [resettable, update])
   const active = resettable.some((k) => params.has(k))
 
-  return { lists, numbers, flags, text, update, reset, active, key: all.map((k) => `${k}=${params.get(k) ?? ''}`).join('&') }
+  return { lists, numbers, flags, text, update, reset, active, epoch, key: all.map((k) => `${k}=${params.get(k) ?? ''}`).join('&') }
 }

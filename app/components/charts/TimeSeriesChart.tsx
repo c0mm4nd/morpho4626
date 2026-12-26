@@ -81,15 +81,27 @@ export function stepDecimals(step: number) {
   const exponent = Math.floor(Math.log10(step) + 1e-12)
   const mantissa = Number((step / 10 ** exponent).toPrecision(4))
   const mantissaDecimals = (String(mantissa).split('.')[1] ?? '').length
-  return Math.min(20, Math.max(0, mantissaDecimals - exponent))
+  return Math.max(0, mantissaDecimals - exponent)
 }
 
 const tickStep = (ticks: number[]) => (ticks.length > 1 ? Math.abs(ticks[1]! - ticks[0]!) : 0)
 
+/**
+ * One tick label in display units. Precision comes from the step; past 10 decimals (APYs of 1e-20 and below)
+ * fixed notation stops being readable, so switch to scientific with enough significant digits for the step.
+ */
+export function tickLabel(value: number, step: number) {
+  const digits = stepDecimals(step)
+  if (digits <= 10) return value.toFixed(digits)
+  if (value === 0) return '0'
+  const significant = Math.floor(Math.log10(Math.abs(value)) + 1e-12) + digits + 1
+  return value.toExponential(Math.min(20, Math.max(0, significant - 1)))
+}
+
 /** Percentage tick labels whose decimals follow the tick step. */
 export function percentAxis(ticks: number[]) {
-  const digits = stepDecimals(tickStep(ticks) * 100)
-  return (v: number) => `${(v * 100).toFixed(digits)}%`
+  const step = tickStep(ticks) * 100
+  return (v: number) => `${tickLabel(v * 100, step)}%`
 }
 
 const units = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const
@@ -97,8 +109,8 @@ const units = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const
 export function amountAxis(ticks: number[]) {
   const top = Math.max(0, ...ticks.map(Math.abs))
   const [scale, suffix] = units.find(([u]) => top >= u) ?? [1, '']
-  const digits = stepDecimals(tickStep(ticks) / scale)
-  return (v: number) => (v === 0 ? '0' : `${(v / scale).toFixed(digits)}${suffix}`)
+  const step = tickStep(ticks) / scale
+  return (v: number) => (v === 0 ? '0' : `${tickLabel(v / scale, step)}${suffix}`)
 }
 
 /** [min, max] over the given keys (finite values only). */

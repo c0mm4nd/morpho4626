@@ -1,8 +1,11 @@
 import { getChainAddresses, Market, type MarketId } from '@morpho-org/blue-sdk'
 import { adaptiveCurveIrmAbi, blueAbi } from '@morpho-org/blue-sdk-viem'
-import { useMemo } from 'react'
+import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useMemo } from 'react'
 import { erc20Abi, erc4626Abi, type Address } from 'viem'
-import { useReadContracts } from 'wagmi'
+import { useConfig } from 'wagmi'
+import { readContracts } from 'wagmi/actions'
+import { hashFn } from 'wagmi/query'
 import { toMarketParams } from './hooks'
 import type { ApiMarket, ApiToken } from './rest'
 
@@ -19,26 +22,77 @@ function chainAddresses(chainId: number) {
 /** `chainId:lowercase-address` — the key every multi-chain map in the data layer uses. */
 export const chainKey = (chainId: number, address: string) => `${chainId}:${address.toLowerCase()}`
 
+type ChainCall = { chainId: number; address: Address; abi: readonly unknown[]; functionName: string; args?: readonly unknown[] }
+type CallResult = { status: 'success'; result: unknown } | { status: 'failure'; error: Error }
+
+/**
+ * Multicall per chain as independent queries, so a slow or failing chain never holds back the others.
+ * Results come back aligned with `calls` (undefined while that chain is still loading). A batch in which
+ * every call failed is an RPC outage, not reverts: it throws so react-query retries and does not cache it.
+ */
+export function useChainReads(calls: ChainCall[], staleTime: number) {
+  const config = useConfig()
+  const groups = useMemo(() => {
+    const byChain = new Map<number, number[]>()
+    calls.forEach((call, index) => byChain.set(call.chainId, [...(byChain.get(call.chainId) ?? []), index]))
+    return [...byChain.entries()].map(([chainId, indices]) => ({ chainId, indices }))
+  }, [calls])
+  const combine = useCallback((results: { data?: CallResult[]; isPending: boolean; isError: boolean; isFetching: boolean }[]) => {
+    const data: (CallResult | undefined)[] = new Array(calls.length)
+    results.forEach((result, g) => groups[g]?.indices.forEach((index, i) => { data[index] = result.data?.[i] }))
+    return {
+      data,
+      isLoading: results.some((r) => r.isPending),
+      /** Chains whose reads failed outright (after retries) and have nothing cached. */
+      failedChains: groups.filter((_, g) => results[g]?.isError && !results[g]?.data).map((group) => group.chainId),
+      pendingChains: groups.filter((_, g) => results[g]?.isPending).map((group) => group.chainId),
+    }
+  }, [calls, groups])
+  const queries = useQueries({
+    queries: groups.map(({ chainId, indices }) => ({
+      queryKey: ['chain-reads', chainId, indices.map((i) => {
+        const { abi: _abi, ...call } = calls[i]!
+        return call
+      })],
+      queryKeyHashFn: hashFn,
+      queryFn: async () => {
+        const results = await readContracts(config, { contracts: indices.map((i) => calls[i]!) as never, allowFailure: true }) as CallResult[]
+        if (results.length > 0 && results.every((r) => r.status === 'failure')) throw results[0]!.status === 'failure' ? results[0]!.error : new Error('RPC failed')
+        return results
+      },
+      staleTime,
+      retry: 2,
+    })),
+    combine,
+  })
+  const client = useQueryClient()
+  const retry = useCallback((chainIds?: number[]) => {
+    for (const { chainId } of groups) {
+      if (!chainIds || chainIds.includes(chainId)) void client.refetchQueries({ queryKey: ['chain-reads', chainId] })
+    }
+  }, [client, groups])
+  return { ...queries, retry }
+}
+
 /**
  * Live market state for many markets (any mix of chains). wagmi groups contracts by `chainId` and batches
  * each group into that chain's Multicall3, so one hook covers every chain.
  */
 export function useOnchainMarketsMulti(markets: ApiMarket[] | undefined) {
   const list = useMemo(() => (markets ?? []).filter((m) => chainAddresses(m.chain_id)), [markets])
-  const contracts = list.flatMap((market) => {
+  const calls = useMemo(() => list.flatMap((market) => {
     const addresses = chainAddresses(market.chain_id)!
     return [
-      { address: addresses.morpho, abi: blueAbi, functionName: 'market', args: [market.market_id], chainId: market.chain_id } as const,
-      { address: addresses.adaptiveCurveIrm, abi: adaptiveCurveIrmAbi, functionName: 'rateAtTarget', args: [market.market_id], chainId: market.chain_id } as const,
+      { address: addresses.morpho, abi: blueAbi, functionName: 'market', args: [market.market_id], chainId: market.chain_id },
+      { address: addresses.adaptiveCurveIrm, abi: adaptiveCurveIrmAbi, functionName: 'rateAtTarget', args: [market.market_id], chainId: market.chain_id },
     ]
-  })
-  const query = useReadContracts({ contracts, query: { enabled: contracts.length > 0, staleTime: minute } })
+  }), [list])
+  const reads = useChainReads(calls, minute)
   const byKey = useMemo(() => {
     const result = new Map<string, Market>()
-    if (!query.data) return result
     list.forEach((api, index) => {
-      const state = query.data[index * 2]
-      const rate = query.data[index * 2 + 1]
+      const state = reads.data[index * 2]
+      const rate = reads.data[index * 2 + 1]
       if (state?.status !== 'success') return
       const [totalSupplyAssets, totalSupplyShares, totalBorrowAssets, totalBorrowShares, lastUpdate, fee] = state.result as readonly bigint[]
       result.set(chainKey(api.chain_id, api.market_id), new Market({
@@ -53,9 +107,15 @@ export function useOnchainMarketsMulti(markets: ApiMarket[] | undefined) {
       }))
     })
     return result
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query.data, list])
-  return { byKey, isLoading: query.isLoading, error: query.error, refetch: query.refetch }
+  }, [reads.data, list])
+  return {
+    byKey,
+    isLoading: reads.isLoading,
+    error: reads.failedChains.length && reads.failedChains.length === new Set(list.map((m) => m.chain_id)).size ? new Error('On-chain reads failed') : null,
+    failedChains: reads.failedChains,
+    pendingChains: reads.pendingChains,
+    retry: reads.retry,
+  }
 }
 
 /** Single-chain view keyed by market id (detail pages, vault allocations). */
@@ -68,7 +128,7 @@ export function useOnchainMarkets(chainId: number, markets: ApiMarket[] | undefi
     })
     return result
   }, [multi.byKey, chainId])
-  return { byId, isLoading: multi.isLoading, error: multi.error, refetch: multi.refetch }
+  return { byId, isLoading: multi.isLoading, error: multi.error, refetch: () => multi.retry() }
 }
 
 export type TokenMeta = Pick<ApiToken, 'address' | 'symbol' | 'decimals' | 'logo_uri'>
@@ -80,31 +140,38 @@ const logoFor = (symbol: string | undefined) =>
 export type TokenMap = Map<string, TokenMeta> & {
   /** Keys whose `decimals()` read failed (or whose whole batch failed): settled, will not appear by waiting. */
   failed: Set<string>
+  /** Chains whose token reads failed outright. */
+  failedChains: number[]
   refetch: () => void
 }
 
 /** ERC20 symbol/decimals for tokens on any chains, keyed by `chainKey`. Logos from Morpho's CDN. */
 export function useOnchainTokensMulti(tokens: (ChainToken | undefined)[]) {
-  const unique = [...new Map(tokens.filter((t): t is ChainToken => !!t?.address).map((t) => [chainKey(t.chainId, t.address), t])).values()]
-  const contracts = unique.flatMap(({ chainId, address }) => [
-    { address, abi: erc20Abi, functionName: 'symbol', chainId } as const,
-    { address, abi: erc20Abi, functionName: 'decimals', chainId } as const,
-  ])
-  const query = useReadContracts({ contracts, query: { enabled: unique.length > 0, staleTime: Infinity } })
-  const { refetch } = query
+  const signature = tokens.map((t) => (t?.address ? chainKey(t.chainId, t.address) : '')).join()
+  const unique = useMemo(
+    () => [...new Map(tokens.filter((t): t is ChainToken => !!t?.address).map((t) => [chainKey(t.chainId, t.address), t])).values()],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [signature],
+  )
+  const calls = useMemo(() => unique.flatMap(({ chainId, address }) => [
+    { address, abi: erc20Abi, functionName: 'symbol', chainId },
+    { address, abi: erc20Abi, functionName: 'decimals', chainId },
+  ]), [unique])
+  const reads = useChainReads(calls, Infinity)
+  const { retry } = reads
   return useMemo(() => {
-    const byKey = Object.assign(new Map<string, TokenMeta>(), { failed: new Set<string>(), refetch: () => void refetch() }) as TokenMap
+    const failedChains = new Set(reads.failedChains)
+    const byKey = Object.assign(new Map<string, TokenMeta>(), { failed: new Set<string>(), failedChains: reads.failedChains, refetch: () => retry() }) as TokenMap
     unique.forEach(({ chainId, address }, index) => {
-      const symbol = query.data?.[index * 2]
-      const decimals = query.data?.[index * 2 + 1]
-      if (decimals?.status === 'failure' || (!query.data && query.isError)) byKey.failed.add(chainKey(chainId, address))
+      const symbol = reads.data[index * 2]
+      const decimals = reads.data[index * 2 + 1]
+      if (decimals?.status === 'failure' || failedChains.has(chainId)) byKey.failed.add(chainKey(chainId, address))
       if (decimals?.status !== 'success') return
       const sym = symbol?.status === 'success' ? String(symbol.result) : undefined
       byKey.set(chainKey(chainId, address), { address, symbol: sym ?? null, decimals: Number(decimals.result), logo_uri: logoFor(sym) })
     })
     return byKey
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query.data, query.isError, refetch, unique.map((t) => chainKey(t.chainId, t.address)).join()])
+  }, [reads.data, reads.failedChains, retry, unique])
 }
 
 /** Single-chain view keyed by lowercase address. */
@@ -112,7 +179,7 @@ export function useOnchainTokens(chainId: number, tokens: (Address | undefined)[
   const multi = useOnchainTokensMulti(tokens.map((address) => (address ? { chainId, address } : undefined)))
   return useMemo(() => {
     const strip = (key: string) => key.slice(key.indexOf(':') + 1)
-    const byAddress = Object.assign(new Map<string, TokenMeta>(), { failed: new Set([...multi.failed].map(strip)), refetch: multi.refetch }) as TokenMap
+    const byAddress = Object.assign(new Map<string, TokenMeta>(), { failed: new Set([...multi.failed].map(strip)), failedChains: multi.failedChains, refetch: multi.refetch }) as TokenMap
     multi.forEach((token, key) => byAddress.set(strip(key), token))
     return byAddress
   }, [multi])
@@ -120,15 +187,19 @@ export function useOnchainTokens(chainId: number, tokens: (Address | undefined)[
 
 /** ERC-4626 totalAssets for vaults on any chains, keyed by `chainKey`. */
 export function useOnchainVaultAssetsMulti(vaults: ChainToken[]) {
-  const contracts = vaults.map(({ chainId, address }) => ({ address, abi: erc4626Abi, functionName: 'totalAssets', chainId } as const))
-  const query = useReadContracts({ contracts, query: { enabled: vaults.length > 0, staleTime: minute } })
+  const signature = vaults.map((v) => chainKey(v.chainId, v.address)).join()
+  const calls = useMemo(
+    () => vaults.map(({ chainId, address }) => ({ address, abi: erc4626Abi, functionName: 'totalAssets', chainId })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [signature],
+  )
+  const reads = useChainReads(calls, minute)
   return useMemo(() => {
     const byKey = new Map<string, bigint>()
-    vaults.forEach(({ chainId, address }, index) => {
-      const result = query.data?.[index]
+    calls.forEach(({ chainId, address }, index) => {
+      const result = reads.data[index]
       if (result?.status === 'success') byKey.set(chainKey(chainId, address), result.result as bigint)
     })
-    return { byKey, isLoading: query.isLoading }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query.data, vaults.map((v) => chainKey(v.chainId, v.address)).join()])
+    return { byKey, isLoading: reads.isLoading, failedChains: reads.failedChains, pendingChains: reads.pendingChains, retry: reads.retry }
+  }, [reads.data, reads.isLoading, reads.failedChains, reads.pendingChains, reads.retry, calls])
 }

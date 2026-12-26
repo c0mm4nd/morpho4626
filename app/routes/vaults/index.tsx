@@ -1,13 +1,13 @@
-import { useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router'
 import { formatUnits, zeroAddress } from 'viem'
 import { useAccount, useChainId } from 'wagmi'
 import { Apy, chainName, PageHeader, TokenIcon, TokenLabel, VersionBadge } from '@/components/data/display'
 import { columnsFor, DataTable, type Columns } from '@/components/data/DataTable'
-import { facetOptions, FacetedFilter, ResetFilters } from '@/components/filters/FacetedFilter'
-import { ListToolbar, SearchInput } from '@/components/filters/ListToolbar'
+import { facetOptions, FacetedFilter, inTokenList, qualifyTokens, ResetFilters } from '@/components/filters/FacetedFilter'
+import { ChainReadNotice, ListToolbar, SearchInput } from '@/components/filters/ListToolbar'
 import { mineState, MineNotice, MineToggle } from '@/components/filters/MineFilter'
-import { RangeChips, RangeFilters, type RangeField } from '@/components/filters/RangeFilters'
+import { RangeChips, RangeFilters, sanitizeRanges, type RangeField } from '@/components/filters/RangeFilters'
 import { Switch } from '@/components/ui/switch'
 import { useUrlFilters } from '@/hooks/use-url-filters'
 import { useUserPositions } from '@/lib/morpho-api/hooks'
@@ -97,7 +97,13 @@ export function Vaults() {
   const filters = useUrlFilters<FilterKey>(filterKeys)
   const chainIds = useMemo(() => resolveNetwork(filters.text.network, chainId), [filters.text.network, chainId])
   const allChains = chainIds.length > 1
-  const { rows, isLoading, error, partialError, apyLoaded, total } = useVaultRows(chainIds)
+  const { lists: rawLists, numbers: rawNumbers, flags, text } = filters
+  // Only vaults the list can show get an APY request; everything once small vaults or an APY bound are in play.
+  const apyFor = useCallback(
+    (vault: { tvlUsd: number | null }) => flags.small || flags.mine || rawNumbers.minApy != null || vault.tvlUsd == null || vault.tvlUsd >= SMALL_VAULT_USD,
+    [flags.small, flags.mine, rawNumbers.minApy],
+  )
+  const { rows, isLoading, error, partialError, apyLoaded, apyTotal, apyFailed, failedChains, retry } = useVaultRows(chainIds, apyFor)
   const { vaults: positions } = useUserPositions(address)
   const mine = useMemo(() => new Set((positions.data ?? [])
     .filter((p) => p.shares > 0n)
@@ -105,7 +111,8 @@ export function Vaults() {
   const tableColumns = useMemo(() => (allChains ? [columns[0]!, chainColumn, ...columns.slice(1)] : columns), [allChains])
 
 
-  const { lists, numbers, flags, text } = filters
+  const lists = useMemo(() => ({ ...rawLists, asset: qualifyTokens(rawLists.asset, chainIds) }), [rawLists, chainIds])
+  const { values: numbers, ignored } = useMemo(() => sanitizeRanges(rangeFields, rawNumbers), [rawNumbers])
   const mineMode = mineState(flags.mine, address, positions)
   // Without a wallet the flag is ignored (with a notice) rather than silently emptying the list.
   const byMine = mineMode !== 'off' && mineMode !== 'disconnected'
@@ -117,7 +124,7 @@ export function Vaults() {
     const atMost = (value: number | null | undefined, max: number | undefined) => max == null || (value != null && value <= max)
     return (row: (typeof rows)[number], skip?: string) =>
       (skip === 'chain' || !allChains || inList(lists.chain, String(row.chainId))) &&
-      (skip === 'asset' || inList(lists.asset, row.asset)) &&
+      (skip === 'asset' || inTokenList(lists.asset, row.chainId, row.asset)) &&
       (skip === 'curator' || inList(lists.curator, curatorKey(row))) &&
       (skip === 'version' || inList(lists.version, row.version)) &&
       (!byMine || mine.has(chainKey(row.chainId, row.address))) &&
@@ -130,10 +137,10 @@ export function Vaults() {
   const filtered = useMemo(() => rows.filter((row) => matches(row)), [rows, matches])
   const facets = useMemo(() => ({
     chain: facetOptions(rows, rows.filter((r) => matches(r, 'chain')), (r) => String(r.chainId), (r) => chainName(r.chainId), undefined, lists.chain),
-    asset: facetOptions(rows, rows.filter((r) => matches(r, 'asset')), (r) => r.asset, (r) => r.assetToken?.symbol ?? r.asset.slice(0, 8), (r) => <TokenIcon token={r.assetToken} className="size-4" />, lists.asset),
+    asset: facetOptions(rows, rows.filter((r) => matches(r, 'asset')), (r) => chainKey(r.chainId, r.asset), (r) => `${r.assetToken?.symbol ?? r.asset.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={r.assetToken} className="size-4" />, lists.asset),
     curator: facetOptions(rows, rows.filter((r) => matches(r, 'curator')), curatorKey, (r) => r.curatorInfo?.name ?? (r.curator && r.curator !== zeroAddress ? shortAddress(r.curator) : 'No curator'), (r) => (r.curatorInfo?.image_url ? <img src={r.curatorInfo.image_url} alt="" className="size-4 rounded-full" /> : undefined), lists.curator),
     version: facetOptions(rows, rows.filter((r) => matches(r, 'version')), (r) => r.version, (r) => (r.version === 'v1' ? 'MetaMorpho V1' : 'Vault V2'), undefined, lists.version),
-  }), [rows, matches, lists])
+  }), [rows, matches, lists, allChains])
   // Rows that turning on "Show small" would actually add, given every other active filter.
   const hiddenSmall = flags.small || byMine ? 0 : rows.filter((r) => r.tvlUsd != null && r.tvlUsd < SMALL_VAULT_USD && matches(r, 'small')).length
   const mineCount = useMemo(() => rows.filter((r) => mine.has(chainKey(r.chainId, r.address))).length, [rows, mine])
@@ -144,29 +151,38 @@ export function Vaults() {
       {error && <Alert variant="destructive"><AlertDescription>Could not load vaults: {String(error.message)}</AlertDescription></Alert>}
       {!error && partialError && <Alert><AlertDescription>{partialError}</AlertDescription></Alert>}
       <MineNotice state={mineMode} noun="deposits" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
+      <ChainReadNotice chains={failedChains} onRetry={retry} />
+      {apyFailed > 0 && (
+        <Alert>
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            APY could not be loaded for {apyFailed} vault{apyFailed === 1 ? '' : 's'}{numbers.minApy != null ? ', so the APY filter leaves them out' : ''}.
+            <Button size="sm" variant="outline" className="h-6 text-xs" onClick={retry}>Retry</Button>
+          </AlertDescription>
+        </Alert>
+      )}
       <div className="space-y-2">
-        <ListToolbar status={isLoading ? 'Loading…' : `${filtered.length} of ${rows.length} vaults${apyLoaded < total ? ` · APY ${apyLoaded}/${total}` : ''}`}>
+        <ListToolbar status={isLoading ? 'Loading…' : mineMode === 'loading' ? 'Loading your deposits…' : `${filtered.length} of ${rows.length} vaults${apyLoaded < apyTotal ? ` · APY ${apyLoaded}/${apyTotal}` : ''}`}>
           <NetworkSelect value={text.network} fallback={chainId} onChange={(network) => filters.update({ network, chain: undefined })} />
-          <SearchInput value={text.q} onChange={(q) => filters.update({ q })} placeholder="Vault, curator, asset or address" />
+          <SearchInput key={filters.epoch} value={text.q} onChange={(q) => filters.update({ q })} placeholder="Vault, curator, asset or address" />
           {allChains && <FacetedFilter title="Chain" options={facets.chain} selected={lists.chain} onChange={(chain) => filters.update({ chain })} />}
           <FacetedFilter title="Asset" options={facets.asset} selected={lists.asset} onChange={(asset) => filters.update({ asset })} />
           <FacetedFilter title="Curator" options={facets.curator} selected={lists.curator} onChange={(curator) => filters.update({ curator })} />
           <FacetedFilter title="Version" options={facets.version} selected={lists.version} onChange={(version) => filters.update({ version })} />
-          <RangeFilters fields={rangeFields} values={numbers} onChange={(values) => filters.update(values)} />
+          <RangeFilters fields={rangeFields} values={rawNumbers} onChange={(values) => filters.update(values)} />
           <MineToggle label="My deposits" state={mineMode} connected={!!address} count={mineCount} onChange={(mine) => filters.update({ mine })} />
           <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs" title={`Vaults under $${SMALL_VAULT_USD / 1000}k in deposits`}>
             <Switch checked={flags.small} onCheckedChange={(small) => filters.update({ small })} className="scale-90" /> Show small{hiddenSmall ? ` (+${hiddenSmall})` : ''}
           </label>
           <ResetFilters active={filters.active} onReset={filters.reset} />
         </ListToolbar>
-        <RangeChips fields={rangeFields} values={numbers} onRemove={(key) => filters.update({ [key]: undefined })} />
+        <RangeChips fields={rangeFields} values={rawNumbers} ignored={ignored} onRemove={(key) => filters.update({ [key]: undefined })} />
       </div>
       <DataTable
         columns={tableColumns}
         data={filtered}
         loading={isLoading || mineMode === 'loading'}
         initialSorting={[{ id: 'tvl', desc: true }]}
-        empty={rows.length > 0 ? (
+        empty={mineMode === 'error' ? 'Your deposits could not be loaded.' : rows.length > 0 ? (
           <span className="inline-flex flex-col items-center gap-2">
             <span>No vaults match these filters ({rows.length} {allChains ? 'in total' : 'on this chain'}{hiddenSmall ? `, ${hiddenSmall} small ones hidden` : ''}).</span>
             <span className="flex gap-2">

@@ -42,4 +42,11 @@ describe('explicit ticks with step-based precision', () => {
     expect(unique(l)).toBe(true)
     expect(l.at(-1)).toBe('0.00000008%')
   })
+  it('switches to scientific notation for extreme values (round 17)', () => {
+    const l = labels(2e-26, 6.2e-25, percentAxis)
+    expect(unique(l)).toBe(true)
+    expect(l[0]).toBe('0%')
+    expect(l.at(-1)).toBe('8e-23%')
+    expect(labels(0, 8e-10, percentAxis).at(-1)).toBe('0.00000008%')
+  })
 })

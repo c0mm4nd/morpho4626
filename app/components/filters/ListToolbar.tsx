@@ -1,6 +1,9 @@
 import { Search } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { chainName } from '@/components/data/display'
 
 /**
  * Controlled by local state so fast typing never loses keystrokes to a router update; the URL follows
@@ -41,5 +44,18 @@ export function ListToolbar({ children, status }: { children: ReactNode; status?
       {children}
       <div className="ml-auto text-xs text-muted-foreground num">{status}</div>
     </div>
+  )
+}
+
+/** On-chain reads for some chains failed: their rows lack sizes/rates, so say which and offer a retry. */
+export function ChainReadNotice({ chains, onRetry }: { chains: number[]; onRetry: () => void }) {
+  if (!chains.length) return null
+  return (
+    <Alert>
+      <AlertDescription className="flex flex-wrap items-center gap-2">
+        Could not read on-chain data on {chains.map(chainName).join(', ')}. Those rows show no size or rate and are not hidden as small.
+        <Button size="sm" variant="outline" className="h-6 text-xs" onClick={onRetry}>Retry</Button>
+      </AlertDescription>
+    </Alert>
   )
 }
