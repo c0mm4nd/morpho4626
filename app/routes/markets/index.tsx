@@ -1,3 +1,5 @@
+import { PositionNotices } from '@/components/protocols/OtherPositions'
+import { useOtherPositions } from '@/lib/protocols/positions'
 import { useMemo } from 'react'
 import { useNavigate } from 'react-router'
 import { useAccount, useChainId } from 'wagmi'
@@ -142,9 +144,11 @@ export function Markets() {
   const { rows, isLoading, loadingProtocols, settling, failed, partial, incomplete, retry, retryMorpho, rewardsError } = useLendingRows(chainIds)
   const error = failed.length === protocolIds.length ? failed[0]!.error : null
   const { blue: positions } = useUserPositions(address)
-  const mine = useMemo(() => new Set((positions.data ?? [])
+  const other = useOtherPositions(address, chainIds, 'markets')
+  const mine = new Set((positions.data ?? [])
     .filter((p) => p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n)
-    .map((p) => `morpho:${chainKey(p.chain_id, p.market_id)}`)), [positions.data])
+    .map((p) => `morpho:${chainKey(p.chain_id, p.market_id)}`))
+  other.marketKeys.forEach((key) => mine.add(key))
   const tableColumns = useMemo(() => (allChains ? [columns[0]!, columns[1]!, chainColumn, ...columns.slice(2)] : columns), [allChains])
 
 
@@ -195,12 +199,13 @@ export function Markets() {
     <div className="space-y-4">
       <PageHeader title="Markets" description={`Lending markets on Morpho, Aave, Spark, Lista, Fluid and Euler on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Morpho markets can be used directly; the others are read-only for now.`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load markets: {String(error.message)}</AlertDescription></Alert>}
+      {byMine && <PositionNotices positions={other} />}
       <MineNotice state={mineMode} noun="positions" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />
       {rewardsError && <p className="text-[11px] text-muted-foreground">Merkl rewards are unavailable right now, so reward APRs are not shown.</p>}
       <ChainReadNotice incomplete={incomplete} noun="Morpho market" onRetry={retryMorpho} />
       {partial.map((p) => (
         <p key={p.protocol} className="text-[11px] text-muted-foreground">
-          {protocols[p.protocol].name} is unavailable on {p.chainIds.map(chainName).join(', ')} right now; its markets there are missing.{' '}
+          {protocols[p.protocol].name} market data is incomplete on {p.chainIds.map(chainName).join(', ')}.{' '}
           <button type="button" className="underline" onClick={() => retry(p.protocol, p.chainIds)}>Retry</button>
         </p>
       ))}
@@ -213,7 +218,7 @@ export function Markets() {
         </Alert>
       )}
       <div className="space-y-2">
-        <ListToolbar status={isLoading ? 'Loading…' : mineMode === 'loading' ? 'Loading your positions…' : mineMode === 'error' ? 'Your positions could not be loaded' : `${filtered.length} of ${rows.length} markets${loadingProtocols.length ? ` · loading ${loadingProtocols.map((p) => protocols[p].name).join(', ')}…` : settling ? ' · loading on-chain data…' : ''}`}>
+        <ListToolbar status={isLoading ? 'Loading…' : byMine && (other.pending || positions.isPending) ? 'Loading your positions…' : mineMode === 'error' ? 'Morpho positions unavailable · partial results' : `${filtered.length} of ${rows.length} markets${loadingProtocols.length ? ` · loading ${loadingProtocols.map((p) => protocols[p].name).join(', ')}…` : settling ? ' · loading on-chain data…' : ''}`}>
           <NetworkSelect value={text.network} fallback={chainId} onChange={(network) => filters.update({ network, chain: undefined })} />
           <SearchInput key={filters.epoch} value={text.q} onChange={(q) => filters.update({ q })} placeholder="Symbol, market id or token address" />
           <FacetedFilter title="Protocol" options={facets.protocol} selected={lists.protocol} onChange={(protocol) => filters.update({ protocol })} />
@@ -222,7 +227,7 @@ export function Markets() {
           <FacetedFilter title="Loan asset" options={facets.loan} selected={lists.loan} onChange={(loan) => filters.update({ loan })} />
           <FacetedFilter title="LLTV" options={facets.lltv} selected={lists.lltv} onChange={(lltv) => filters.update({ lltv })} />
           <RangeFilters fields={rangeFields} values={rawNumbers} onChange={(values) => filters.update(values)} />
-          <MineToggle label="My positions" state={mineMode} connected={!!address} count={mineCount} partial={!!address && positions.isError} onChange={(mine) => filters.update({ mine })} />
+          <MineToggle label="My positions" state={mineMode} connected={!!address} count={mineCount} partial={!!address && (other.issues.length > 0 || partial.length > 0 || failed.length > 0 || positions.isError)} pending={other.pending || positions.isPending || loadingProtocols.length > 0} onChange={(mine) => filters.update({ mine })} />
           <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs" title={`Markets under $${SMALL_MARKET_USD / 1000}k total supply`}>
             <Switch checked={flags.small} onCheckedChange={(small) => filters.update({ small })} className="scale-90" /> Show small{hiddenSmall ? ` (+${hiddenSmall})` : ''}
           </label>
@@ -233,9 +238,9 @@ export function Markets() {
       <DataTable
         columns={tableColumns}
         data={filtered}
-        loading={isLoading || mineMode === 'loading' || (settling && filtered.length === 0)}
+        loading={isLoading || (byMine && (other.pending || positions.isPending) && filtered.length === 0) || (settling && filtered.length === 0)}
         initialSorting={[{ id: 'supply', desc: true }]}
-        empty={mineMode === 'error' ? 'Your positions could not be loaded.' : rows.length > 0 ? (
+        empty={(byMine && other.issues.length > 0) || partial.length > 0 || failed.length > 0 ? 'No matches among loaded rows. Some data is unavailable.' : mineMode === 'error' ? 'Your positions could not be loaded.' : rows.length > 0 ? (
           <span className="inline-flex flex-col items-center gap-2">
             <span>No markets match these filters{incomplete.length > 0 ? ' among those that loaded (see the notice above)' : ''} ({rows.length} {allChains ? 'in total' : 'on this chain'}{hiddenSmall ? `, ${hiddenSmall} small ones hidden` : ''}).</span>
             <span className="flex gap-2">

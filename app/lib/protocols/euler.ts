@@ -2,22 +2,21 @@ import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import { getAddress } from 'viem'
 import { z } from 'zod'
-import { parseEach } from './parse'
+import { address as addr, decimals, numeric as num, parseEach, uint } from './parse'
 import type { LendingRow, ProtocolRows } from './types'
 
 export const EULER_API = 'https://v3.euler.finance/v3'
 /** Chains with Euler v2 deployments that the console supports. */
 export const EULER_CHAINS = [1, 56, 130, 143, 8453, 42161]
 
-const num = z.union([z.string(), z.number()]).transform(Number)
 const vaultSchema = z.object({
   chainId: z.number(),
-  address: z.string(),
+  address: addr,
   name: z.string(),
   symbol: z.string(),
-  asset: z.object({ address: z.string(), symbol: z.string(), decimals: z.number() }),
-  totalAssets: z.string(),
-  totalBorrows: z.string(),
+  asset: z.object({ address: addr, symbol: z.string().nullish(), decimals }),
+  totalAssets: uint,
+  totalBorrows: uint,
   /** Null when Euler has no price for the asset. */
   totalSupplyUsd: num.nullable(),
   totalBorrowsUsd: num.nullable(),
@@ -32,6 +31,7 @@ export type EulerVault = z.infer<typeof vaultSchema>
 export async function fetchEulerVaults(chainId: number, signal?: AbortSignal) {
   const all: EulerVault[] = []
   let received = 0
+  let complete = false
   for (let offset = 0; offset < 5000; offset = received) {
     const response = await fetch(`${EULER_API}/evk/vaults?chainId=${chainId}&limit=100&offset=${offset}`, { signal, headers: { accept: 'application/json' } })
     if (!response.ok) throw new Error(`Euler API ${response.status} on chain ${chainId}`)
@@ -39,17 +39,11 @@ export async function fetchEulerVaults(chainId: number, signal?: AbortSignal) {
     all.push(...parseEach(vaultSchema, body.data))
     // Stop on the raw count received (the API may cap `limit` below what was asked).
     received += body.data.length
-    if (received >= body.meta.total || body.data.length === 0) break
+    complete = received >= body.meta.total
+    if (complete || !body.data.length) break
   }
-  return all
-}
-
-const amount = (raw: string) => {
-  try {
-    return BigInt(raw)
-  } catch {
-    return undefined
-  }
+  const rows = all.filter((v) => v.chainId === chainId)
+  return { rows, partial: !complete || rows.length !== received }
 }
 
 /**
@@ -57,9 +51,10 @@ const amount = (raw: string) => {
  * (listed on the detail page). Only vaults Euler marks as explorable for borrowing are listed.
  */
 export function eulerVaultRow(v: EulerVault): LendingRow {
-  const supplied = amount(v.totalAssets)
-  const borrowed = amount(v.totalBorrows)
-  const liquidity = supplied != null && borrowed != null && supplied > borrowed ? supplied - borrowed : 0n
+  // EVK totals and caps use raw asset units. Utilization is a ratio, APYs are percentages.
+  const supplied = BigInt(v.totalAssets)
+  const borrowed = BigInt(v.totalBorrows)
+  const liquidity = supplied > borrowed ? supplied - borrowed : 0n
   const usdPerToken = supplied && supplied > 0n && v.totalSupplyUsd != null ? v.totalSupplyUsd / (Number(supplied) / 10 ** v.asset.decimals) : null
   return {
     protocol: 'euler',
@@ -69,7 +64,7 @@ export function eulerVaultRow(v: EulerVault): LendingRow {
     kind: 'pool',
     venue: v.name.replace(/^EVK Vault /, ''),
     idLabel: v.symbol,
-    loan: { address: getAddress(v.asset.address), symbol: v.asset.symbol, decimals: v.asset.decimals },
+    loan: { address: getAddress(v.asset.address), symbol: v.asset.symbol ?? null, decimals: v.asset.decimals },
     supplyAssets: supplied,
     borrowAssets: borrowed,
     liquidityAssets: liquidity,
@@ -85,11 +80,11 @@ export function eulerVaultRow(v: EulerVault): LendingRow {
 
 export function useEulerLendingRows(chainIds: number[]): ProtocolRows {
   const wanted = useMemo(() => chainIds.filter((id) => EULER_CHAINS.includes(id)), [chainIds])
-  const combine = useCallback((results: { data?: EulerVault[]; isPending: boolean; isError: boolean; error: Error | null; fetchStatus: string }[]) => ({
-    rows: results.flatMap((r) => (r.data ?? []).filter((v) => v.visibility?.explorableBorrow).map(eulerVaultRow)),
-    isLoading: results.some((r) => r.isPending && r.fetchStatus !== 'idle') && results.every((r) => !r.data),
+  const combine = useCallback((results: { data?: Awaited<ReturnType<typeof fetchEulerVaults>>; isPending: boolean; isError: boolean; error: Error | null; fetchStatus: string }[]) => ({
+    rows: results.flatMap((r) => (r.data?.rows ?? []).filter((v) => v.visibility?.explorableBorrow).map(eulerVaultRow)),
+    isLoading: results.some((r) => r.isPending && r.fetchStatus !== 'idle'),
     settling: results.some((r) => r.isPending && r.fetchStatus !== 'idle'),
-    failed: wanted.filter((_, i) => results[i]?.isError && !results[i]?.data),
+    failed: wanted.filter((_, i) => results[i]?.isError || results[i]?.data?.partial),
     error: results.length > 0 && results.every((r) => r.isError) ? results[0]!.error : null,
   }), [wanted])
   const queries = useQueries({

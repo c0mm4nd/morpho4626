@@ -76,7 +76,7 @@ export function useSparkLendingRows(chainIds: number[]): ProtocolRows {
       supplyUsd: null,
       borrowUsd: null,
       liquidityUsd: null,
-      data: reads.pendingChains.includes(r.chainId) ? 'loading' : 'missing',
+      data: reads.pendingChains.includes(r.chainId) || tokens.pendingChains.includes(r.chainId) ? 'loading' : 'missing',
     }
     if (data?.status !== 'success' || config?.status !== 'success' || !token) return base
     const [, , totalAToken, totalStableDebt, totalVariableDebt, liquidityRate, variableBorrowRate] = data.result as readonly bigint[]
@@ -86,7 +86,7 @@ export function useSparkLendingRows(chainIds: number[]): ProtocolRows {
     const liquidity = supplied > borrowed ? supplied - borrowed : 0n
     // Aave oracle prices are in USD with 8 decimals (BASE_CURRENCY_UNIT = 1e8) on SparkLend Ethereum.
     const usd = (amount: bigint) => (price?.status === 'success' ? Number(formatUnits(amount, token.decimals)) * Number(formatUnits(price.result as bigint, 8)) : null)
-    const [borrowCap, supplyCap] = caps?.status === 'success' ? (caps.result as readonly bigint[]) : [0n, 0n]
+    const [borrowCap, supplyCap] = caps?.status === 'success' ? (caps.result as readonly bigint[]) : []
     const capReached = (cap: bigint | undefined, amount: bigint) => !!cap && cap > 0n && amount >= cap * 10n ** BigInt(token.decimals)
     return {
       ...base,
@@ -109,7 +109,7 @@ export function useSparkLendingRows(chainIds: number[]): ProtocolRows {
         capReached(supplyCap, supplied) && 'Supply cap reached',
         capReached(borrowCap, borrowed) && 'Borrow cap reached',
       ].filter(Boolean) as string[],
-      data: 'ready',
+      data: caps?.status === 'success' && price?.status === 'success' ? 'ready' : 'missing',
     }
   }), [reserves, reads.data, reads.pendingChains, tokens])
 
@@ -119,7 +119,9 @@ export function useSparkLendingRows(chainIds: number[]): ProtocolRows {
     isLoading: lists.isLoading,
     settling: rows.some((r) => r.data === 'loading'),
     error: lists.failedChains.length && lists.failedChains.length === deployments.length ? new Error('SparkLend reads failed') : null,
-    incomplete: [],
+    incomplete: deployments.filter((d, i) => lists.failedChains.includes(d.chainId) || lists.data[i]?.status === 'failure'
+      || rows.some((r) => r.chainId === d.chainId && (r.data === 'missing' || r.data === 'ready' && r.supplyUsd == null)))
+      .map(({ chainId }) => ({ chainId, rows: 0 })),
     retry: (ids) => {
       lists.retry(ids)
       reads.retry(ids)

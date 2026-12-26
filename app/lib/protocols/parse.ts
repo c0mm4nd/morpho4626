@@ -11,3 +11,8 @@ export function parseEach<T extends z.ZodType>(schema: T, list: unknown): z.infe
     return parsed.success ? [parsed.data] : []
   })
 }
+
+export const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/)
+export const uint = z.string().regex(/^\d+$/)
+export const numeric = z.union([z.string().trim().min(1), z.number()]).transform(Number).pipe(z.number().finite())
+export const decimals = z.number().int().min(0).max(255)

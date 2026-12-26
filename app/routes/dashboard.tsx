@@ -1,3 +1,4 @@
+import { OtherPositions } from '@/components/protocols/OtherPositions'
 import { Eye } from 'lucide-react'
 import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { MerklRewards } from '@/components/rewards/MerklRewards'
@@ -124,7 +125,7 @@ export function Dashboard() {
         <PageHeader title="Dashboard" description="Positions across every supported chain." actions={watch} />
         <Card className="items-center gap-3 border-dashed py-16 text-center shadow-none">
           <p className="text-sm font-medium">Connect a wallet or watch an address</p>
-          <p className="max-w-sm text-xs text-muted-foreground">Vault deposits, market supply, collateral and debt are aggregated from the Morpho API and valued on-chain.</p>
+          <p className="max-w-sm text-xs text-muted-foreground">View Morpho totals and positions on Aave, Spark, Lista, Fluid and Euler.</p>
           <WalletButton />
         </Card>
       </div>
@@ -142,6 +143,7 @@ export function Dashboard() {
       {error && <Alert variant="destructive"><AlertDescription>Some position data could not be loaded: {error.message.split('?')[0]}</AlertDescription></Alert>}
       {offline && <Alert><AlertDescription>Positions are still loading and will update when the connection returns; nothing below is final yet.</AlertDescription></Alert>}
       {!isLoading && <DashboardGaps gaps={gaps} />}
+      <h2 className="text-sm font-medium">Morpho overview</h2>
       <StatGrid>
         <Stat label="Net worth" value={loadingValue ?? fmt.usd(summary.netUsd)} sub={!isLoading && summary.partial ? 'Partial: see notice' : undefined} hint="Vault deposits + market supply + collateral − debt" />
         <Stat label="Earning" value={loadingValue ?? fmt.usd(summary.earningUsd)}
@@ -179,6 +181,7 @@ export function Dashboard() {
           onRowClick={(row) => navigate(`/vaults/${row.chainId}/${row.vault}`)}
         />
       </Section>
+      <OtherPositions user={user} />
       <MerklRewards user={user} />
     </div>
   )

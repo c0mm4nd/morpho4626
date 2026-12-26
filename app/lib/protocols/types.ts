@@ -52,6 +52,9 @@ export type LendingRow = {
   borrowRewards?: Rewards
   /** Not accepting new supply / borrow (frozen, paused, capped…), shown as a badge. */
   flags?: string[]
+  aave?: import('./aave').AaveReserve
+  lista?: import('./lista').ListaParams
+  fluid?: import('./fluid').FluidVault
   data: RowData
 }
 
