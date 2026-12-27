@@ -1,7 +1,7 @@
 import { batchRepayment } from '../tx/atomic'
-import { MathLib, type AccrualPosition, type MarketParams } from '@morpho-org/blue-sdk'
+import { MarketUtils, MathLib, type AccrualPosition, type MarketParams } from '@morpho-org/blue-sdk'
 import { blueAbi } from '@morpho-org/blue-sdk-viem'
-import type { Abi, Address } from 'viem'
+import { erc20Abi, formatUnits, type Abi, type Address } from 'viem'
 import type { ActionPlan } from '../tx/guarded'
 import { revokeRemaining } from '../lending/common'
 import { risk } from '../tx/health'
@@ -155,7 +155,19 @@ export function planMarketAction(input: MarketActionInput): MarketActionPlan {
         payment.checkDebt = async (client, blockNumber) => {
           const [, remaining] = await client.readContract({ address: morpho, abi: blueAbi,
             functionName: 'position', args: [market.id, user], blockNumber })
-          if (remaining) throw Error('Confirmed shares repaid, but debt remains. Review your position.')
+            .catch(() => { throw Error('Remaining debt unverified. Check your position before repaying again.') })
+          if (!remaining) return
+          const token = { address: params.loanToken, abi: erc20Abi, blockNumber }
+          // Repay accrued the market at this block. Keep the exact share count
+          // visible even if the asset conversion or token metadata is unavailable.
+          const amount = await Promise.all([
+            client.readContract({ address: morpho, abi: blueAbi, functionName: 'market', args: [market.id], blockNumber }),
+            client.readContract({ ...token, functionName: 'decimals' }),
+            client.readContract({ ...token, functionName: 'symbol' }),
+          ]).then(([[,, totalBorrowAssets, totalBorrowShares], decimals, symbol]) =>
+            formatUnits(MarketUtils.toBorrowAssets(remaining, { totalBorrowAssets, totalBorrowShares }, 'Up'), decimals) + ' ' + symbol)
+            .catch(() => remaining + ' borrow shares')
+          throw Error('Confirmed shares repaid, but debt remains (' + amount + '). Review the balance and repay again.')
         }
         return { next, steps: [payment] }
       }

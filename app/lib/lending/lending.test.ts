@@ -242,10 +242,6 @@ describe('Fluid T1', () => {
     if (!approve || approve.kind !== 'repayAll') throw Error()
     wallet = 12004n
     await expect(approve.beforeSign!()).rejects.toThrow(/budget/)
-    const reduced = await task.run()
-    const capped = reduced && reduced[0]
-    if (!capped || capped.kind !== 'repayAll') throw Error()
-    wallet = 12002n
-    await expect(capped.beforeSign!()).rejects.toThrow(/Insufficient wallet/)
+    await expect(task.run()).rejects.toThrow(/budget changed/)
   })
 })

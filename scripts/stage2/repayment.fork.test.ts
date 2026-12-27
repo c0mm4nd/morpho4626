@@ -14,7 +14,9 @@ import { markets, usdc, weth } from '../../app/lib/leverage/pool/route'
 import { planPool } from '../../app/lib/pool/actions'
 import { readPool } from '../../app/lib/pool/read'
 import type { LendingRow } from '../../app/lib/protocols/types'
-import { sendRepayment } from '../../app/lib/tx/atomic'
+import { batchData, implementation } from '../atomicWallet'
+import { batchRequest, repaymentVerifier, sendRepayment } from '../../app/lib/tx/atomic'
+import { withPermission } from '../../app/lib/leverage/permissions'
 import { guardedSteps } from '../../app/lib/tx/guarded'
 import { approveData, preflight } from '../../app/lib/tx/preflight'
 import { transfers } from '../../app/lib/tx/settlement'
@@ -133,6 +135,28 @@ it.skipIf(process.env.OSAKA_REPAY !== '1').each(['aave', 'spark', 'lista', 'eule
       const { token, spender, amount: cap } = step
       const allowance = () => client.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [user, spender] })
       const approve = (amount: bigint) => send(token, encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, amount] }))
+      if (byShares) await branch(async () => {
+        await next()
+        await mined(await wallet.sendTransaction({ to: user, data: batchData([]), ...gas,
+          authorizationList: [await wallet.signAuthorization({ contractAddress: implementation, executor: 'self' })] }))
+        const calls = withPermission({ kind: 'allowance', token, spender, amount: cap }, undefined, step.call)
+        const data = batchData(batchRequest(user, 1, calls).params[0].calls)
+        const verify = repaymentVerifier(client, step)!
+        const nonce = await client.getTransactionCount({ address: user })
+        await step.beforeSign!()
+        await branch(async () => {
+          const signed = await wallet.signTransaction({ to: user, data, ...gas, nonce: nonce + 1 })
+          await setup('borrow', amount)
+          await next()
+          const receipt = await mined(await client.sendRawTransaction({ serializedTransaction: signed }))
+          expect(await allowance()).toBe(0n)
+          expect((await read()).debt).toBeGreaterThan(0n)
+          await expect(verify(receipt)).rejects.toThrow(/debt remains .*WETH.*repay again/)
+          console.log(protocol, { atomicRemaining: (await read()).debt, hash: receipt.transactionHash })
+        })
+        await expect(verify(await send(user, data))).resolves.toMatch(/fully repaid/i)
+        expect(await allowance()).toBe(0n)
+      })
       await approve(cap)
       const provider = { request: async ({ method }: { method: string }) => {
         expect(method).toBe('wallet_getCapabilities')

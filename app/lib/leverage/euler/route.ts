@@ -64,7 +64,7 @@ export const roundingReserve = 4n
 // At exactly four units of headroom, the first block of interest alone
 // can make an otherwise valid exit revert. Keep one more unit for accrual.
 export const minimumDebt = (roundingReserve + 1n) * 1000n
-export const smallExit = 'Debt too small for the exit reserve. In Markets → Euler eUSDC-2, select the same sub-account and eWETH-2. Repay Max with wallet USDC using an atomic wallet, then choose Remove collateral → Max.'
+export const smallExit = 'Debt too small for the exit reserve. In Markets → Euler eUSDC-2, select the same sub-account and eWETH-2. Repay Max with wallet USDC (ordinary wallets supported), then choose Remove collateral → Max.'
 
 export function price(req: Request, reserves: readonly [bigint, bigint, number], debt: bigint, base?: EulerPlan) {
   const { direction, seed, principal } = req

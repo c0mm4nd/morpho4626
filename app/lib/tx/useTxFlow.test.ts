@@ -1,5 +1,5 @@
 import { toast } from 'sonner'
-import { RpcRequestError, encodeFunctionData, erc20Abi, parseAbi, type Address } from 'viem'
+import { RpcRequestError, encodeEventTopics, toHex, encodeFunctionData, erc20Abi, parseAbi, type Address } from 'viem'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { guardedSteps } from './guarded'
 import { useTxFlow, type TxStep } from './useTxFlow'
@@ -214,10 +214,11 @@ it('never splits a Max repayment after an atomic simulation fails', async () => 
   expect(actions.writeContract).not.toHaveBeenCalled()
 })
 
-it('stops before the EOA reset if the refreshed budget shrank since confirmation', async () => {
+it.each([-1n, 1n])('blocks a change of %s to K before even checking the wallet type', async delta => {
   const preview = { steps: [maxRepay], repayAll: 12004n }
-  const fresh = { ...preview, steps: [{ ...maxRepay, amount: approval.amount - 1n }] }
+  const fresh = { ...preview, steps: [{ ...maxRepay, amount: approval.amount + delta }] }
   expect(await render().run(guardedSteps(preview, async () => fresh))).toBe(false)
+  expect(wallet.connector.getProvider).not.toHaveBeenCalled()
   expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/budget changed/))
   expect(actions.sendTransaction).not.toHaveBeenCalled()
 })
@@ -416,4 +417,28 @@ it.each(['split', 'partial', 'false success', 'unknown'])('reads every distinct 
   expect(await result[1].revoke!()).toBe(true)
   expect(actions.sendTransaction).toHaveBeenLastCalledWith({}, expect.objectContaining({ to: token,
     data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, 0n] }) }))
+})
+
+it.each(['cleared', 'debt remains', 'unverified'])('checks the mined share balance for atomic Max (%s)', async result => {
+  const hash = '0x' + 'ab'.repeat(32)
+  const request = vi.fn().mockResolvedValueOnce({ '0x1': { atomic: { status: 'supported' } } })
+    .mockResolvedValueOnce({ id: 'batch' }).mockResolvedValueOnce({ id: 'batch', status: 200, chainId: '0x1',
+      atomic: true, receipts: [{ transactionHash: hash }] })
+  wallet.connector.id = 'shares-' + result
+  wallet.connector.getProvider.mockResolvedValue({ request })
+  actions.simulateCalls.mockResolvedValue({ results: [1, 1, 1, 1, 0].map(n => ({ status: 'success', data: toHex(n) })) })
+  actions.waitForTransactionReceipt.mockResolvedValue({ status: 'success', transactionHash: hash, blockNumber: 42n,
+    logs: [{ address: token, data: toHex(12004n, { size: 32 }), topics: encodeEventTopics({ abi: erc20Abi,
+      eventName: 'Transfer', args: { from: wallet.address as Address, to: spender } }) }] })
+  const checkDebt = vi.fn(async () => { if (result !== 'cleared') throw Error(result) })
+  const settle = vi.fn(() => 'Debt fully repaid.')
+  const cleared = result === 'cleared'
+  expect(await render().run([{ ...maxRepay, checkDebt, settle }])).toBe(cleared)
+  expect(checkDebt).toHaveBeenCalledWith(actions, 42n)
+  expect(settle).toHaveBeenCalledTimes(cleared ? 1 : 0)
+  expect(toast.success).toHaveBeenCalledTimes(cleared ? 1 : 0)
+  expect(render().steps[0]).toMatchObject({ hash, status: cleared ? 'done' : 'error',
+    label: expect.stringContaining(cleared ? 'fully repaid' : result) })
+  const { atomicDisabled } = await import('./atomic')
+  expect(atomicDisabled(wallet.connector.id)).toBe(false)
 })

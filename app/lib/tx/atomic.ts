@@ -107,8 +107,16 @@ export function batchRepayment(steps: TxStep[]): [Repayment] {
   return [{ ...pay, kind: 'repayAll', amount: grant.amount, token: grant.token, spender: grant.spender }]
 }
 
+export function repaymentVerifier(client: PublicClient, { checkDebt, settle }: Repayment): Extract<TxStep, { kind: 'call' }>['verify'] {
+  if (!checkDebt) return
+  return async receipt => {
+    await checkDebt(client, receipt.blockNumber)
+    return settle?.(receipt) ?? 'Debt fully repaid.'
+  }
+}
+
 function eoaRepayment(client: PublicClient, user: Address, step: Repayment): TxStep[] {
-  const { token, spender, amount, beforeSign, call, label, settle, checkDebt } = step
+  const { token, spender, amount, beforeSign, call, label, settle } = step
   if (!beforeSign || amount <= 0n || amount >= maxUint256) throw Error('Missing position check or finite repayment budget.')
   const checkPosition = () => beforeSign('eoa')
   const grant = { kind: 'approve' as const, token, spender }
@@ -123,10 +131,7 @@ function eoaRepayment(client: PublicClient, user: Address, step: Repayment): TxS
           args: [user, spender], account: user, blockTag: 'latest' })
         if (current !== amount) throw Error('Repayment allowance changed. Review the approval before retrying.')
       },
-      verify: checkDebt && (async receipt => {
-        await checkDebt(client, receipt.blockNumber)
-        return settle?.(receipt) ?? 'Debt fully repaid.'
-      }),
+      verify: repaymentVerifier(client, step),
     },
     { ...grant, amount: 0n, label: 'Revoke remaining allowance' },
   ]

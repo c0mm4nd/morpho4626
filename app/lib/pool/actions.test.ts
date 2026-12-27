@@ -167,14 +167,13 @@ it('treats unknown isolation and silo rules as advisory without relaxing risk li
   expect(planPool(s, { ...borrow, amount: 15000n }).steps).toEqual([])
 })
 
-it('shrinks a Max approval to available funds and rejects new principal inside the interest buffer', async () => {
+it('rejects a smaller Max approval and rejects new principal inside the interest buffer', async () => {
   const s = snapshot(true)
   const input = { ...repay, amount: 4000n, full: true }
   const plan = planPool(s, input)
   const [task] = guardedSteps(plan, async () => planPool({ ...s, wallet: 4001n }, input, plan.approvalLimit))
   if (task?.kind !== 'task') throw Error()
-  const steps = await task.run()
-  expect(steps && steps[0]).toMatchObject({ amount: 4001n })
+  await expect(task.run()).rejects.toThrow(/budget changed/)
   s.scaledDebt = s.reserve.debt = 4001n
   expect(() => checkPlan(plan, planPool(s, input, plan.approvalLimit))).toThrow(/principal/)
 })

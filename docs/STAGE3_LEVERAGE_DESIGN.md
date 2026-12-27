@@ -277,7 +277,7 @@ npm run typecheck && npm run build && npm test
 |---|---|
 | Aave Core、SparkLend 杠杆 | [两池全退](../app/lib/leverage/pool/route.ts)对 USDC 执行完整四步，再取回剩余 WETH。开仓、追加、部分还款和单跳兑换按签名中的固定数量执行，批内也重写精确授权并清理。 |
 | Aave 普通 EOA 部分去杠杆 | GA1 从钱包拉取的 aWETH 数量固定为卖量。迁移器按固定 USDC 上限还款，MAX 提取和扫回仅处理适配器持有的余额。没有 EOA 全退。 |
-| Euler 杠杆 | 开仓 `deposit(seed)` 固定钱包输入。减仓用换出的资产和 `repayWithShares(K)`，全退另有 `verifyDebtMax(0)` 和关闭控制器。MAX 赎回子账户份额，不从钱包拉 USDC。 |
+| Euler 杠杆 | 开仓 `deposit(seed)` 固定钱包输入。部分减仓按指定上限调用 `repayWithShares`。全退换出 K，调用 `repayWithShares(K−4)`，为资产与份额双向转换的舍入预留 4 个 USDC 最小单位，另有 `verifyDebtMax(0)` 和关闭控制器。MAX 赎回子账户份额，不从钱包拉 USDC。 |
 | 第二阶段 Aave、Spark | `repay(MAX)` 使用原子四步。原先按已有授权选取缓冲额的逻辑已删除。手填还款传入固定金额，Pool 按实际债务封顶。 |
 | 第二阶段 Euler、Fluid T1 | EVC 内的 `repay(MAX)` 和 T1 的 `operate(..., minInt256, ...)` 都由钱包原子四步包住。Euler 授权对象为债务库，调用对象为 EVC。 |
 | Morpho Blue 和 Lista Moolah 基础市场 | 按份额清偿时所需资产会随指数变化，改为原子四步。份额参数仍绑定确认时的份额。 |

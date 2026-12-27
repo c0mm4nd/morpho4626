@@ -8,7 +8,7 @@ import {
 } from 'wagmi/actions'
 import { explorerUrl } from '@/components/data/display'
 import { approveData, checkApproval, preflight } from './preflight'
-import { batchWarning, disableAtomic, outstanding, sendRepayment, UnverifiedBatch, type Provider } from './atomic'
+import { batchWarning, disableAtomic, outstanding, repaymentVerifier, sendRepayment, UnverifiedBatch, type Provider } from './atomic'
 import type { Permission } from '../leverage/execution'
 import { transfers, type Settlement } from './settlement'
 
@@ -249,10 +249,12 @@ export function useTxFlow(chainId: number) {
         }
         if (step.kind === 'call') step.onConfirmed?.()
         const url = explorerUrl(chainId, `tx/${hash}`)
-        if ((step.kind === 'call' || step.kind === 'atomic') && step.verify) {
+        const verify = step.kind === 'repayAll' ? repaymentVerifier(getPublicClient(config, { chainId })!, step)
+          : step.kind === 'call' || step.kind === 'atomic' ? step.verify : undefined
+        if (verify) {
           settled = true
           try {
-            const label = await step.verify(receipt)
+            const label = await verify(receipt)
             batchSent = false
             update(index, { label })
             toast.success(label)

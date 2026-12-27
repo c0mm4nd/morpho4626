@@ -45,11 +45,9 @@ export function checkPlan(preview: ActionPlan, fresh: ActionPlan) {
   if (!fresh.steps.length || preview.confirmedAmount !== fresh.confirmedAmount ||
     preview.steps.length !== fresh.steps.length || preview.steps.some((step, i) => {
       const updated = fresh.steps[i]!
-      // A lower wallet balance or debt may shrink a Max repayment budget. Never
-      // change its token, recipient or increase the amount the user confirmed.
-      if (preview.repayAll != null && fresh.repayAll != null && step.kind === 'repayAll' &&
-          updated.kind === 'repayAll' && updated.amount >= fresh.repayAll && updated.amount <= step.amount) {
-        return fingerprint({ ...step, amount: updated.amount }) !== fingerprint(updated)
+      if (step.kind === 'repayAll' && updated.kind === 'repayAll' &&
+          (updated.amount !== step.amount || updated.amount < (fresh.repayAll ?? 0n))) {
+        throw Error('Repayment budget changed. Review the new preview.')
       }
       return fingerprint(step) !== fingerprint(updated)
     })) {
@@ -76,27 +74,15 @@ export function guardedSteps(preview: ActionPlan, rebuild: () => Promise<ActionP
     run: async () => {
       const initial = await check()
       const beforeSign = async () => { await check() }
-      return initial.steps.map((step, index): TxStep => {
+      return initial.steps.map((step): TxStep => {
         if (step.kind === 'call') return { ...step, beforeSign }
         if (step.kind !== 'approve' && step.kind !== 'repayAll') throw new Error('Unexpected step')
         if (!step.amount) return step
-        const checkBudget = async () => {
-          // The approval is already encoded. Check both bounds again if
-          // the wallet balance or the full repayment cost changed.
+        if (step.kind === 'approve') return { ...step, beforeSign }
+        return { ...step, beforeSign: async () => {
           const latest = await check()
-          const fresh = latest.steps[index]
-          if (fresh?.kind !== step.kind || step.amount > fresh.amount || step.amount < (latest.repayAll ?? 0n)) {
-            throw new Error('Approval outside the latest repayment budget. Review the new preview.')
-          }
-          return latest
-        }
-        if (step.kind === 'approve') return { ...step, beforeSign: async () => { await checkBudget() } }
-        return { ...step, beforeSign: async (mode?: 'eoa') => {
-          const latest = await checkBudget()
-          const confirmed = preview.steps[index]
-          if (mode === 'eoa' && (confirmed.kind !== 'repayAll' || confirmed.amount !== step.amount ||
-              preview.scaledPrincipal !== latest.scaledPrincipal || preview.repayCollateral !== latest.repayCollateral)) {
-            throw Error('Position or repayment budget changed. Review the new preview.')
+          if (preview.scaledPrincipal !== latest.scaledPrincipal || preview.repayCollateral !== latest.repayCollateral) {
+            throw Error('Position changed. Review the new preview.')
           }
         } }
       })
