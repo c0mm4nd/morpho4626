@@ -19,6 +19,15 @@ type Target = { chainId: number; token: Address; spender: Address }
 type Directory<T> = { rows: T[] }
 const same = (a: string | undefined, b: Address) => a?.toLowerCase() === b.toLowerCase()
 
+// GA1 is the vault flow's normal spender. Other SDK adapters may have
+// existing grants too. Only include adapter deployments on this chain.
+export function otherBundlerAdapters(chainId: number) {
+  const deployment = morphoAddresses(chainId)?.bundler3
+  return Object.entries(deployment ?? {}).flatMap(([name, address]) =>
+    name.endsWith('Adapter') && typeof address === 'string' && isAddress(address) && address !== zeroAddress
+      ? [{ name: name[0].toUpperCase() + name.slice(1), address }] : [])
+}
+
 // Read the parsed protocol directories themselves. Neither route parameters,
 // self-reported asset() nor the presence of an allowance establish membership.
 export function knownSpender(cache: QueryClient, { chainId, token, spender }: Target) {
@@ -27,6 +36,7 @@ export function knownSpender(cache: QueryClient, { chainId, token, spender }: Ta
   const matches = (address?: string) => same(address, spender)
   const blue = morphoAddresses(chainId)
   if ([blue?.morpho, blue?.bundler3.generalAdapter1, MOOLAH[chainId]?.moolah, SPARKLEND[chainId]?.pool].some(matches)) return true
+  if (otherBundlerAdapters(chainId).some(adapter => matches(adapter.address))) return true
   if (SPARK_SAVINGS[chainId]?.some(v => !v.bridgedAsset && matches(v.address))) return true
   // Fixed Ethereum leverage routes may be used without mounting any directory.
   if (chainId === 1) {

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { formatUnits } from 'viem'
-import { usePublicClient } from 'wagmi'
+import { erc20Abi, formatUnits, zeroAddress } from 'viem'
+import { usePublicClient, useReadContracts } from 'wagmi'
 import { WalletButton } from '@/components/layout/WalletButton'
 import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
 import { Preview } from '@/components/tx/Preview'
@@ -13,6 +13,7 @@ import { fmt } from '@/lib/format'
 import { guardedSteps, useLiveQuote } from '@/lib/tx/guarded'
 import { vaultBundler } from '@/lib/vault/shareProtection'
 import { readEarn, quoteEarn } from '@/lib/vault/earnActions'
+import { otherBundlerAdapters } from '@/lib/tx/spender'
 import { useTxFlow } from '@/lib/tx/useTxFlow'
 import type { useVaultDetail } from '@/lib/vault/useVaultDetail'
 import type { VaultAction } from '@/lib/vault/vaultActions'
@@ -29,12 +30,12 @@ export function VaultActionPanel({ detail, chainId, verified, kind, subId = 0, a
   const [requested, setRequested] = useState<bigint>()
   const [isMax, setIsMax] = useState(false)
   const flow = useTxFlow(chainId)
-  const { user, assetToken } = detail
+  const { user, assetToken, asset } = detail
   const amount = parseAmount(value, assetToken?.decimals)
 
   const client = usePublicClient({ chainId })
-  const target = user && detail.asset && assetToken && {
-    chainId, user, asset: detail.asset, decimals: assetToken.decimals, vault: detail.vault, subId,
+  const target = user && asset && assetToken && {
+    chainId, user, asset, decimals: assetToken.decimals, vault: detail.vault, subId,
     kind: kind ?? (detail.version === 'v2' ? 'Morpho V2' : 'Morpho V1'),
   }
   const load = async () => {
@@ -51,8 +52,20 @@ export function VaultActionPanel({ detail, chainId, verified, kind, subId = 0, a
     !!state && !!amount, () => quoteEarn(client!, state!, input))
   const plan = quote.data
   const conversion = plan?.conversion
-  const blocked = !assetToken || !detail.asset ? 'Asset data unavailable.' : live.blocked ?? quote.blocked
+  const blocked = !assetToken || !asset ? 'Asset data unavailable.' : live.blocked ?? quote.blocked
   const adapter = kind?.startsWith('Euler') ? undefined : vaultBundler(chainId)?.generalAdapter1
+  // Batch discovery of less common grants on direct vault pages. GA1
+  // recovery stays independent of multicall and the vault preview.
+  const otherGrants = !kind && user && asset && asset !== zeroAddress
+    ? otherBundlerAdapters(chainId).flatMap(({ name, address }) => [asset, detail.vault].map(token => ({
+      token, spender: address, label: `${token === detail.vault ? 'Shares' : assetToken?.symbol ?? 'Asset'} → ${name}`,
+    }))) : []
+  const allowances = useReadContracts({
+    contracts: otherGrants.map(({ token, spender }) => ({
+      chainId, address: token, abi: erc20Abi, functionName: 'allowance', args: [user!, spender],
+    } as const)),
+    query: { enabled: !!otherGrants.length, refetchInterval: 15_000, retry: 1 },
+  })
   const depositLimit = state && (state.maxDeposit < state.assetBalance ? state.maxDeposit : state.assetBalance)
   const current = state?.userAssets
   const next = conversion?.nextAssets
@@ -127,16 +140,20 @@ export function VaultActionPanel({ detail, chainId, verified, kind, subId = 0, a
             {flow.running ? 'Confirm in wallet…' : action === 'deposit' ? 'Deposit' : 'Withdraw'}
           </Button>
         ) : <div className="[&>button]:h-9 [&>button]:w-full"><WalletButton /></div>}
-        {verified ? <>
-          <RevokeAllowance chainId={chainId} flow={flow} token={detail.asset} spender={detail.vault}
+        {verified ? (
+          <RevokeAllowance chainId={chainId} flow={flow} token={asset} spender={detail.vault}
             decimals={assetToken?.decimals} label={`${assetToken?.symbol ?? 'Asset'} → vault`} />
-          {adapter && <>
-            <RevokeAllowance chainId={chainId} flow={flow} token={detail.asset} spender={adapter}
-              decimals={assetToken?.decimals} label={`${assetToken?.symbol ?? 'Asset'} → GeneralAdapter1`} />
-            <RevokeAllowance chainId={chainId} flow={flow} token={detail.vault} spender={adapter}
-              decimals={state?.shareDecimals} label="Shares → GeneralAdapter1" />
-          </>}
-        </> : <p className="text-xs text-muted-foreground">Custom vault · Protocol membership unverified. Allowance recovery is unavailable.</p>}
+        ) : <p className="text-xs text-muted-foreground">Custom vault · Protocol membership unverified. Cannot revoke allowances to the vault itself.</p>}
+        {adapter && asset && asset !== zeroAddress && <>
+          <RevokeAllowance chainId={chainId} flow={flow} token={asset} spender={adapter}
+            decimals={assetToken?.decimals} label={`${assetToken?.symbol ?? 'Asset'} → GeneralAdapter1`} />
+          <RevokeAllowance chainId={chainId} flow={flow} token={detail.vault} spender={adapter}
+            decimals={state?.shareDecimals} label="Shares → GeneralAdapter1" />
+        </>}
+        {otherGrants.map((grant, i) => (allowances.data?.[i]?.result ?? 0n) > 0n && (
+          <RevokeAllowance key={`${grant.token}-${grant.spender}`} chainId={chainId} flow={flow} {...grant}
+            decimals={grant.token === detail.vault ? state?.shareDecimals : assetToken?.decimals} />
+        ))}
         <p className="text-[11px] leading-relaxed text-muted-foreground">
           Exact approvals. Every call is simulated before signing. Redeemable values are quotes subject to liquidity limits.
         </p>

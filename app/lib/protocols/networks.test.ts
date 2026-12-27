@@ -11,6 +11,7 @@ import { lens } from './positions/euler'
 import { resolver } from './positions/fluid'
 import { SPARK_SAVINGS } from './savings'
 import { SPARKLEND } from './spark'
+import { protocolIds } from './types'
 import { marketActionsEnabled, vaultActionsEnabled } from './verified'
 
 it('keeps wallet and discovery coverage aligned with the union of indexed protocols', () => {
@@ -40,8 +41,8 @@ it('does not infer Morpho or write support from the wallet or SDK registry', () 
 })
 
 // Independent snapshot exported from 96a5b2f using its discovery registries
-// and SDK addresses. Intersect today's discovery with today's action gates.
-it('matches the full 96a5b2f transaction scope on all 16 original chains', () => {
+// and SDK addresses. This intersection excludes direct pages, approvals and calldata.
+it('matches discovered action gates, Blue and GA1 addresses and route flags on the 16 original chains', () => {
   const scope = chains.filter(({ id }) => !isReadOnlyChain(id)).map(({ id }) => {
     const supported = {
       aave: AAVE_CHAINS.includes(id), lista: !!MOOLAH[id], euler: EULER_CHAINS.includes(id),
@@ -59,7 +60,17 @@ it('matches the full 96a5b2f transaction scope on all 16 original chains', () =>
   expect(scope.sort((a, b) => a.id - b.id)).toEqual(baseline)
 })
 
-it('retains direct Blue routes and Bundler3 on BNB without enabling API indexing', () => {
+it('keeps action gates closed outside the baseline even for protocols absent from discovery', () => {
+  for (const { id } of chains) {
+    const row = baseline.find(chain => chain.id === id)
+    for (const protocol of protocolIds) {
+      if (!row?.market.includes(protocol)) expect(marketActionsEnabled(protocol, id)).toBe(false)
+      if (!row?.vault.includes(protocol)) expect(vaultActionsEnabled(protocol, id, usdc)).toBe(false)
+    }
+  }
+})
+
+it('retains Blue and Bundler3 deployments on BNB without enabling API indexing', () => {
   expect(isMorphoIndexed(56)).toBe(false)
   expect(hasMorpho(56)).toBe(true)
   expect(requireMorpho(56)).toMatchObject({

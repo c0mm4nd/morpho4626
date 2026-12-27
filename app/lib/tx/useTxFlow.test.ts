@@ -8,7 +8,7 @@ const { wallet, actions, state, getQueryData } = vi.hoisted(() => ({
   getQueryData: vi.fn(),
   wallet: { address: '0x1111111111111111111111111111111111111111', chainId: 1, connector: { id: 'test', uid: 'test', getProvider: vi.fn() } },
   actions: {
-    transport: undefined as unknown, switchChain: vi.fn(), getCode: vi.fn(), simulateCalls: vi.fn(), call: vi.fn(), readContract: vi.fn(), sendTransaction: vi.fn(), simulateContract: vi.fn(),
+    transport: undefined as unknown, getBlock: vi.fn(), switchChain: vi.fn(), getCode: vi.fn(), simulateCalls: vi.fn(), call: vi.fn(), readContract: vi.fn(), sendTransaction: vi.fn(), simulateContract: vi.fn(),
     waitForTransactionReceipt: vi.fn(), writeContract: vi.fn(),
   },
   state: { values: [] as unknown[], index: 0 },
@@ -51,6 +51,7 @@ beforeEach(() => {
   wallet.connector.getProvider.mockResolvedValue({ request: async () => ({}) })
   wallet.chainId = 1
   actions.transport = undefined
+  actions.getBlock.mockImplementation(async () => ({ number: 100n, timestamp: BigInt(Math.floor(Date.now() / 1000)) }))
   getQueryData.mockImplementation(([protocol, key, chainId]) => {
     if (protocol === 'aave' && key === 'markets') {
       return { markets: [spender, token, wallet.address].map(address => ({
@@ -59,7 +60,7 @@ beforeEach(() => {
     }
   })
   state.values = []
-  actions.simulateCalls.mockResolvedValue({ results: [{ status: 'success', data: '0x' }, { status: 'success' }] })
+  actions.simulateCalls.mockResolvedValue({ block: { number: 101n }, results: [{ status: 'success', data: '0x' }, { status: 'success' }] })
   actions.call.mockResolvedValue({ data: '0x' })
   actions.simulateContract.mockResolvedValue({ request: {} })
   actions.waitForTransactionReceipt.mockResolvedValue({ status: 'success' })
@@ -99,7 +100,7 @@ it('excludes skipped approvals and recovers new approvals after a failed bundle'
 })
 
 it('simulates the grant and operation together and stops before a wallet request on failure', async () => {
-  actions.simulateCalls.mockResolvedValue({ results: [{ status: 'success', data: '0x' }, { status: 'failure' }] })
+  actions.simulateCalls.mockResolvedValue({ block: { number: 101n }, results: [{ status: 'success', data: '0x' }, { status: 'failure' }] })
   expect(await render().run([approval, operation])).toBe(false)
   expect(actions.simulateCalls).toHaveBeenCalledWith({
     account: wallet.address, calls: [
@@ -114,7 +115,7 @@ it('simulates the grant and operation together and stops before a wallet request
 
 it('removes a consumed grant after a successful retry and skips stale revoke clicks', async () => {
   const supply = { ...approval, amount: 200000000000000000n }
-  actions.simulateCalls.mockResolvedValue({ results: [{ status: 'success', data: '0x' }, { status: 'success' }] })
+  actions.simulateCalls.mockResolvedValue({ block: { number: 101n }, results: [{ status: 'success', data: '0x' }, { status: 'success' }] })
   actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(supply.amount).mockResolvedValueOnce(supply.amount)
   actions.writeContract.mockRejectedValueOnce(Error('Rejected supply'))
   expect(await render().run([supply, operation])).toBe(false)
@@ -466,7 +467,7 @@ it.each(['cleared', 'debt remains', 'unverified'])('checks the mined share balan
       atomic: true, receipts: [{ transactionHash: hash }] })
   wallet.connector.id = 'shares-' + result
   wallet.connector.getProvider.mockResolvedValue({ request })
-  actions.simulateCalls.mockResolvedValue({ results: [1, 1, 1, 1, 0].map(n => ({ status: 'success', data: toHex(n) })) })
+  actions.simulateCalls.mockResolvedValue({ block: { number: 101n }, results: [1, 1, 1, 1, 0].map(n => ({ status: 'success', data: toHex(n) })) })
   actions.waitForTransactionReceipt.mockResolvedValue({ status: 'success', transactionHash: hash, blockNumber: 42n,
     logs: [{ address: token, data: toHex(12004n, { size: 32 }), topics: encodeEventTopics({ abi: erc20Abi,
       eventName: 'Transfer', args: { from: wallet.address as Address, to: spender } }) }] })
@@ -533,16 +534,34 @@ it.each([
   [-32601, -32601, true],
   [-32603, 'success', true],
   [-32601, 'revert', false],
+  ['success', 'unused', true],
+  ['revert', 'unused', false],
+  [-32601, 'behind', false],
+  [-32601, 'old simulation', false],
+  ['stalled', 'stalled', false],
+  ['stalled', -32601, false],
+  ['missing head', -32601, false],
+  ['missing block', 'success', true],
+  ['stalled', 'success', true],
 ] as const)('checks each RPC before approving (%s then %s)', async (first, second, expected) => {
   const attempts: (number | string)[] = []
+  const heads: (number | string)[] = []
   const endpoint = (url: string, response: number | string) => http(url, {
     fetchFn: async (_, init) => {
       const { id, method } = JSON.parse(String(init?.body))
+      const height = response === 'behind' ? 90 : 100
+      if (method === 'eth_getBlockByNumber') {
+        heads.push(response)
+        const timestamp = Math.floor(Date.now() / 1000) - (response === 'stalled' ? 190 : 0)
+        const result = response === 'missing head' ? null : { number: toHex(height), timestamp: toHex(timestamp) }
+        return Response.json({ jsonrpc: '2.0', id, result })
+      }
       expect(method).toBe('eth_simulateV1')
       attempts.push(response)
+      const number = response === 'missing block' ? undefined : toHex(response === 'old simulation' ? 91 : height + 1)
       const payload = typeof response === 'number'
         ? { error: { code: response, message: 'Method not found' } }
-        : { result: [{ calls: [0, 1, 2].map(i => ({
+        : { result: [{ number, calls: [0, 1, 2].map(i => ({
           status: response === 'revert' && i === 1 ? '0x0' : '0x1', returnData: '0x', gasUsed: '0x5208', logs: [],
         })) }] }
       return Response.json({ jsonrpc: '2.0', id, ...payload })
@@ -556,7 +575,8 @@ it.each([
   actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
   wallet.chainId = 999
   expect(await render(999).run([approval, operation])).toBe(expected)
-  expect(attempts).toEqual([first, second])
+  expect(attempts).toEqual(second === 'unused' ? [first] : [first, second])
+  expect(heads).toEqual(attempts)
   expect(actions.sendTransaction).toHaveBeenCalledTimes(expected ? 1 : 0)
   expect(actions.simulateContract).toHaveBeenCalledTimes(expected ? 1 : 0)
   expect(actions.writeContract).toHaveBeenCalledTimes(expected ? 1 : 0)

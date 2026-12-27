@@ -1,6 +1,6 @@
 import { encodeFunctionData, erc20Abi, isHash, maxUint256, toHex, type Address, type Hex, type PublicClient } from 'viem'
 import { permissionRead, withPermission } from '../leverage/permissions'
-import { checkApproval } from './preflight'
+import { checkApproval, simulateFresh } from './preflight'
 import type { ContractCall, TxStep } from './useTxFlow'
 
 const providers = new WeakSet<object>()
@@ -146,10 +146,12 @@ export async function sendRepayment(client: PublicClient, provider: Provider, wa
   const calls = withPermission(grant, undefined, step.call)
   const request = batchRequest(user, chainId, calls)
   const read: ContractCall = permissionRead(user, grant)
-  const { results } = await client.simulateCalls({ account: user, calls: [
+  const simulation = await simulateFresh(client, user, [
     ...request.params[0].calls.map(({ to, data }) => ({ to, data })),
     { to: grant.token, data: encodeFunctionData(read) },
-  ] })
+  ])
+  if (!simulation) throw Error('Atomic repayment requires eth_simulateV1.')
+  const { results } = simulation
   if (results.length !== calls.length + 1 || results.some(r => r.status !== 'success') || BigInt(results.at(-1)!.data!) !== 0n) {
     throw Error('Atomic repayment or allowance cleanup failed in simulation.')
   }

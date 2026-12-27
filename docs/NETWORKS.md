@@ -38,9 +38,9 @@ Aave 列为各池供应储备数之和。Euler 列为 EVK / Earn 接口返回的
 
 \* World Chain 保留详情和持仓发现。2026-12-27（新加坡时间，UTC+8）20:05:28 采集的 [Blue 原始请求](https://api.morpho.org/v0/blue/markets?chain_id=480) 和 20:12:57 采集的 [limit=1000 请求](https://api.morpho.org/v0/blue/markets?chain_id=480&limit=1000) 均返回 34 个不同的 `market_id`，`cursor` 均为 `null`。其中 25 个满足 `collateral_token` 非零地址且 `lltv_wad > 0`。20:05:29 采集的 [listed=true 全局列表](https://api.morpho.org/v0/blue/markets?listed=true&limit=1000) 按 `chain_id === 480` 筛选后为 0 个，故表中已收录市场数为 0。
 
-BNB Smart Chain 的 Morpho 直达入口沿用 `96a5b2f`。目录查询限于 15 条索引链，链上访问另按 16 条原有网络的 SDK 部署判断。2026-12-27 通过 BSC PublicNode 对 SDK 地址执行 `eth_getCode`，Blue、Bundler3、GeneralAdapter1 分别有 15582、1547、13830 字节代码。[基线矩阵](../app/lib/protocols/scope-96a5b2f.json) 来自该提交的协议部署表、Spark 非桥接金库地址、SDK 地址和路由能力。[对比测试](../app/lib/protocols/networks.test.ts) 同时检查当前目录范围和操作开关。
+BNB Smart Chain 的 Morpho 直达入口沿用 `96a5b2f`。目录查询限于 15 条索引链，链上访问另按 16 条原有网络的 SDK 部署判断。2026-12-27 通过 BSC PublicNode 对 SDK 地址执行 `eth_getCode`，Blue、Bundler3、GeneralAdapter1 分别有 15582、1547、13830 字节代码。[基线矩阵](../app/lib/protocols/scope-96a5b2f.json) 来自该提交的协议部署表、Spark 非桥接金库地址、SDK 地址和路由能力。[对比测试](../app/lib/protocols/networks.test.ts) 检查当前目录与操作开关的交集、Blue 和 GA1 地址、杠杆及兑换开关，另查目录外的操作开关。矩阵不覆盖页面、额度和交易编码。
 
-在生产预览打开 [Gauntlet x Lista BNB Vault](https://bscscan.com/address/0x57134a64b7cd9f9eb72f8255a671f5bf2fe3e2d0) 的 `/vaults/56/…` 直达页，可读取 WBNB 及份额价格并打开存取款面板。该地址按自定义 ERC-4626 显示。杠杆页有开仓和退出标签。市场详情仅用占位 ID 验证路由，未验证可成交市场。
+在生产预览打开 [Gauntlet x Lista BNB Vault](https://bscscan.com/address/0x57134a64b7cd9f9eb72f8255a671f5bf2fe3e2d0) 的 `/vaults/56/…` 直达页，可读取 WBNB 及份额价格并打开存取款面板。该地址按自定义 ERC-4626 显示。[直达页测试](../app/routes/vaults/detail.test.tsx) 关闭目录，分别验证 WBNB 和份额的正额度按钮，交易发往对应代币合约，内容均为 `approve(0x87c93660ECe6E68C6492EabBbBdbaafA102ae3a3, 0)`。金库本身未核验，不提供以它为 spender 的撤销。直达页还会批量检查同链 SDK Bundler3 注册表内其他官方适配器的已有额度。仅在正额度时显示撤销，BNB 上只有 GA1。杠杆页有开仓和退出标签。市场详情仅用占位 ID 验证路由，未验证可成交市场。
 
 ## 官方数据与合约
 
@@ -65,7 +65,20 @@ BNB Smart Chain 的 Morpho 直达入口沿用 `96a5b2f`。目录查询限于 15 
 
 两者 POST 均返回 `Access-Control-Allow-Origin: *`。请求使用 viem 的 `simulateCalls` 格式，区块为 `latest`，单个 `blockStateCalls` 元素包含从 0x11…11 到 0x22…22、0x33…33 的两个空数据调用及 viem 追加的零地址调用。结果仅验证当时的跨域访问和方法可用性。
 
-同轮复测原默认端点，World Chain 的 `https://worldchain-mainnet.g.alchemy.com/public` 返回 HTTP 401 和 -32600，X Layer 的 `https://rpc.xlayer.tech` 返回 HTTP 403 和 -32601。两者保留为备用。用户自定义节点仍排在首位。[普通授权预检](../app/lib/tx/preflight.ts) 逐个尝试，使用首个完整模拟结果，合约回滚仍会停止交易。全部节点均明确返回数值 -32601 才允许授权后再模拟业务调用。HTTP 错误、跨域失败、限流和混合错误均不能据此放行。原子 Max 还款仍要求整批模拟成功。
+### 公共端点的使用条件和降级
+
+- thirdweb 在 [World Chain 网络页](https://thirdweb.com/world-chain) 列出上述公共地址。[项目 API Key 文档](https://portal.thirdweb.com/account/api-keys) 说明专用 RPC Edge 使用项目凭据。未查到裸 URL 的固定匿名 RPS 或 SLA。[服务条款](https://thirdweb.com/terms) 保留停止服务的权利。
+- dRPC 在 [X Layer 钱包配置](https://drpc.org/chainlist/xlayer-mainnet-rpc) 列出无密钥地址。[限流说明](https://drpc.org/docs/howitworks/ratelimiting) 给出的免费层通常为 25 RPS，批量最多 3 项，超时上限 2 秒，网络可单独限流。每 30 天 5000 万 CU 从注册日起算，未确认匿名 X Layer 请求享有固定额度。[使用条款第 1.3 条](https://drpc.org/terms-of-use) 要求注册，限定个人使用或代表实体使用。公开配置未明确豁免匿名生产应用。
+- 选用依据为服务商公开配置和上述无密钥浏览器实测。需要保证容量或生产使用权限时，应向服务商确认适用条款和配额，配置已获授权的自定义 RPC。
+- [读取顺序](../app/lib/wagmi.ts) 为用户自定义 RPC、首选公共 RPC、原链默认 RPC，按 URL 去重。限流或连接失败时可回退读取。原节点也保留为模拟候选，但同轮模拟实测 World Chain 的 `https://worldchain-mainnet.g.alchemy.com/public` 返回 HTTP 401 和 -32600，X Layer 的 `https://rpc.xlayer.tech` 返回 HTTP 403 和 -32601。HTTP 失败均不能证明方法缺失。
+
+### 授权预检时效
+
+[预检](../app/lib/tx/preflight.ts) 按读取顺序逐个尝试，在同一端点并行请求最新区块和组合模拟。即使首选端点不支持模拟，也保留本轮读到的最新有效高度。模拟构造一个子块，用其高度减一核对父块，避免依赖合成时间戳。
+
+- 设出块间隔为 T。候补链头和模拟父块相对已读最高有效区块最多落后 `ceil(2 秒 / T)` 块，父块相对同端点链头最多领先同样的块数。这样允许并行请求跨越出块边界和约两秒的节点传播差异。World Chain、X Layer、BNB 分别容许 1、2、5 块。
+- 真实链头时间与本机时间偏差最多为 `max(10 秒, 3 × T)`，防止所有节点同步停滞。快链留出请求耗时和时钟误差，Ethereum 允许三个时隙共 36 秒。T 默认取锁定版本 viem 的 `blockTime`。缺值及 BNB、Tempo 的较快节奏按 2026-12-27 相隔 100 块的时间戳估算，单位毫秒，BNB 450、X Layer 1000、HyperEVM 约 1000、Tempo 540、Robinhood 130、Arc 500、Katana 1000。
+- 过期或无法核对时换下一个端点，全部不合格则停止授权。有效模拟中的回滚直接停止。只有所有端点链头有效且模拟均明确返回数值 -32601 时，普通授权才可在授权后单独模拟业务调用。原子 Max 还款始终需要有效的整批模拟。
 
 ## 浏览器与首屏
 
@@ -106,7 +119,7 @@ Markets 总行数从 1925 到 2151，Vaults 从 895 到 1081。Morpho 金库 APY
 
 第二阶段保留基线[协议和网络范围](../app/lib/protocols/verified.ts)。详情页按协议、链和产品标识匹配目录，操作面板继续执行原有链上核验和风险限制。[2A 分叉记录](MULTI_PROTOCOL_2A_FORK.md) 和 [2B 分叉记录](MULTI_PROTOCOL_2B_FORK.md) 记录抽测样本。新增的 Euler HyperEVM、Spark Vault V2 仍只读。第三阶段继续限定已验证的 Ethereum 路径。
 
-撤销已有 ERC-20 授权独立于交易范围。只读网络在执行层只允许单独的 `approve(spender, 0)`。[归属检查](../app/lib/tx/spender.ts) 对照链上的协议工厂、池 Provider、固定部署地址或已解析的协议目录记录。目录故障且没有可信记录时隐藏撤销按钮并说明原因。自定义 ERC-4626 的 `asset()` 和正额度不能证明协议归属。发送前重新核对目录或注册表，复读账户对该 spender 的链上额度，只有正额度才发送独立撤销，确认后再核对归零结果。
+撤销已有 ERC-20 授权独立于交易范围。只读网络在执行层只允许单独的 `approve(spender, 0)`。[归属检查](../app/lib/tx/spender.ts) 对照链上的协议工厂、池 Provider、固定部署地址或已解析的协议目录记录。目录故障且没有可信记录时隐藏该 spender 的撤销按钮并说明原因。自定义 ERC-4626 的 `asset()` 和正额度不能证明协议归属。发送前重新核对目录或注册表，复读账户对该 spender 的链上额度，只有正额度才发送独立撤销，确认后再核对归零结果。
 
 第三轮生产构建回放中，Plasma 和 Ethereum 上未收录的 Fluid 金库在空目录和 HTTP 503 下均无撤销按钮。同一地址补入 Plasma 测试目录且资产匹配后可见撤销。Gnosis Aave USDC 在点击时额度已归零的情况下没有发送请求，正额度时仅向测试钱包请求一次对目录 Pool 的零额度授权。13 条新增链逐一验证了只读入口。
 
