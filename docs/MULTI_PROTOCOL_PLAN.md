@@ -81,11 +81,44 @@ This includes exits that keep collateral and LitePSM positions sold through Velo
 starts debt-free, withdraw all collateral to enforce Morpho's health check, then return unsold collateral
 to the position in the same bundle.
 
-Only a fixed wallet pull with its own signed amount can reuse an approval equal to that amount.
-For Max and share-based repayments that rely on allowance to bound wallet spending, sign the reset,
-exact budget, repayment and final reset together. This rule also applies when the current grant
-already equals the budget. These repayments require an atomic wallet and a successful simulation of
-the whole sequence. See the [route review](STAGE3_LEVERAGE_DESIGN.md#s3b-budget).
+### Stage 2 Max repayment
+
+This policy covers Aave, Spark, Lista, Euler, Fluid and Morpho Blue. K is the confirmed spending
+limit in token base units, including up to 10 bps for interest and capped at the wallet balance.
+Only a fixed pull with its own signed amount can reuse an equal approval.
+
+- **Atomic wallets** simulate and sign `approve(0) → approve(K) → repay(MAX) → approve(0)` in
+  one required atomic batch. Never retry a failed batch as separate transactions.
+- **Ordinary EOAs** always send a fresh `approve(0)` followed by a fresh `approve(K)`, even when
+  the previous allowance was zero or exactly K. Wait for each receipt and verify the allowance.
+  Simulate repayment, recheck the confirmed position and read the latest on-chain allowance again
+  immediately before requesting the repayment signature. Stop if the position changed, the allowance
+  differs from K in either direction or a check fails. After settlement, revoke any remainder and
+  verify zero. Keep a standalone revoke available if the flow stops after approval.
+- **Tell users** that the app checks for external changes before signing. It cannot protect users who
+  change the same approval elsewhere between transactions. A reverted repayment leaves the earlier
+  approval in place.
+
+Use each protocol's full repayment operation. With the allowance still at K, the entire payment
+reverts if settling the confirmed debt costs more than K. Aave, Spark and Euler use `uint256.max`,
+and Fluid T1 uses `int256.min`. The direct Lista and Morpho Blue interfaces take all confirmed
+borrow shares. Interest raises the cost of those shares. A separate loan after signing can add
+shares outside the signed payment, so the EOA flow checks the receipt block for remaining debt
+before reporting full repayment.
+
+Stage 3 leveraged full exits still require an atomic wallet or EVC batch under the
+[route review](STAGE3_LEVERAGE_DESIGN.md#s3b-budget). The EOA repayment path cannot execute a leveraged exit.
+
+Run the [EOA fork tests](../scripts/stage2/repayment.fork.test.ts) on a separate clean Ethereum
+Osaka Anvil fork at block 26717329 on loopback port 19963. For the complete regression, start
+the [two stage 3 forks](STAGE3_LEVERAGE_DESIGN.md#s3b-budget) on ports 19943 and 19953 as well.
+
+```sh
+export OSAKA_REPAY=1 OSAKA_EULER=1 OSAKA_POOL=1
+npm run typecheck && npm run build && npm test
+```
+
+### Approval and cleanup rules
 
 For every change between two nonzero
 amounts, confirm a zero allowance first. Apply this rule to every token, including unknown tokens.

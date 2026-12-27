@@ -1,4 +1,4 @@
-import { encodeFunctionData, isHash, toHex, type Address, type Hex, type PublicClient } from 'viem'
+import { encodeFunctionData, erc20Abi, isHash, maxUint256, toHex, type Address, type Hex, type PublicClient } from 'viem'
 import { permissionRead, withPermission } from '../leverage/permissions'
 import { checkApproval } from './preflight'
 import type { ContractCall, TxStep } from './useTxFlow'
@@ -98,8 +98,8 @@ export async function sendBatch(provider: Provider, request: ReturnType<typeof b
 
 export type Repayment = Extract<TxStep, { kind: 'repayAll' }>
 
-// Collapse the plan before exposing it to any executor. A MAX or share-based
-// repayment can never enter the ordinary sequential approval path.
+// Keep the budget and the protocol-specific Max call together until we know
+// which wallet will sign. A normal reusable approval cannot enforce this cap.
 export function batchRepayment(steps: TxStep[]): [Repayment] {
   const [grant, pay, revoke] = steps
   if (steps.length !== 3 || grant.kind !== 'approve' || pay.kind !== 'call' || revoke.kind !== 'approve' ||
@@ -107,10 +107,36 @@ export function batchRepayment(steps: TxStep[]): [Repayment] {
   return [{ ...pay, kind: 'repayAll', amount: grant.amount, token: grant.token, spender: grant.spender }]
 }
 
+function eoaRepayment(client: PublicClient, user: Address, step: Repayment): TxStep[] {
+  const { token, spender, amount, beforeSign, call, label, settle, checkDebt } = step
+  if (!beforeSign || amount <= 0n || amount >= maxUint256) throw Error('Missing position check or finite repayment budget.')
+  const checkPosition = () => beforeSign('eoa')
+  const grant = { kind: 'approve' as const, token, spender }
+  return [
+    { ...grant, amount: 0n, label: 'Reset repayment allowance', fresh: true, beforeSign: checkPosition },
+    { ...grant, amount, label: 'Approve exact repayment budget', fresh: true, beforeSign: checkPosition },
+    { kind: 'call', label, call, settle,
+      beforeSign: async () => {
+        // Read again after simulation and the position refresh, just before the wallet prompt.
+        await checkPosition()
+        const current = await client.readContract({ address: token, abi: erc20Abi, functionName: 'allowance',
+          args: [user, spender], account: user, blockTag: 'latest' })
+        if (current !== amount) throw Error('Repayment allowance changed. Review the approval before retrying.')
+      },
+      verify: checkDebt && (async receipt => {
+        await checkDebt(client, receipt.blockNumber)
+        return settle?.(receipt) ?? 'Debt fully repaid.'
+      }),
+    },
+    { ...grant, amount: 0n, label: 'Revoke remaining allowance' },
+  ]
+}
+
 export async function sendRepayment(client: PublicClient, provider: Provider, walletId: string, user: Address, chainId: number,
   step: Repayment, checkWallet: () => void, report: (hash: Hex) => void) {
   if (!await atomicWallet(provider, user, chainId, walletId)) {
-    throw Error('Max repayment requires an atomic wallet. Enter a fixed amount for a partial repayment.')
+    if (await client.getCode({ address: user })) throw Error('Contract wallets need atomic calls for Max repayment.')
+    return eoaRepayment(client, user, step)
   }
   const grant = { kind: 'allowance' as const, token: step.token, spender: step.spender, amount: step.amount }
   const calls = withPermission(grant, undefined, step.call)

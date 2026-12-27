@@ -98,6 +98,31 @@ it.skipIf(process.env.OSAKA_POOL !== '1')('settles Core and Spark leverage using
         expect(method).toBe('wallet_getCallsStatus')
         return { id: last, status: 200, chainId: '0x1', atomic: true, receipts: [{ transactionHash: last }] }
       } }
+      async function signedExitRevert(cap: bigint, delta: bigint, raised: bigint) {
+        await approve(usdc, pool, cap + delta)
+        const confirmed = await buildPool(client, exit)
+        expect(confirmed.inputs.repayCap).toBe(cap)
+        expect(confirmed.currentGrants[0]).toBe(cap + delta)
+        const calls = confirmed.calls.map(c => ({ to: c.address, data: encodeFunctionData(c), value: toHex(0n) }))
+        const nonce = await client.getTransactionCount({ address: user })
+        const serializedTransaction = await wallet.signTransaction({ to: user, data: batchData(calls), ...gas, nonce: nonce + 2 })
+        await increase(1000000n)
+        await approve(usdc, pool, raised)
+        const before = await state()
+        await next()
+        const r = await mined(await client.sendRawTransaction({ serializedTransaction }), true)
+        const after = await state()
+        expect(r.logs).toHaveLength(0)
+        for (const key of ['walletC', 'walletD', 'supply', 'debt', 'currentGrants'] as const) expect(after[key]).toEqual(before[key])
+        record('signed exit reverted after debt and allowance increased', { cap, delta, raised, before, after })
+      }
+      // Original 3B acceptance sample, including the exact pre-existing USDC grant.
+      if (atomic) await branch(async () => {
+        await approve(weth, pool, open.seed)
+        await send(pool, encodeFunctionData({ abi: poolWrites, functionName: 'supply', args: [weth, open.seed, user, 0] }))
+        await increase(67000000n)
+        await signedExitRevert(67067001n, 0n, 75000000n)
+      })
       if (protocol === 'aave' && atomic) await branch(async () => {
         await approve(weth, pool, open.seed)
         await send(pool, encodeFunctionData({ abi: poolWrites, functionName: 'supply', args: [weth, open.seed, user, 0] }))
@@ -191,21 +216,7 @@ it.skipIf(process.env.OSAKA_POOL !== '1')('settles Core and Spark leverage using
               await rpc('evm_mine')
               cap = (await buildPool(client, req)).inputs.repayCap
             })
-            await approve(usdc, pool, cap + delta)
-            const confirmed = await buildPool(client, req)
-            expect(confirmed.currentGrants[0]).toBe(confirmed.inputs.repayCap + delta)
-            const calls = confirmed.calls.map(c => ({ to: c.address, data: encodeFunctionData(c), value: toHex(0n) }))
-            const nonce = await client.getTransactionCount({ address: user })
-            const serializedTransaction = await wallet.signTransaction({ to: user, data: batchData(calls), ...gas, nonce: nonce + 2 })
-            await increase(1000000n)
-            await approve(usdc, pool, cap + 8000000n)
-            const before = await state()
-            await next()
-            const r = await mined(await client.sendRawTransaction({ serializedTransaction }), true)
-            const after = await state()
-            expect(r.logs).toHaveLength(0)
-            for (const key of ['walletC', 'walletD', 'supply', 'debt', 'currentGrants'] as const) expect(after[key]).toEqual(before[key])
-            record('signed exit reverted after debt and allowance increased', { cap, delta, before, after })
+            await signedExitRevert(cap, delta, cap + 8000000n)
           })
           await branch(async () => {
             await increase(1000000n)

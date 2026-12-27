@@ -148,7 +148,16 @@ export function planMarketAction(input: MarketActionInput): MarketActionPlan {
             : call('repay', [params, amount, 0n, user, '0x'], 'Repay'),
           ...(fullRepay ? [revokeRemaining(market.params.loanToken, morpho)] : []),
         ]
-        return { next, steps: fullRepay ? batchRepayment(steps) : steps }
+        if (!fullRepay) return { next, steps }
+        const [payment] = batchRepayment(steps)
+        // Both Blue and Moolah encode a share count. A later loan can add
+        // shares that a direct repayment cannot see until the receipt.
+        payment.checkDebt = async (client, blockNumber) => {
+          const [, remaining] = await client.readContract({ address: morpho, abi: blueAbi,
+            functionName: 'position', args: [market.id, user], blockNumber })
+          if (remaining) throw Error('Confirmed shares repaid, but debt remains. Review your position.')
+        }
+        return { next, steps: [payment] }
       }
     }
   } catch (error) {

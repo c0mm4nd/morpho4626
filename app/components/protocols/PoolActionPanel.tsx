@@ -4,6 +4,7 @@ import { useAccount, usePublicClient } from 'wagmi'
 import { WalletButton } from '@/components/layout/WalletButton'
 import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
 import { HealthConfirmation, useHealthConfirmation } from '@/components/tx/HealthConfirmation'
+import { MaxRepaymentNotice } from '@/components/tx/MaxRepaymentNotice'
 import { Preview } from '@/components/tx/Preview'
 import { RevokeAllowance } from '@/components/tx/RevokeAllowance'
 import { TxSteps } from '@/components/tx/TxSteps'
@@ -91,6 +92,7 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
           { label: 'E-mode / Isolation', before: state ? `${state.mode || 'Off'} / ${isolated ? state.isolation === 'unknown' ? 'Check Pool' : 'On' : 'Off'}` : '—' },
           { label: 'Pool health factor', before: fmt.hf(state?.health, 6), after: fmt.hf(plan?.health, 6), changed: !!next && state?.health !== plan?.health, tone: plan?.warning || plan?.error ? 'text-destructive' : undefined },
         ]} />
+        {full && action === 'repay' && <MaxRepaymentNotice />}
         {plan?.notice && <p className="text-xs text-muted-foreground">{plan.notice}</p>}
         {full && <p className="text-xs">Max {action === 'repay' ? 'repays all variable debt' : 'withdraws the entire supply'}. The amount changes with interest.</p>}
         <p className="text-xs text-muted-foreground">Debt and health are estimates checked before signing. Interest and prices can change before execution.</p>
@@ -103,7 +105,7 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
         <RevokeAllowance chainId={chainId} flow={flow} token={target.asset} spender={target.pool}
           decimals={decimals} label={`${row.loan?.symbol} → Pool`} />
         <p className="text-[11px] text-muted-foreground">
-          {action === 'repay' ? 'Fixed repayments are capped by outstanding debt. Max requires an atomic wallet and includes up to 0.1% for interest.'
+          {action === 'repay' ? 'Fixed repayments are capped by outstanding debt. Confirm the revoke for any unused allowance.'
             : 'Direct Pool calls. Variable-rate borrowing only. Wrap native assets before supplying.'}
         </p>
       </CardContent>

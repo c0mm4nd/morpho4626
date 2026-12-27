@@ -1,12 +1,13 @@
 import { toast } from 'sonner'
 import { RpcRequestError, encodeFunctionData, erc20Abi, parseAbi, type Address } from 'viem'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { guardedSteps } from './guarded'
 import { useTxFlow, type TxStep } from './useTxFlow'
 
 const { wallet, actions, state } = vi.hoisted(() => ({
-  wallet: { address: '0x1111111111111111111111111111111111111111', chainId: 1, connector: { id: 'test', uid: 'test' } },
+  wallet: { address: '0x1111111111111111111111111111111111111111', chainId: 1, connector: { id: 'test', uid: 'test', getProvider: vi.fn() } },
   actions: {
-    simulateCalls: vi.fn(), call: vi.fn(), readContract: vi.fn(), sendTransaction: vi.fn(), simulateContract: vi.fn(),
+    getCode: vi.fn(), simulateCalls: vi.fn(), call: vi.fn(), readContract: vi.fn(), sendTransaction: vi.fn(), simulateContract: vi.fn(),
     waitForTransactionReceipt: vi.fn(), writeContract: vi.fn(),
   },
   state: { values: [] as unknown[], index: 0 },
@@ -46,6 +47,7 @@ const operation: TxStep = { kind: 'call', label: 'Operate', call: { address: spe
 
 beforeEach(() => {
   vi.resetAllMocks()
+  wallet.connector.getProvider.mockResolvedValue({ request: async () => ({}) })
   state.values = []
   actions.simulateCalls.mockRejectedValue(Error('Method not supported'))
   actions.call.mockResolvedValue({ data: '0x' })
@@ -197,6 +199,98 @@ it('checks the position after simulation when the bundle is the first signature'
 const sign: TxStep = { kind: 'task', wallet: true, label: 'Sign', run: async () => [bundle] }
 const approveCall = (amount: bigint) => ({
   to: token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, amount] }),
+})
+
+const maxRepay = { ...approval, ...operation, kind: 'repayAll' as const, beforeSign: vi.fn() }
+
+it('never splits a Max repayment after an atomic simulation fails', async () => {
+  const request = vi.fn().mockResolvedValue({ '0x1': { atomic: { status: 'supported' } } })
+  wallet.connector.getProvider.mockResolvedValue({ request })
+  actions.simulateCalls.mockRejectedValue(Error('Batch simulation failed'))
+  expect(await render().run([maxRepay])).toBe(false)
+  expect(request).toHaveBeenCalledOnce()
+  expect(actions.simulateCalls).toHaveBeenCalledOnce()
+  expect(actions.sendTransaction).not.toHaveBeenCalled()
+  expect(actions.writeContract).not.toHaveBeenCalled()
+})
+
+it('stops before the EOA reset if the refreshed budget shrank since confirmation', async () => {
+  const preview = { steps: [maxRepay], repayAll: 12004n }
+  const fresh = { ...preview, steps: [{ ...maxRepay, amount: approval.amount - 1n }] }
+  expect(await render().run(guardedSteps(preview, async () => fresh))).toBe(false)
+  expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/budget changed/))
+  expect(actions.sendTransaction).not.toHaveBeenCalled()
+})
+
+it.each([0n, approval.amount - 1n, approval.amount, approval.amount + 1n])(
+  'always mines fresh EOA Max approvals from %s, then checks the position and exact allowance before signing', async existing => {
+    const order: string[] = []
+    const settle = vi.fn(() => 'Repaid')
+    const beforeSign = vi.fn(async () => { order.push('position') })
+    const allowances = [existing, 0n, 0n, approval.amount, approval.amount, 10n, 0n]
+    actions.readContract.mockImplementation(async () => {
+      order.push('read')
+      return allowances.shift()
+    })
+    actions.sendTransaction.mockImplementation(async () => { order.push('approve') })
+    actions.simulateContract.mockImplementation(async () => { order.push('simulate'); return { request: {} } })
+    actions.writeContract.mockImplementation(async () => { order.push('repay') })
+    expect(await render().run([{ ...maxRepay, beforeSign, settle }])).toBe(true)
+    expect(order).toEqual([
+      'read', 'position', 'approve', 'read', 'read', 'position', 'approve', 'read',
+      'simulate', 'position', 'read', 'repay', 'read', 'approve', 'read',
+    ])
+    expect(actions.readContract.mock.calls[4][0]).toMatchObject({
+      address: token, functionName: 'allowance', args: [wallet.address, spender], blockTag: 'latest',
+    })
+    expect(actions.sendTransaction.mock.calls.map(([, tx]) => tx)).toMatchObject([
+      approveCall(0n), approveCall(approval.amount), approveCall(0n),
+    ])
+    expect(actions.simulateCalls).toHaveBeenCalledTimes(1)
+    expect(settle).toHaveBeenCalledOnce()
+    expect(render().steps.some(step => step.revoke)).toBe(false)
+  })
+
+it.each([0n, approval.amount - 1n, approval.amount + 1n, undefined])(
+  'blocks a changed or unreadable EOA Max allowance (%s) after simulation and offers recovery', async changed => {
+    actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(0n)
+      .mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+    if (changed == null) actions.readContract.mockRejectedValueOnce(Error('RPC unavailable'))
+    else actions.readContract.mockResolvedValueOnce(changed)
+    expect(await render().run([maxRepay])).toBe(false)
+    expect(actions.simulateContract).toHaveBeenCalledOnce()
+    expect(actions.writeContract).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/allowance changed|RPC unavailable/))
+    expect(render().steps.some(step => step.revoke)).toBe(true)
+  })
+
+it('never reuses a matching allowance restored by another app after the reset', async () => {
+  actions.readContract.mockResolvedValueOnce(approval.amount).mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+  expect(await render().run([maxRepay])).toBe(false)
+  expect(actions.sendTransaction).toHaveBeenCalledTimes(1)
+  expect(actions.writeContract).not.toHaveBeenCalled()
+})
+
+it.each([{ scaledPrincipal: 99n }, { scaledPrincipal: 101n }, { repayCollateral: 199n }])(
+  'stops when the confirmed position changes after EOA approval (%o)', async change => {
+    const preview = { steps: [maxRepay], repayAll: 12004n, scaledPrincipal: 100n, repayCollateral: 200n }
+    const rebuild = vi.fn(async () => actions.simulateContract.mock.calls.length ? { ...preview, ...change } : preview)
+    actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(0n)
+      .mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+    expect(await render().run(guardedSteps(preview, rebuild))).toBe(false)
+    expect(rebuild).toHaveBeenCalledTimes(4)
+    expect(actions.writeContract).not.toHaveBeenCalled()
+    expect(render().steps.some(step => step.revoke)).toBe(true)
+  })
+
+it('keeps the fresh grant recoverable after the signed EOA Max payment reverts', async () => {
+  actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(0n)
+    .mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount).mockResolvedValueOnce(approval.amount)
+  actions.waitForTransactionReceipt.mockResolvedValueOnce({ status: 'success' }).mockResolvedValueOnce({ status: 'success' })
+    .mockResolvedValueOnce({ status: 'reverted', transactionHash: '0x01' })
+  expect(await render().run([maxRepay])).toBe(false)
+  expect(actions.writeContract).toHaveBeenCalledOnce()
+  expect(render().steps.some(step => step.revoke)).toBe(true)
 })
 
 it.each([20_000_000_000_000_000n, 2_000_000n])('resets a rejected grant of %s before a smaller bundle retry', async amount => {

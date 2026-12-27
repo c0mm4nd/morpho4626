@@ -25,8 +25,9 @@ it('signs the entire simulated Max repayment including both resets on the select
     .toEqual([[spender, 0n], [spender, step.amount], [spender, 0n]])
 })
 
-it('never sends an independent approval or repayment if the wallet cannot batch', async () => {
+it('does not split repayment for a contract wallet without atomic support', async () => {
   const request = vi.fn().mockResolvedValue({ '0x1': { atomic: { status: 'ready' } } })
-  await expect(sendRepayment({} as PublicClient, { request }, 'ready', user, 1, step, vi.fn(), vi.fn())).rejects.toThrow(/atomic wallet/)
+  const client = { getCode: async () => '0x1234' } as unknown as PublicClient
+  await expect(sendRepayment(client, { request }, 'ready', user, 1, step, vi.fn(), vi.fn())).rejects.toThrow(/atomic calls/)
   expect(request).toHaveBeenCalledTimes(1)
 })

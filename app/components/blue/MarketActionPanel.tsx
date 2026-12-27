@@ -9,6 +9,7 @@ import { formatUnits, zeroAddress } from 'viem'
 import { HealthFactor, healthTone, toneClass } from '@/components/data/display'
 import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
 import { HealthConfirmation, useHealthConfirmation } from '@/components/tx/HealthConfirmation'
+import { MaxRepaymentNotice } from '@/components/tx/MaxRepaymentNotice'
 import { Preview, type PreviewRow } from '@/components/tx/Preview'
 import { RevokeAllowance } from '@/components/tx/RevokeAllowance'
 import { TxSteps } from '@/components/tx/TxSteps'
@@ -93,7 +94,10 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
 
   const usesCollateral = action === 'supplyCollateral' || action === 'withdrawCollateral'
   const token = usesCollateral ? collateral : loan
-  const amount = parseAmount(value, token?.decimals)
+  // A refresh can accrue interest while Max is selected. Keep the input and
+  // the all-shares plan in sync until the user edits the amount.
+  const displayed = action === 'repay' && isMax && position && loan ? formatUnits(position.borrowAssets, loan.decimals) : value
+  const amount = parseAmount(displayed, token?.decimals)
 
   const plan = useMemo(() => !detail.error && position && user
     ? planMarketAction({
@@ -181,10 +185,10 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
 
         <AmountInput
           label={marketActionLabels[action]}
-          value={value}
+          value={displayed}
           onChange={(next, fromMax) => {
             setValue(next)
-            setIsMax(fromMax)
+            setIsMax(fromMax && (action !== 'repay' || max === position?.borrowAssets))
           }}
           token={token}
           balance={user ? balance : undefined}
@@ -196,6 +200,10 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
         />
 
         <Preview rows={positionRows(detail, position, plan?.next)} />
+        {loan && plan?.steps[0]?.kind === 'repayAll' && <>
+          <p className="break-all text-xs">Max repayment budget: {formatUnits(plan.steps[0].amount, loan.decimals)} {loan.symbol}</p>
+          <MaxRepaymentNotice byShares />
+        </>}
         {plan?.next && (mode === 'borrow') && plan.next.borrowShares > 0n && (
           <div className="flex items-center justify-between rounded-md bg-muted/40 px-2.5 py-1.5 text-xs">
             <span className="text-muted-foreground">Liquidation price</span>
@@ -224,9 +232,7 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
           </Button>
         )}
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          {loan && plan?.steps[0]?.kind === 'repayAll'
-            ? `Max repayment requires an atomic wallet. Spending cap including interest: ${formatUnits(plan.steps[0].amount, loan.decimals)} ${loan.symbol}.`
-            : 'Direct calls to Morpho Blue. Every call is simulated before signing.'}
+          Direct calls to Morpho Blue. Every call is simulated before signing.
           {position && position.market.params.collateralToken !== zeroAddress && <> Current health: <HealthFactor value={position.borrowShares === 0n ? undefined : position.healthFactor} className="text-[11px]" /></>}
         </p>
       </CardContent>

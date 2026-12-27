@@ -1,7 +1,7 @@
 import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
-import { BaseError, erc20Abi, type Abi, type Address, type Hex, type TransactionReceipt } from 'viem'
+import { BaseError, erc20Abi, type Abi, type Address, type Hex, type PublicClient, type TransactionReceipt } from 'viem'
 import { useAccount, useConfig } from 'wagmi'
 import {
   call, getAccount, getPublicClient, readContract, sendTransaction, simulateContract, switchChain, writeContract,
@@ -21,9 +21,9 @@ export type ContractCall = {
 }
 
 export type TxStep =
-  | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; standalone?: boolean; recoverReused?: boolean; beforeSign?: (current?: bigint) => Promise<void> }
+  | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; fresh?: boolean; standalone?: boolean; recoverReused?: boolean; beforeSign?: (current?: bigint) => Promise<void> }
   | { kind: 'call'; label: string; call: ContractCall; settle?: Settlement; verify?: (receipt: TransactionReceipt) => Promise<string>; expectedResult?: bigint; maximumResult?: bigint; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
-  | { kind: 'repayAll'; label: string; token: Address; spender: Address; amount: bigint; call: ContractCall; settle?: Settlement; beforeSign?: () => Promise<void> }
+  | { kind: 'repayAll'; label: string; token: Address; spender: Address; amount: bigint; call: ContractCall; settle?: Settlement; beforeSign?: (mode?: 'eoa') => Promise<void>; checkDebt?: (client: PublicClient, block: bigint) => Promise<void> }
   | { kind: 'atomic'; permissions: Permission[]; label: string; send: (checkWallet: () => void, report: (hash: Hex) => void) => Promise<Hex>; verify: (receipt: TransactionReceipt) => Promise<string> }
   | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint; beforeSign?: () => Promise<void> }
   /** Runs arbitrary async work (e.g. typed-data signatures) and may return extra steps to append. */
@@ -125,7 +125,10 @@ export function useTxFlow(chainId: number) {
         if (step.kind === 'approve') {
           const approval = { account, chainId, token: step.token, spender: step.spender }
           const allowance = await allowanceOf(approval)
-          if (allowance === step.amount) {
+          if (step.fresh && step.amount > 0n && allowance !== 0n) {
+            throw Error('Repayment allowance changed after reset. Review the approval before retrying.')
+          }
+          if (!step.fresh && allowance === step.amount) {
             if (allowance === 0n) clearRecovery(step)
             else {
               pendingGrants.set(approvalKey(approval), approval)
@@ -172,9 +175,15 @@ export function useTxFlow(chainId: number) {
         } else if (step.kind === 'atomic' || step.kind === 'repayAll') {
           checkWallet()
           const report = (hash: Hex) => update(index, { hash })
-          hash = step.kind === 'atomic' ? await step.send(checkWallet, report)
+          const result = step.kind === 'atomic' ? await step.send(checkWallet, report)
             : await sendRepayment(getPublicClient(config, { chainId })!, await connector!.getProvider() as Provider,
               connector!.id, account, chainId, step, checkWallet, report)
+          if (Array.isArray(result)) {
+            insertNext(result)
+            update(index, { label: 'Prepare separate repayment transactions', status: 'done' })
+            continue
+          }
+          hash = result
           batchSent = true
         } else if (step.kind === 'raw') {
           // Simulate the full bundle first so reverts (e.g. vaults that only redeem through a request queue)

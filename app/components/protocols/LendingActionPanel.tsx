@@ -4,6 +4,7 @@ import { useAccount, usePublicClient, useReadContract } from 'wagmi'
 import { WalletButton } from '@/components/layout/WalletButton'
 import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
 import { HealthConfirmation, useHealthConfirmation } from '@/components/tx/HealthConfirmation'
+import { MaxRepaymentNotice } from '@/components/tx/MaxRepaymentNotice'
 import { Preview } from '@/components/tx/Preview'
 import { RevokeAllowance } from '@/components/tx/RevokeAllowance'
 import { TxSteps } from '@/components/tx/TxSteps'
@@ -136,8 +137,9 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
       ...(plan?.budget ? [{ label: 'Max repayment budget', before: units(plan.budget) }] : []),
     ]} />
     <p className="text-xs text-muted-foreground">{state?.description} {plan?.note} Estimates are checked before signing. Interest and prices may change before execution.</p>
-    {full && <p className="text-xs">Max settles the entire position on this side.{action === 'repay' && ' Requires an atomic wallet.'} The amount can change with interest and rounding.</p>}
-    {action === 'repay' && <p className="text-xs text-muted-foreground">Max includes up to 0.1% for interest. For a partial repayment, confirm any remaining allowance revoke.</p>}
+    {full && (action === 'repay' ? <MaxRepaymentNotice byShares={!!row.lista} />
+      : <p className="text-xs">Max withdraws the entire balance. The amount can change with interest and rounding.</p>)}
+    {!full && action === 'repay' && <p className="text-xs text-muted-foreground">Confirm the revoke for any unused allowance.</p>}
     {blocked && <p className="break-words text-xs text-destructive">{blocked} <button className="underline" onClick={() => live.blocked ? live.retry() : quote.retry()}>Refresh</button></p>}
     <HealthConfirmation risk={risk} disabled={flow.running} />
     <TxSteps steps={flow.steps} chainId={chainId} />

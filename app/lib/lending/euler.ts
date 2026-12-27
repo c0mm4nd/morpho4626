@@ -198,7 +198,7 @@ export async function readEuler(client: PublicClient, row: LendingRow, user: Add
         debtAfter: repay ? full ? 0n : debt - amount : debt } : simulated
       return risk({ ...outcome, steps: repay && full ? batchRepayment(steps) : steps, budget, collateralAfter, sharesReceived: minted, sharesSpent: burned,
         redeemable, borrow: action === 'borrow' ? borrowOutcome(debt, amount) : undefined,
-        scaledPrincipal: exact * 10n ** 27n / accumulator >> 31n, repayAll: repay && full ? debt : undefined,
+        repayCollateral: shares, scaledPrincipal: exact * 10n ** 27n / accumulator >> 31n, repayAll: repay && full ? debt : undefined,
         assetsReceived: withdraw ? full ? deposited : amount : action === 'borrow' ? amount : undefined,
         note: [rounding && 'Rounding loss ≥ 0.1%.', needsApproval && 'Health is a lower bound until the funded batch is simulated after approval.',
           repay && full && 'Max clears debt and disables the controller.'].filter(Boolean).join(' ') })

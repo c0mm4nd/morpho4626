@@ -18,7 +18,7 @@ export type PoolState = {
   pool: Address; asset: Address; user: Address; wallet: bigint; allowance: bigint; modern: boolean; mode: number
   isolation: 'legacy' | 'removed' | 'unknown'
   reserve: Position & ReturnType<typeof reserveConfig> & { modeBorrowable: boolean }
-  others: Position[]; health: bigint; available: bigint; liquidity: bigint
+  others: (Position & { token?: Address; scaledSupply?: bigint })[]; health: bigint; available: bigint; liquidity: bigint
   supplyIndex: bigint; debtIndex: bigint; scaledSupply: bigint; scaledDebt: bigint
   totalScaledSupply: bigint; totalScaledDebt: bigint; stableTotal: bigint
 }
@@ -147,6 +147,9 @@ export function planPool(s: PoolState, input: PoolInput, confirmedLimit?: bigint
     sharesSpent: action === 'withdraw' ? delta : undefined,
     assetsReceived: action === 'withdraw' || action === 'borrow' ? amount : undefined,
     borrow: action === 'borrow' ? borrowOutcome(r.debt, amount, next.debt) : undefined,
+    repayCollateral: full && action === 'repay'
+      ? [s.mode, r.collateral, s.scaledSupply, ...s.others.filter(p => p.collateral).map(p => [p.token, p.scaledSupply].join(':'))].join('/')
+      : undefined,
     debtAfter: next.debt, scaledPrincipal: s.scaledDebt, repayAll: full && action === 'repay' ? amount : undefined,
   }
 }

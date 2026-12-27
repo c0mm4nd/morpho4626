@@ -27,7 +27,11 @@ export async function latestBlock(client: PublicClient) {
   return block.number
 }
 
-export type ActionPlan = Outcomes & { steps: TxStep[]; error?: string; confirmedAmount?: bigint }
+export type ActionPlan = Outcomes & {
+  steps: TxStep[]; error?: string; confirmedAmount?: bigint
+  /** Raw collateral units or shares, independent of interest accrual. */
+  repayCollateral?: bigint | string
+}
 
 function fingerprint(step: TxStep) {
   if (step.kind === 'approve') return [step.token, step.spender, step.amount].join('/')
@@ -76,13 +80,23 @@ export function guardedSteps(preview: ActionPlan, rebuild: () => Promise<ActionP
         if (step.kind === 'call') return { ...step, beforeSign }
         if (step.kind !== 'approve' && step.kind !== 'repayAll') throw new Error('Unexpected step')
         if (!step.amount) return step
-        return { ...step, beforeSign: async () => {
+        const checkBudget = async () => {
           // The approval is already encoded. Check both bounds again if
           // the wallet balance or the full repayment cost changed.
           const latest = await check()
           const fresh = latest.steps[index]
           if (fresh?.kind !== step.kind || step.amount > fresh.amount || step.amount < (latest.repayAll ?? 0n)) {
             throw new Error('Approval outside the latest repayment budget. Review the new preview.')
+          }
+          return latest
+        }
+        if (step.kind === 'approve') return { ...step, beforeSign: async () => { await checkBudget() } }
+        return { ...step, beforeSign: async (mode?: 'eoa') => {
+          const latest = await checkBudget()
+          const confirmed = preview.steps[index]
+          if (mode === 'eoa' && (confirmed.kind !== 'repayAll' || confirmed.amount !== step.amount ||
+              preview.scaledPrincipal !== latest.scaledPrincipal || preview.repayCollateral !== latest.repayCollateral)) {
+            throw Error('Position or repayment budget changed. Review the new preview.')
           }
         } }
       })

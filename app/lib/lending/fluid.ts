@@ -81,7 +81,7 @@ export function planFluid(s: FluidState, input: Input, confirmed?: Plan): Plan {
     },
   })
   if (repay) steps.push(approve(loan, 0n))
-  return risk({ steps: repay && full ? batchRepayment(steps) : steps, budget, health, debtAfter, collateralAfter, scaledPrincipal: s.debtRaw,
+  return risk({ steps: repay && full ? batchRepayment(steps) : steps, budget, health, debtAfter, collateralAfter, repayCollateral: s.collateralRaw, scaledPrincipal: s.debtRaw,
     borrow: borrow ? borrowOutcome(debt, amount, debtAfter, fluidFee(s, amount, s.fee), s.fee) : undefined,
     repayAll: cost, assetsReceived: withdraw || borrow ? amount : undefined })
 }
