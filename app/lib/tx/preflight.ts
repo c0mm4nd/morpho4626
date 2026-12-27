@@ -1,6 +1,7 @@
 import { createPublicClient, type FallbackTransport, encodeFunctionData, erc20Abi, hexToBigInt, type Address, type Hex, type PublicClient } from 'viem'
-import { rpcTimeout } from '../rpcTransport'
 import type { TxStep } from './useTxFlow'
+
+export const preflightTimeout = 4_000
 
 type Approval = Extract<TxStep, { kind: 'approve' }>
 
@@ -43,7 +44,21 @@ const blockTimes: Record<number, number> = {
   57073: 1000, 59144: 5260, 534352: 2000, 747474: 1000,
 }
 
-export async function simulateFresh(client: PublicClient, account: Address, calls: { to: Address; data: Hex; value?: bigint }[]) {
+export async function simulateFresh(client: PublicClient, account: Address, calls: { to: Address; data: Hex; value?: bigint }[],
+  onSwitch?: (switching: boolean) => void) {
+  let switching = false
+  try {
+    return await checkEndpoints(client, account, calls, () => {
+      switching = true
+      onSwitch?.(true)
+    })
+  } finally {
+    if (switching) onSwitch?.(false)
+  }
+}
+
+async function checkEndpoints(client: PublicClient, account: Address, calls: { to: Address; data: Hex; value?: bigint }[],
+  onFirstSwitch: () => void) {
   const interval = blockTimes[client.chain?.id ?? 0] ?? client.chain?.blockTime ?? 1000
   // Allow one Ethereum slot of RPC lag (at least two blocks). This covers
   // request jitter while still rejecting the observed 186–197 s old replays.
@@ -58,6 +73,7 @@ export async function simulateFresh(client: PublicClient, account: Address, call
   const errors: unknown[] = []
   let latest = 0n
   for (const endpoint of endpoints) {
+    if (errors.length === 1) onFirstSwitch()
     const node = endpoint ? createPublicClient({ chain: client.chain, transport: () => endpoint }) : client
     // Follow the read transport's priority. Retain the highest fresh head
     // even when that endpoint cannot simulate, without another round trip.
@@ -65,7 +81,7 @@ export async function simulateFresh(client: PublicClient, account: Address, call
     // keeping a completed head even when only the simulation times out.
     let timer: ReturnType<typeof setTimeout>
     const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('RPC preflight timed out.')), rpcTimeout)
+      timer = setTimeout(() => reject(new Error('RPC preflight timed out.')), preflightTimeout)
     })
     const [head, simulation] = await Promise.allSettled([
       Promise.race([node.getBlock({ blockTag: 'latest' }), deadline]),
@@ -103,11 +119,11 @@ export async function simulateFresh(client: PublicClient, account: Address, call
 // eth_simulateV1 runs consecutive calls against one ephemeral state, so the
 // transfer sees the approval without guessing an ERC-20's storage layout.
 export async function preflight(client: PublicClient, account: Address, approval: Approval,
-  next: Extract<TxStep, { kind: 'call' | 'raw' }>) {
+  next: Extract<TxStep, { kind: 'call' | 'raw' }>, onSwitch?: (switching: boolean) => void) {
   const operation = next.kind === 'call'
     ? { to: next.call.address, data: encodeFunctionData(next.call), value: next.call.value }
     : { to: next.to, data: next.data, value: next.value }
-  const simulation = await simulateFresh(client, account, [{ to: approval.token, data: approveData(approval) }, operation])
+  const simulation = await simulateFresh(client, account, [{ to: approval.token, data: approveData(approval) }, operation], onSwitch)
   // Only unanimous -32601 permits relying on the ordinary post-approval simulation.
   if (!simulation) return
   // A completed simulation is authoritative, including an on-chain revert.

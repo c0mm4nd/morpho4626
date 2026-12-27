@@ -42,7 +42,7 @@ function RpcSettings() {
     <Card className="gap-3 py-4">
       <CardHeader className="px-4">
         <CardTitle className="text-sm">Network RPCs</CardTitle>
-        <CardDescription className="text-xs">Your RPC is tried first, followed by the public endpoints in the order shown. Overrides are stored in this browser.</CardDescription>
+        <CardDescription className="text-xs">Your RPC is tried first, followed by the public endpoints in the order shown. Public fallbacks receive the addresses you query and the call data. Overrides are stored in this browser.</CardDescription>
       </CardHeader>
       <CardContent className="px-4">
         <Form {...form}>
@@ -56,7 +56,7 @@ function RpcSettings() {
                   <FormItem className="grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1">
                     <FormLabel className="text-xs">{chain.name}</FormLabel>
                     <FormControl>
-                      <Input {...field} value={field.value ?? ''} placeholder="Custom RPC (optional)"
+                      <Input {...field} value={field.value ?? ''} placeholder="Custom HTTPS RPC (optional)"
                         className="h-8 font-mono md:text-xs" autoComplete="off" spellCheck={false} />
                     </FormControl>
                     <FormMessage className="col-start-2" />
@@ -67,6 +67,7 @@ function RpcSettings() {
                 )}
               />
             ))}
+            <p className="text-xs text-muted-foreground">Reset clears the form. Click Save and reload to apply the reset.</p>
             <div className="flex justify-end gap-2 border-t pt-3">
               <Button size="sm" type="button" variant="outline" onClick={() => form.reset({ urls: defaults })}>Reset</Button>
               <Button size="sm" type="submit">Save and reload</Button>

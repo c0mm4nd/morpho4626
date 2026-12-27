@@ -56,15 +56,70 @@ BNB Smart Chain 的 Morpho 直达入口沿用 `96a5b2f`。目录查询限于 15 
 
 ## 29 链公共 RPC 与回退顺序
 
-2026-12-27（新加坡时间）对照 `c3e45ab`。[公共表及传输参数](../app/lib/rpcTransport.ts) 包含 29 × 3 个免密钥 HTTPS 地址。同一链上选择三个不同的公开服务方。无法从外部确认聚合网关是否共享上游节点或机房。候选来自 [ChainList](https://chainlist.org/rpcs.json)、官方网络资料及服务商的公开入口。表中每链从上到下为读取及预检顺序。
+2026-12-27（新加坡时间）核对[运行配置](../app/lib/rpcTransport.ts)。下表每个 URL 的链接都指向列出该地址的链方文档或提供方公共服务页。核对的是公开、免密钥的使用入口。共享节点仍有限流和方法限制，公开列表不保证生产容量、持续授权或底层节点独立。仅出现在第三方聚合列表或能返回 HTTP 200 的地址不纳入。
 
-- [wagmi](../app/lib/wagmi.ts) 先试用户配置，再试公共表。按解析后的 URL 去重，不再追加未经筛选的 viem 默认 URL。[Settings](../app/routes/settings.tsx) 显示公共顺序。自定义 URL 仅存本机，故障时查询会到达后备服务商，可能包含查询的账户地址和调用数据。
-- 两层 `retryCount: 0`，不做后台探活或动态排名。HTTP 超时 4 秒。单端点错误可立即切换，保留 viem 对执行回滚等错误的终止规则。现有页面查询层的重试、缓存与刷新策略不变。
-- 按组合模拟可用性、重复读取成功次数、读取延迟和限流情况排固定顺序。HyperEVM 的官方节点虽读得快，但此前四轮中三轮失败，本次也缺少模拟，故安排在两家支持模拟的网关之后。World Chain 的 dRPC 重复读出现错误 19，Stable 的 dRPC 也有相同问题，均未选用。Metis 的 OnFinality 一轮落后 139709 块，已排除。
-- `http.batch` 的单位是 JSON-RPC 方法数，等待 0 ms。dRPC、Sentio、thirdweb 最多 3 项，其他通过 10 项的节点最多 5 项。SwiftNodes 拒绝两项批量，用户 RPC 能力未知，两者均单发。合约层 Multicall3 的 4096 字节分组和 Spark 的原子读取不变。
-- 预检在当前端点并发发出链头与模拟，成功即停。每个端点另设 4 秒计时，包括响应头到达后正文停滞的情况。三个公共节点的合计等待预算为 12 秒，含独立自定义节点最多 16 秒，另有事件循环调度开销。超时、HTTP 错误、缺失链头与落后结果均不能当作方法缺失。只有全部端点的链头都有效且模拟都明确给出数值 `-32601` 才能按下文规则跳过。详见[配置与预检测试](../app/lib/rpc.test.ts)及[交易流程测试](../app/lib/tx/useTxFlow.test.ts)。
+| 网络和链 ID | 首选及依据 | 第二项及依据 | 第三项及依据 |
+|---|---|---|---|
+| Ethereum 1 | [`https://ethereum-rpc.publicnode.com`](https://ethereum.publicnode.com/) | [`https://eth.drpc.org`](https://drpc.org/chainlist) | [`https://rpc-eth.blockmachine.io`](https://blockmachine.io/docs/ethereum-rpc) |
+| OP Mainnet 10 | [`https://mainnet.optimism.io`](https://docs.optimism.io/op-mainnet/network-information/connecting-to-op) | [`https://optimism-rpc.publicnode.com`](https://optimism.publicnode.com/) | [`https://rpc-optimism.blockmachine.io`](https://blockmachine.io/docs/optimism-rpc) |
+| BNB Smart Chain 56 | [`https://bsc-rpc.publicnode.com`](https://bsc.publicnode.com/) | [`https://bsc-dataseed.bnbchain.org`](https://docs.bnbchain.org/bnb-smart-chain/developers/json_rpc/json-rpc-endpoint/) | [`https://rpc-bsc.blockmachine.io`](https://blockmachine.io/docs/bnb-chain-rpc) |
+| Gnosis 100 | [`https://rpc.gnosischain.com`](https://docs.gnosischain.com/tools/wallets/metamask/) | [`https://gnosis-rpc.publicnode.com`](https://gnosis.publicnode.com/) | [`https://gnosis.drpc.org`](https://drpc.org/chainlist) |
+| Unichain 130 | [`https://unichain-rpc.publicnode.com`](https://unichain.publicnode.com/) | [`https://unichain.drpc.org`](https://drpc.org/chainlist) | [`https://mainnet.unichain.org`](https://docs.unichain.org/docs/technical-information/network-information) |
+| Polygon 137 | [`https://polygon-bor-rpc.publicnode.com`](https://polygon.publicnode.com/) | [`https://rpc-polygon.blockmachine.io`](https://blockmachine.io/docs/polygon-rpc) | [`https://public.1rpc.io/matic`](https://www.1rpc.io/ecosystem/polygon) |
+| Monad 143 | [`https://rpc3.monad.xyz`](https://docs.monad.xyz/developer-essentials/network-information) | [`https://rpc2.monad.xyz`](https://docs.monad.xyz/developer-essentials/network-information) | [`https://rpc.monad.xyz`](https://docs.monad.xyz/developer-essentials/network-information) |
+| Sonic 146 | [`https://rpc.soniclabs.com`](https://docs.soniclabs.com/sonic/build-on-sonic/getting-started) | [`https://sonic-rpc.publicnode.com`](https://sonic.publicnode.com/) | [`https://sonic-json-rpc.stakely.io`](https://docs.stakely.io/public-nodes/public-endpoints) |
+| X Layer 196 | [`https://rpc.xlayer.tech`](https://web3.okx.com/onchainos/dev-docs/xlayer/developer/rpc-endpoints/rpc-endpoints) | [`https://xlayer.drpc.org`](https://drpc.org/chainlist) | [`https://rpc.nodeflare.app/xlayer/public`](https://nodeflare.app/chains/xlayer) |
+| ZKsync Era 324 | [`https://mainnet.era.zksync.io`](https://docs.zksync.io/zksync-network/zksync-era/network-details) | [`https://public.1rpc.io/zksync2-era`](https://www.1rpc.io/ecosystem/zksync) | [`https://zksync.drpc.org`](https://drpc.org/chainlist) |
+| World Chain 480 | [`https://worldchain-mainnet.g.alchemy.com/public`](https://docs.world.org/world-chain/quick-start/info) | [`https://rpc.swiftnodes.io/rpc/worldchain`](https://swiftnodes.io/public-rpc/world-chain) | — |
+| Stable 988 | [`https://rpc.stable.xyz`](https://www.stable.xyz/docs/en/reference/mainnet-information) | [`https://stable-evm-rpc.publicnode.com`](https://stable.publicnode.com/) | — |
+| HyperEVM 999 | [`https://hyperliquid-rpc.publicnode.com`](https://hyperliquid.publicnode.com/) | [`https://hyperliquid.drpc.org`](https://drpc.org/chainlist) | [`https://rpc.hyperliquid.xyz/evm`](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm) |
+| Metis 1088 | [`https://metis-rpc.publicnode.com`](https://metis.publicnode.com/) | [`https://metis.drpc.org`](https://drpc.org/chainlist) | [`https://andromeda.metis.io/?owner=1088`](https://docs.metis.io/andromeda/dapp/infra/rpcs) |
+| Soneium 1868 | [`https://soneium-rpc.publicnode.com`](https://soneium.publicnode.com/) | [`https://soneium.drpc.org`](https://drpc.org/chainlist) | [`https://rpc.soneium.org`](https://docs.soneium.org/docs/builders/overview) |
+| Tempo 4217 | [`https://tempo-rpc.publicnode.com`](https://tempo.publicnode.com/) | [`https://tempo-mainnet.drpc.org`](https://drpc.org/chainlist) | [`https://rpc.tempo.xyz`](https://tempo.com/docs/get-started/connect-to-tempo) |
+| MegaETH 4326 | [`https://mainnet.megaeth.com/rpc`](https://docs.megaeth.com/user-guide/connect) | [`https://megaeth.drpc.org`](https://drpc.org/chainlist) | — |
+| Robinhood Chain 4663 | [`https://robinhood-rpc.publicnode.com`](https://robinhood.publicnode.com/) | [`https://rpc-robinhood.blockmachine.io`](https://blockmachine.io/docs/robinhood-rpc) | [`https://robinhood.drpc.org`](https://drpc.org/chainlist) |
+| Mantle 5000 | [`https://rpc.mantle.xyz`](https://docs.mantle.xyz/network/for-users/how-to-guides/connecting-wallet-to-mantle-network) | [`https://mantle-rpc.publicnode.com`](https://mantle.publicnode.com/) | [`https://rpc-mantle.blockmachine.io`](https://blockmachine.io/docs/mantle-rpc) |
+| Arc 5042 | [`https://arc-rpc.publicnode.com`](https://arc.publicnode.com/) | [`https://rpc-arc.blockmachine.io`](https://blockmachine.io/docs/arc-rpc) | [`https://rpc.mainnet.arc.io`](https://docs.arc.io/arc/references/connect-to-arc) |
+| Base 8453 | [`https://base-rpc.publicnode.com`](https://base.publicnode.com/) | [`https://rpc-base.blockmachine.io`](https://blockmachine.io/docs/base-rpc) | [`https://base.drpc.org`](https://drpc.org/chainlist) |
+| Plasma 9745 | [`https://rpc.swiftnodes.io/rpc/plasma`](https://swiftnodes.io/public-rpc/plasma) | [`https://rpc.plasma.to`](https://www.plasma.org/docs/plasma-chain/network-information/connect-to-plasma) | — |
+| Arbitrum One 42161 | [`https://arb1.arbitrum.io/rpc`](https://docs.arbitrum.io/build-decentralized-apps/reference/node-providers) | [`https://arbitrum-one-rpc.publicnode.com`](https://arbitrum.publicnode.com/) | [`https://arbitrum.drpc.org`](https://drpc.org/chainlist) |
+| Celo 42220 | [`https://celo-rpc.publicnode.com`](https://celo.publicnode.com/) | [`https://celo-json-rpc.stakely.io`](https://docs.stakely.io/public-nodes/public-endpoints) | [`https://forno.celo.org`](https://docs.celo.org/network) |
+| Avalanche 43114 | [`https://avalanche-c-chain-rpc.publicnode.com`](https://avalanche.publicnode.com/) | [`https://api.avax.network/ext/bc/C/rpc`](https://build.avax.network/docs/rpcs/c-chain) | [`https://avalanche.drpc.org`](https://drpc.org/chainlist) |
+| Ink 57073 | [`https://rpc-gel.inkonchain.com`](https://docs.inkonchain.com/general/network-information) | [`https://ink-rpc.publicnode.com`](https://ink.publicnode.com/) | [`https://rpc-qnd.inkonchain.com`](https://docs.inkonchain.com/general/network-information) |
+| Linea 59144 | [`https://linea-rpc.publicnode.com`](https://linea.publicnode.com/) | [`https://rpc.linea.build`](https://docs.linea.build/network/build/connect) | [`https://linea.drpc.org`](https://drpc.org/chainlist) |
+| Scroll 534352 | [`https://rpc.scroll.io`](https://docs.scroll.io/en/developers/) | [`https://scroll-rpc.publicnode.com`](https://scroll.publicnode.com/) | [`https://scroll.drpc.org`](https://drpc.org/chainlist) |
+| Katana 747474 | [`https://rpc.katana.network`](https://docs.katana.network/katana/technical-reference/network-information/) | [`https://katana.drpc.org`](https://drpc.org/chainlist) | [`https://rpc.katanarpc.com`](https://docs.katana.network/katana/technical-reference/network-information/) |
 
-在 375 × 800 的生产预览中核对 Settings 的 29 组有序列表及 87 个 URL，保存 Ethereum 自定义值、重载、重置并再重载均通过。页面无横向溢出。
+### 提供方覆盖与选择
+
+共 83 个地址。25 条链各有三项，4 条链各有两项。按对外服务名统计覆盖链数，同一链两个官方域名只计一条链。Ink、Katana 各有两个链方列出的入口，均用另一家服务隔开。Monad 按[官方表](https://docs.monad.xyz/developer-essentials/network-information)标注的运营方计数。未核定聚合服务的实际后端或不同域名间的故障隔离。
+
+| 提供方 | 覆盖链数 | 首选链数 |
+|---|---:|---:|
+| 各链官方入口合计 | 23 | 12 |
+| PublicNode | 22 | 14 |
+| dRPC | 17 | 0 |
+| Blockmachine | 8 | 0 |
+| 1RPC | 2 | 0 |
+| Stakely | 2 | 0 |
+| SwiftNodes | 2 | 1 |
+| Alchemy | 1 | 1 |
+| Ankr | 1 | 1 |
+| Goldsky Edge | 1 | 0 |
+| Monad Foundation | 1 | 0 |
+| NodeFlare | 1 | 0 |
+
+- 优先采用链官方列表及 [PublicNode](https://publicnode.com/)。BNB 恢复 PublicNode 首选。没有找到覆盖原裸 URL 的明确公开说明，移除了 Sentio 和 thirdweb。dRPC 依据[服务商自己的公共地址列表](https://drpc.org/chainlist)，只作后备，不套用注册套餐的配额。Blockmachine 按各链文档的免密钥档使用。
+- Unichain、Monad Foundation、Metis、Soneium、Tempo、Plasma 的官方文档提示生产或高负载应另选服务，均只作末位。未选用 [Base 受限入口](https://docs.base.org/get-started/connect-to-base)。[SwiftNodes](https://swiftnodes.io/pricing) 的两个公共页明确标出自家免密钥 URL，共享限速 2 请求/秒，不支持批量，抽样日志请求返回 403。当前 Euler 历史日志查询只在 Ethereum 使用。
+- 复核及此前筛选中，World Chain 和 Stable 的 dRPC 曾返回错误码 19，World Chain 的 [1RPC](https://www.1rpc.io/ecosystem/world-chain) 需要开发者套餐。Plasma 另测的网关未得到可用的公开读取，MegaETH 未确认第三个符合依据且可用的独立服务。这四链各留两项。World Chain 的 Alchemy 是[官方公开服务](https://www.alchemy.com/rpc/worldchain)，单发模拟遇到过跨域错误，应用的读头与模拟合批成功。
+- X Layer 两个官方 URL 均曾返回模拟方法不可用。保留一个，第二项 dRPC 和末位 NodeFlare 都已实测组合模拟。按 [NodeFlare 公共限额](https://nodeflare.app/docs/rate-limits)，每 IP 10 秒内 50 次、每日 20000 次，批内逐项计数。Monad 首选 Ankr、末位 Monad Foundation 也均通过。任一节点超时或缺失合格链头都不能作为跳过预检的依据。服务抖动仍可能导致交易被拒绝。
+
+### 超时、重读与隐私
+
+- [Settings](../app/routes/settings.tsx) 的自定义 URL 仅存本机，置于公共表之前，按解析后的 URL 去重。只允许 HTTPS 和本机开发用的 HTTP localhost、127.0.0.1。更改或 Reset 后须点 Save and reload。公共后备可收到所查账户地址和调用数据，切换节点后也会传递模拟请求。
+- 两层 transport 均关闭自动重试和动态排名。普通请求依次使用 4 / 10 秒、4 / 6 / 10 秒或 4 / 6 / 8 / 10 秒，计入读取响应体，单次遍历预算分别为 14、20、28 秒。包括自定义节点在内最多四项。预算不含事件循环调度、浏览器后台节流或上层重读。保留 viem 对执行回滚等错误的终止规则。
+- HTTP 合批以 JSON-RPC 方法数计，等待 0 ms。自定义、1RPC、SwiftNodes 单发，Blockmachine 和 dRPC 每批最多 3 项，其他入口最多 5 项。这些是客户端上限。协议持仓仍按 4096 字节分组。对同链同批 `allowFailure` 缺失项，保留成功项和原区块参数，750 ms 后只补读缺失项一次，最多再等 12 秒。仍缺失时保留 Unknown 和 Retry。等待截止后，已发出的底层请求可能继续到自身超时。
+- [组合预检](../app/lib/tx/preflight.ts) 每节点并行读头和模拟，独立限时 4 秒。两至四项分别最多等待 8、12、16 秒。首次换节点时显示“正在切换节点复核交易，尚未发送授权”，结束恢复原步骤名。普通授权和原子还款都保留原有时效与失败关闭规则，见下文。
 
 ### 读取路径核对
 
@@ -76,179 +131,72 @@ BNB Smart Chain 的 Morpho 直达入口沿用 `96a5b2f`。目录查询限于 15 
 | [交易流程](../app/lib/tx/useTxFlow.ts)、[原子还款](../app/lib/tx/atomic.ts) | 公共读取和回执来自同一配置，签名与钱包能力查询继续使用钱包。预检是应用中唯一直接创建公共客户端的地方，按需复用同一 fallback 内的子 transport，保留每一项错误 |
 | 本地测试 | 分叉脚本只连回环 Anvil，测试替身不走生产 RPC |
 
-### 浏览器端点实测
+### 修复验证
 
-2026-12-27 22:20–22:31，Chromium 从 `http://localhost:14878` 直接跨域请求，未关闭跨域检查。CDP 记录预检，POST 为 `application/json`。每行取一次可复核的完整探测样本，优先保留方法成功、批量覆盖较大的样本。另做四次限时读取来显示波动，不能据此推算长期 SLA。
+2026-12-27 在 Chromium 中从本机生产预览来源发起真实跨域请求，未关闭 CORS。使用复核脚本加载本次的 `rpcTransport` 和 `simulateFresh`，每组两链，无钱包签名或广播。
 
-- **链 ID** 为实际 `eth_chainId` 的十进制值，87 项均与配置相符。OPTIONS / POST 是预检和链 ID 请求的 HTTP 状态。**高差 / 秒龄** 为同轮并发 `eth_blockNumber` 与最高值相差的块数、随后 `eth_getBlockByNumber(latest,false)` 时间戳距本机的秒数（四舍五入）。高差按各自轮次计算。Robinhood 的 16 块约 2 秒。ZKsync Era、Metis 偶有多个节点一起停在同一高度超过 10 秒，未放宽预检时效。
-- **冷 / 读** 为该轮首次 `eth_chainId`（含跨域预检）和后续 `eth_call` 的毫秒数。筛选阶段允许 4.5–9.5 秒以区分慢响应和不支持。**四次成功 / 中位** 为另一次连续四次 `aggregate3` 读取中 4 秒内成功次数及成功样本中位耗时。首个请求也包含建连。
-- **MC / Logs** 分别是 Multicall3 `aggregate3` 内嵌 `getChainId()` 并核对返回的链 ID，以及对同一合约查 `eth_getLogs`（起止均为链头减 2，空数组也算成功）。87 个节点均通过 MC，84 个通过 Logs。SwiftNodes 三个入口有日志权限或配额限制。当前 [Euler 日志查询](../app/lib/leverage/euler/operators.ts) 在 Ethereum，三个候选均通过小范围测试，大范围查询仍可能限流。
-- **模拟单发 / 合批** 为 `eth_simulateV1` 在 latest 上的两次 `getChainId()` 加零地址调用，以及与最新区块读取同批时的结果。✓ 表示单发三次调用均成功，合批列表示返回三项模拟及区块高度。× 表示未得到完整批响应。HTTP 状态与 RPC 错误码用 · 分隔。World Chain 的 Alchemy 单发被浏览器跨域拦截，同一 Origin 和参数用 curl 复查为 401·-32600，合批实测通过。**26 条链的首选支持模拟**，ZKsync Era、Metis 和 Avalanche 在本轮都未找到支持该方法的可用节点，三链均为只读。
-- **批量实测 → 配置** 从 2、3、5、10 逐级测试（一次 MC 加若干次 `eth_chainId`），按 ID 核对全部返回。达到已知配额、足够覆盖配置或首个失败即停止。≥ 为实测下界，10→429 表示到 10 项碰到限流，不能断定硬上限是 5。未公布上限的服务商没有做压力测试。
+- 阻断首选的 `eth_chainId`，其余发往公共节点。最终配置首轮 28/29 链返回对应链 ID，23 条从第二项恢复，5 条从第三项恢复。Plasma 仅有的后备在 10005 ms 超时，单链补测依次为 10008 ms 超时、1517 ms 成功、2617 ms 成功。该入口仅适合末位，时延风险仍在。此前仅 Monad、X Layer 末位不同的版本曾 29/29 通过，Plasma 当时耗时 3295 ms。
+- 对 16 条可交易链，用临时地址在同一模拟状态中执行 ERC-20 `approve(7)` 和 `allowance`。仅计返回 1 和 7 的有效组合，跳过不计成功。最终轮 16/16 通过，12 条用首选，4 条用第二项，0 条用第三项。
+- 在更换 X Layer、Monad 末位之前，四轮分别通过 15、15、13、14 条。X Layer 四次均未能在限时内从 dRPC 完成模拟，两项官方服务都返回方法不可用。Monad 有一次 Ankr 超时，两个后备均未给出合格模拟。Ethereum 和 Arc 也各出现一次失败。均按原规则停止。对新增的 NodeFlare 和 Monad Foundation 单独运行组合预检，分别在 1512 和 784 ms 返回 1 和 7。
 
-| 链 ID | 顺序 | 提供方 | HTTPS 端点 | OPTIONS / POST | 高差 / 秒龄 | 冷 / 读 ms | 四次成功 / 中位 ms | MC / Logs | 模拟单发 / 合批 | 批量实测 → 配置 |
-|---|---:|---|---|---|---|---|---|---|---|---|
-| Ethereum 1 | 1 | PublicNode | `https://ethereum-rpc.publicnode.com` | 204/200 | 0/9 | 822/194 | 3/4 · 196 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Ethereum 1 | 2 | Sentio | `https://mainnet.rpc.sentio.xyz` | 200/200 | 0/9 | 1271/276 | 4/4 · 412 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| Ethereum 1 | 3 | dRPC | `https://eth.drpc.org` | 204/200 | 0/9 | 1035/394 | 4/4 · 390 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| OP Mainnet 10 | 1 | PublicNode | `https://optimism-rpc.publicnode.com` | 204/200 | 0/0 | 984/178 | 4/4 · 390 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| OP Mainnet 10 | 2 | dRPC | `https://optimism.drpc.org` | 204/200 | 0/0 | 943/319 | 3/4 · 700 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| OP Mainnet 10 | 3 | Sentio | `https://optimism.rpc.sentio.xyz` | 200/200 | 0/0 | 981/287 | 2/4 · 1636 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| BNB 56 | 1 | Sentio | `https://bsc.rpc.sentio.xyz` | 200/200 | 3/2 | 1012/518 | 4/4 · 424 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| BNB 56 | 2 | thirdweb | `https://56.rpc.thirdweb.com` | 204/200 | 0/1 | 2440/951 | 4/4 · 417 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| BNB 56 | 3 | PublicNode | `https://bsc-rpc.publicnode.com` | 204/200 | 1/1 | 782/654 | 4/4 · 1134 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Gnosis 100 | 1 | PublicNode | `https://gnosis-rpc.publicnode.com` | 204/200 | 0/3 | 1002/204 | 4/4 · 361 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Gnosis 100 | 2 | dRPC | `https://gnosis.drpc.org` | 204/200 | 0/3 | 2574/468 | 4/4 · 492 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| Gnosis 100 | 3 | 官方 | `https://rpc.gnosischain.com` | 204/200 | 0/3 | 2387/494 | 4/4 · 1492 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Unichain 130 | 1 | PublicNode | `https://unichain-rpc.publicnode.com` | 204/200 | 0/0 | 750/188 | 4/4 · 326 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Unichain 130 | 2 | Sentio | `https://unichain-mainnet.rpc.sentio.xyz` | 200/200 | 0/0 | 1346/521 | 4/4 · 294 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| Unichain 130 | 3 | dRPC | `https://unichain.drpc.org` | 204/200 | 0/1 | 1498/504 | 4/4 · 442 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| Polygon 137 | 1 | dRPC | `https://polygon.drpc.org` | 204/200 | 0/1 | 3537/246 | 4/4 · 252 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| Polygon 137 | 2 | PublicNode | `https://polygon-bor-rpc.publicnode.com` | 204/200 | 0/2 | 1630/242 | 3/4 · 250 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Polygon 137 | 3 | Sentio | `https://matic.rpc.sentio.xyz` | 200/200 | 1/1 | 2560/282 | 4/4 · 545 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| Monad 143 | 1 | thirdweb | `https://143.rpc.thirdweb.com` | 204/200 | 0/1 | 1478/336 | 4/4 · 654 | ✓ / ✓ | ✓ / ✓ | ≥10 → 3 |
-| Monad 143 | 2 | Sentio | `https://monad-mainnet.rpc.sentio.xyz` | 200/200 | 1/1 | 1005/1305 | 4/4 · 654 | ✓ / ✓ | -32601 / -32601 | ≥5 (10→429) → 3 |
-| Monad 143 | 3 | SwiftNodes | `https://rpc.swiftnodes.io/rpc/monad` | 204/200 | 0/1 | 1926/476 | 2/4 · 742 | ✓ / 429 | ✓ / × | 2→400 → 关 |
-| Sonic 146 | 1 | PublicNode | `https://sonic-rpc.publicnode.com` | 204/200 | 0/1 | 1590/221 | 3/4 · 244 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Sonic 146 | 2 | Sentio | `https://sonic-mainnet.rpc.sentio.xyz` | 200/200 | 0/1 | 2512/286 | 4/4 · 404 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| Sonic 146 | 3 | 官方 | `https://rpc.soniclabs.com` | 204/200 | 0/2 | 3647/366 | 4/4 · 775 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| X Layer 196 | 1 | dRPC | `https://xlayer.drpc.org` | 204/200 | 1/2 | 2610/406 | 4/4 · 720 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| X Layer 196 | 2 | Sentio | `https://xlayer-mainnet.rpc.sentio.xyz` | 200/200 | 3/5 | 1066/305 | 3/4 · 554 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| X Layer 196 | 3 | 官方 | `https://rpc.xlayer.tech` | 204/200 | 0/1 | 841/172 | 4/4 · 414 | ✓ / ✓ | 403·-32601 / -32601 | ≥10 → 5 |
-| ZKsync Era 324 | 1 | Sentio | `https://zksync-era.rpc.sentio.xyz` | 200/200 | 0/7 | 6235/293 | 4/4 · 362 | ✓ / ✓ | -32601 / -32601 | ≥3 → 3 |
-| ZKsync Era 324 | 2 | thirdweb | `https://324.rpc.thirdweb.com` | 204/200 | 0/2 | 1454/556 | 4/4 · 550 | ✓ / ✓ | -32601 / -32601 | ≥3 → 3 |
-| ZKsync Era 324 | 3 | 官方 | `https://mainnet.era.zksync.io` | 204/200 | 0/2 | 1615/324 | 4/4 · 608 | ✓ / ✓ | 403·-32601 / -32601 | ≥10 → 5 |
-| World Chain 480 | 1 | thirdweb | `https://480.rpc.thirdweb.com` | 204/200 | 0/1 | 2952/349 | 3/4 · 320 | ✓ / ✓ | ✓ / ✓ | ≥10 → 3 |
-| World Chain 480 | 2 | Alchemy | `https://worldchain-mainnet.g.alchemy.com/public` | 200/200 | 0/1 | 971/269 | 4/4 · 334 | ✓ / ✓ | 跨域失败 / ✓ | ≥10 → 5 |
-| World Chain 480 | 3 | SwiftNodes | `https://rpc.swiftnodes.io/rpc/worldchain` | 204/200 | 0/1 | 3645/681 | 2/4 · 756 | ✓ / 403·-32001 | ✓ / × | 2→400 → 关 |
-| Stable 988 | 1 | Sentio | `https://stable-mainnet.rpc.sentio.xyz` | 200/200 | 1/2 | 1030/285 | 4/4 · 305 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| Stable 988 | 2 | 官方 | `https://rpc.stable.xyz` | 204/200 | 0/2 | 3927/708 | 4/4 · 414 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Stable 988 | 3 | thirdweb | `https://988.rpc.thirdweb.com` | 204/200 | 1/2 | 7323/502 | 3/4 · 922 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| HyperEVM 999 | 1 | dRPC | `https://hyperliquid.drpc.org` | 204/200 | 0/1 | 2607/531 | 4/4 · 513 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| HyperEVM 999 | 2 | Sentio | `https://hyperevm.rpc.sentio.xyz` | 200/200 | 0/2 | 2781/270 | 4/4 · 290 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| HyperEVM 999 | 3 | 官方 | `https://rpc.hyperliquid.xyz/evm` | 200/200 | 0/0 | 847/178 | 4/4 · 174 | ✓ / ✓ | -32601 / -32601 | ≥10 → 5 |
-| Metis 1088 | 1 | PublicNode | `https://metis-rpc.publicnode.com` | 204/200 | 0/7 | 1187/190 | 4/4 · 190 | ✓ / ✓ | -32601 / -32601 | ≥10 → 5 |
-| Metis 1088 | 2 | thirdweb | `https://1088.rpc.thirdweb.com` | 204/200 | 0/7 | 2015/354 | 3/4 · 309 | ✓ / ✓ | -32601 / -32601 | ≥3 → 3 |
-| Metis 1088 | 3 | 官方 | `https://andromeda.metis.io/?owner=1088` | 204/200 | 0/7 | 3221/578 | 3/4 · 322 | ✓ / ✓ | -32601 / -32601 | ≥10 → 5 |
-| Soneium 1868 | 1 | Sentio | `https://soneium-mainnet.rpc.sentio.xyz` | 200/200 | 0/2 | 1388/291 | 3/4 · 284 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| Soneium 1868 | 2 | dRPC | `https://soneium.drpc.org` | 204/200 | 1/4 | 1977/389 | 3/4 · 415 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| Soneium 1868 | 3 | 官方 | `https://rpc.soneium.org` | 204/200 | 1/4 | 2629/317 | 3/4 · 607 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Tempo 4217 | 1 | PublicNode | `https://tempo-rpc.publicnode.com` | 204/200 | 1/2 | 6200/180 | 4/4 · 298 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Tempo 4217 | 2 | 官方 | `https://rpc.tempo.xyz` | 200/200 | 0/1 | 1099/340 | 4/4 · 404 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Tempo 4217 | 3 | dRPC | `https://tempo-mainnet.drpc.org` | 204/200 | 1/2 | 1100/339 | 3/4 · 483 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| MegaETH 4326 | 1 | dRPC | `https://megaeth.drpc.org` | 204/200 | 0/1 | 2259/368 | 4/4 · 531 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| MegaETH 4326 | 2 | thirdweb | `https://4326.rpc.thirdweb.com` | 204/200 | 0/1 | 1508/370 | 4/4 · 630 | ✓ / ✓ | -32601 / -32601 | ≥10 → 3 |
-| MegaETH 4326 | 3 | 官方 | `https://mainnet.megaeth.com/rpc` | 204/200 | 1/1 | 1095/346 | 4/4 · 580 | ✓ / ✓ | -32601 / -32601 | ≥10 → 5 |
-| Robinhood 4663 | 1 | PublicNode | `https://robinhood-rpc.publicnode.com` | 204/200 | 0/1 | 950/171 | 4/4 · 332 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Robinhood 4663 | 2 | thirdweb | `https://4663.rpc.thirdweb.com` | 204/200 | 16/1 | 3646/384 | 4/4 · 389 | ✓ / ✓ | ✓ / ✓ | ≥10 → 3 |
-| Robinhood 4663 | 3 | Blockmachine | `https://rpc-robinhood.blockmachine.io` | 200/200 | 7/1 | 3016/830 | 4/4 · 888 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Mantle 5000 | 1 | 官方 | `https://rpc.mantle.xyz` | 200/200 | 1/2 | 668/532 | 4/4 · 278 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Mantle 5000 | 2 | PublicNode | `https://mantle-rpc.publicnode.com` | 204/200 | 0/2 | 1194/161 | 4/4 · 394 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Mantle 5000 | 3 | thirdweb | `https://5000.rpc.thirdweb.com` | 204/200 | 1/4 | 1549/449 | 4/4 · 476 | ✓ / ✓ | ✓ / ✓ | ≥10 → 3 |
-| Arc 5042 | 1 | dRPC | `https://arc.drpc.org` | 204/200 | 2/1 | 899/350 | 4/4 · 394 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| Arc 5042 | 2 | PublicNode | `https://arc-rpc.publicnode.com` | 204/200 | 0/1 | 5891/194 | 3/4 · 849 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Arc 5042 | 3 | 官方 | `https://rpc.mainnet.arc.io` | 204/200 | 2/0 | 899/301 | 4/4 · 425 | ✓ / ✓ | -32601 / -32601 | ≥10 → 5 |
-| Base 8453 | 1 | PublicNode | `https://base-rpc.publicnode.com` | 204/200 | 0/1 | 1128/427 | 4/4 · 294 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Base 8453 | 2 | Sentio | `https://base.rpc.sentio.xyz` | 200/200 | 3/1 | 971/278 | 4/4 · 619 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| Base 8453 | 3 | dRPC | `https://base.drpc.org` | 204/200 | 0/1 | 1375/884 | 4/4 · 584 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| Plasma 9745 | 1 | thirdweb | `https://9745.rpc.thirdweb.com` | 204/200 | 0/1 | 1282/435 | 4/4 · 514 | ✓ / ✓ | ✓ / ✓ | ≥10 → 3 |
-| Plasma 9745 | 2 | SwiftNodes | `https://rpc.swiftnodes.io/rpc/plasma` | 204/200 | 0/1 | 2146/689 | 4/4 · 1150 | ✓ / 403·-32001 | ✓ / × | 2→400 → 关 |
-| Plasma 9745 | 3 | 官方 | `https://rpc.plasma.to` | 200/200 | 0/1 | 1963/332 | 2/4 · 1370 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Arbitrum One 42161 | 1 | PublicNode | `https://arbitrum-one-rpc.publicnode.com` | 204/200 | 0/1 | 2980/252 | 4/4 · 208 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Arbitrum One 42161 | 2 | Sentio | `https://arbitrum-one.rpc.sentio.xyz` | 200/200 | 0/1 | 1642/666 | 3/4 · 328 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| Arbitrum One 42161 | 3 | dRPC | `https://arbitrum.drpc.org` | 204/200 | 3/2 | 1080/396 | 3/4 · 533 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| Celo 42220 | 1 | PublicNode | `https://celo-rpc.publicnode.com` | 204/200 | 1/1 | 6161/192 | 4/4 · 481 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Celo 42220 | 2 | thirdweb | `https://42220.rpc.thirdweb.com` | 204/200 | 0/1 | 1527/417 | 4/4 · 458 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| Celo 42220 | 3 | Stakely | `https://celo-json-rpc.stakely.io` | 200/200 | 0/1 | 2057/480 | 4/4 · 630 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Avalanche 43114 | 1 | PublicNode | `https://avalanche-c-chain-rpc.publicnode.com` | 204/200 | 1/4 | 3317/250 | 3/4 · 464 | ✓ / ✓ | -32601 / -32601 | ≥10 → 5 |
-| Avalanche 43114 | 2 | 官方 | `https://api.avax.network/ext/bc/C/rpc` | 204/200 | 1/2 | 1039/368 | 4/4 · 528 | ✓ / ✓ | -32601 / -32601 | ≥10 → 5 |
-| Avalanche 43114 | 3 | Sentio | `https://avalanche.rpc.sentio.xyz` | 200/200 | 0/2 | 1678/262 | 2/4 · 898 | ✓ / ✓ | -32601 / -32601 | ≥5 (10→429) → 3 |
-| Ink 57073 | 1 | PublicNode | `https://ink-rpc.publicnode.com` | 204/200 | 0/0 | 914/183 | 4/4 · 324 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Ink 57073 | 2 | 官方 | `https://rpc-gel.inkonchain.com` | 204/200 | 1/1 | 1927/332 | 4/4 · 1080 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Ink 57073 | 3 | dRPC | `https://ink.drpc.org` | 204/200 | 1/2 | 1058/429 | 3/4 · 868 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| Linea 59144 | 1 | PublicNode | `https://linea-rpc.publicnode.com` | 204/200 | 0/5 | 716/443 | 4/4 · 262 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Linea 59144 | 2 | Sentio | `https://linea.rpc.sentio.xyz` | 200/200 | 0/5 | 1734/278 | 3/4 · 547 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| Linea 59144 | 3 | thirdweb | `https://59144.rpc.thirdweb.com` | 204/200 | 0/5 | 1212/369 | 3/4 · 384 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
-| Scroll 534352 | 1 | Sentio | `https://scroll.rpc.sentio.xyz` | 200/200 | 0/2 | 1120/261 | 3/4 · 317 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| Scroll 534352 | 2 | PublicNode | `https://scroll-rpc.publicnode.com` | 204/200 | 0/1 | 1296/172 | 4/4 · 423 | ✓ / ✓ | -32601 / -32601 | ≥10 → 5 |
-| Scroll 534352 | 3 | 官方 | `https://rpc.scroll.io` | 204/200 | 0/2 | 1275/375 | 4/4 · 505 | ✓ / ✓ | -32601 / -32601 | ≥10 → 5 |
-| Katana 747474 | 1 | Sentio | `https://katana.rpc.sentio.xyz` | 200/200 | 0/1 | 1267/518 | 3/4 · 281 | ✓ / ✓ | ✓ / ✓ | ≥5 (10→429) → 3 |
-| Katana 747474 | 2 | 官方 | `https://rpc.katana.network` | 204/200 | 0/1 | 3813/532 | 3/4 · 251 | ✓ / ✓ | ✓ / ✓ | ≥10 → 5 |
-| Katana 747474 | 3 | dRPC | `https://katana.drpc.org` | 204/200 | 1/1 | 1432/425 | 4/4 · 659 | ✓ / ✓ | ✓ / ✓ | ≥3 → 3 |
+下表数值为成功端点位次 / 整次用时（毫秒），停止表示用尽候选，— 表示只读链。
 
-### 服务条款与匿名额度出处
+| 链 ID | 阻断首选 | 组合预检 | 预检代币 |
+|---|---|---|---|
+| 1 | 3 / 7530 | 1 / 1110 | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` |
+| 10 | 3 / 8252 | 2 / 5069 | `0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85` |
+| 56 | 2 / 860 | 1 / 1320 | `0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c` |
+| 100 | 3 / 7366 | — | — |
+| 130 | 2 / 750 | 1 / 917 | `0x078D782b760474a361dDA0AF3839290b0EF57AD6` |
+| 137 | 3 / 12776 | 1 / 1176 | `0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174` |
+| 143 | 2 / 1038 | 1 / 2390 | `0x00000000eFE302BEAA2b3e6e1b18d08D69a9012a` |
+| 146 | 2 / 1717 | — | — |
+| 196 | 2 / 756 | 2 / 1897 | `0xB6CEceAB302E2E4948951eE7843FC24E92933061` |
+| 324 | 2 / 1452 | — | — |
+| 480 | 2 / 7381 | 1 / 1158 | `0x79A02482A880bCE3F13e09Da970dC34db4CD24d1` |
+| 988 | 2 / 1916 | 1 / 2443 | `0x779Ded0c9e1022225f8E0630b35a9b54bE713736` |
+| 999 | 2 / 793 | 1 / 989 | `0xB8CE59FC3717ada4C02eaDF9682A9e934F625ebb` |
+| 1088 | 2 / 876 | — | — |
+| 1868 | 2 / 1012 | — | — |
+| 4217 | 2 / 1363 | 1 / 834 | `0x20C0000000000000000000000000000000000000` |
+| 4326 | 2 / 1051 | — | — |
+| 4663 | 2 / 3055 | 2 / 6532 | `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` |
+| 5000 | 3 / 8159 | — | — |
+| 5042 | 2 / 2673 | 1 / 921 | `0x3600000000000000000000000000000000000000` |
+| 8453 | 2 / 3103 | 2 / 6084 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
+| 9745 | 停止 / 10005 | — | — |
+| 42161 | 2 / 963 | 1 / 1379 | `0xaf88d065e77c8cC2239327C5EDb3A432268e5831` |
+| 42220 | 2 / 4969 | — | — |
+| 43114 | 2 / 949 | — | — |
+| 57073 | 2 / 1052 | — | — |
+| 59144 | 2 / 1107 | — | — |
+| 534352 | 2 / 785 | — | — |
+| 747474 | 2 / 850 | 1 / 1000 | `0x203A662b0BD271A6ed5a60EdFbd04bFce608FD36` |
 
-按表中提供方查阅。免密钥可访问只表示本次测试无需凭据，无法据此确认持续的生产授权、配额或可用性。需保障容量时请在 Settings 配置已获授权的服务。
+### 慢响应与失败状态
 
-| 提供方 | 依据与限制 |
-|---|---|
-| PublicNode | [FAQ](https://publicnode.com/) 说明匿名免费且共享限流，[条款](https://www.publicnode.com/terms)未给各链固定匿名额度。 |
-| dRPC | [限流说明](https://drpc.org/docs/howitworks/ratelimiting) 给出免费层通常 25 RPS、批量最多 3 项。[使用条款](https://drpc.org/terms-of-use)有注册要求，未确认裸 URL 享有注册用户的额度或生产权限。 |
-| Sentio | [服务商网站条款页](https://www.sentio.xyz/terms/)及 [ChainList](https://chainlist.org/rpcs.json) 未能确认独立的匿名 RPC 配额，多个入口在 10 项时返回 429。 |
-| thirdweb | [条款](https://thirdweb.com/terms)及[项目凭据说明](https://portal.thirdweb.com/account/api-keys)未承诺裸 URL 的固定 RPS，实测有 429。 |
-| SwiftNodes | [定价及公共限制](https://swiftnodes.io/pricing)列出的共享演示额度为 2 请求/秒，禁用批量。不能套用注册免费账户配额。 |
-| Alchemy、Blockmachine、Stakely | [Alchemy 法律中心](https://legal.alchemy.com/)及[World Chain](https://www.alchemy.com/rpc/worldchain)、[Blockmachine Robinhood](https://blockmachine.io/docs/robinhood-rpc)、[Stakely 公共节点](https://docs.stakely.io/public-nodes/introduction)和[条款](https://stakely.io/policies/terms-of-use)。未确认这些 URL 的固定匿名 RPS。 |
-| 官方，有量化说明 | [X Layer](https://web3.okx.com/fr/onchainos/dev-docs/xlayer/developer/rpc-endpoints/rpc-endpoints) 每 IP 100 请求/秒，[ZKsync](https://docs.zksync.io/zksync-network/zksync-era/network-details) 通常为每客户端 10–100 RPS，[Katana](https://docs.katana.network/katana/technical-reference/network-information/) 100 请求/秒。 |
-| 官方，受限公共服务 | [Metis](https://docs.metis.io/andromeda/dapp/infra/rpcs)、[Soneium](https://docs.soneium.org/docs/tos)、[MegaETH](https://docs.megaeth.com/developer-docs/overview-2)、[Mantle](https://www.mantle.xyz/terms)。[Plasma 网络说明](https://www.plasma.org/docs/plasma-chain/network-information/connect-to-plasma)及[条款](https://www.plasma.org/terms-of-service)需特别注意，官方公共入口限流，不适合生产负载，仅作末位候补。Tatum 重测返回 -16401，dRPC 返回 HTTP 400，均未添加。 |
-| 官方，未查到可确认的匿名 RPC 专项额度 | [Gnosis](https://www.gnosischain.com/legal/terms-conditions)、[Sonic](https://soniclabs.notion.site/Sonic-Website-Terms-and-Conditions-87e482091a6443d3ab7476cfa751b977)、[Stable](https://www.stable.xyz/tos)、[HyperEVM](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm)、[Tempo](https://docs.tempo.xyz/)、[Arc](https://docs.arc.io/terms)、[Avalanche](https://www.avax.network/legal/terms-of-use)、[Ink](https://inkonchain.com/terms)、[Scroll](https://scroll.io/terms-of-service)。这些链接提供网络或使用说明，未核实的条款和额度保留为未知。 |
+- 对 Polygon、Monad、Metis 同时阻断第一项，给所有后备注入延迟 4.65 秒的正确链 ID。三链均在第二项恢复，分别用时 4662、4669、4659 ms。
+- Dashboard 只拦截 Avalanche spUSDC 的 `balanceOf`。首选阻断，第二项延迟 4.65 秒返回合法的 Multicall3 零余额，20 秒时无该笔 Unknown。首轮三项均失败、第二轮恢复时也能自动清除提示。持续失败时仅两轮共六次请求，20 秒时仍见 “Spark deposits on Avalanche · Unknown · some reads failed” 和 Retry。
+- [传输测试](../app/lib/rpc.test.ts) 模拟立即给响应头、正文停滞，验证普通三、四项预算和延迟 4.65 秒正文。预检正文全部停滞时，另用真实计时器测得 12011、16006 ms，均拒绝授权。[持仓测试](../app/lib/protocols/acceptance.test.ts) 覆盖仅补缺失项、有效零值、取消、失败和补读截止。[交易流程测试](../app/lib/tx/useTxFlow.test.ts) 核对切换提示的出现和恢复。
+- 375 × 800 预览中 Settings 有 29 个输入和 83 项列表，无水平溢出。外部 HTTP、错误格式和带凭据 URL 被拒绝。带查询参数的 HTTPS 可保存和重载，Reset 后存储不变，保存重载后清空。自定义值绑定 React 输入框的 value，列表用文本节点渲染。
 
-### 生产构建验证与 c3e45ab 对照
+### 浏览器性能对照 c3e45ab
 
-两版均用本地 Vite 生产预览和 Chromium，1440 × 920，每次导航用新上下文，不连接钱包。Markets、Vaults 设 `?network=all`，Dashboard 默认跨链，观察 `?address=0xd8da6bf26964af9d7eed9e03e53415d37aa96045`。从导航起每 25 ms 检查表格正文首个带美元符号的数值。请求按浏览器发起计数，包括失败和回退。数据为 fetch/XHR，RPC 为其中携带 JSON-RPC 的 HTTP 请求，一次批量记一次。全部包含图片、样式等资源。
+生产构建，Chromium 1440 × 920，每页使用新上下文冷启动，观察 20 秒。Markets、Vaults 使用 `?network=all`，Dashboard 观察 `0xd8da6bf26964af9d7eed9e03e53415d37aa96045`。首个金额按表格中首次出现美元数值计。方法数计入 HTTP 合批中的每一项，含失败与回退。
 
-| 页面 | 首个金额 ms | 5 秒数据 | 20 秒数据 | 20 秒 RPC | 20 秒全部 | 20 秒目录行数或 Dashboard 表格行数 |
-|---|---:|---:|---:|---:|---:|---:|
-| Markets | 1759 → 1525 | 163 → 47 | 178 → 153 | 63 → 38 | 275 → 263 | 839 → 838 |
-| Vaults | 1365 → 1560 | 195 → 60 | 201 → 181 | 67 → 47 | 320 → 298 | 567 → 568 |
-| Dashboard | 1135 → 1232 | 118 → 131 | 148 → 139 | 42 → 33 | 183 → 174 | 5 → 5 |
+| 页面 | 首个金额 ms 旧 → 新 | RPC HTTP 旧 → 新 | 方法数旧 → 新 | 20 秒时行数旧 → 新 |
+|---|---:|---:|---:|---:|
+| Markets | 1435 → 1796 | 60 → 31 | 60 → 70 | 838 → 838 |
+| Vaults | 1270 → 1156 | 65 → 41 | 65 → 67 | 567 → 567 |
+| Dashboard | 1446 → 935 | 42 → 31 | 42 → 42 | 5 → 5 |
 
-每版取相邻的一次完整三页采样。实时 API、限流和到达顺序会影响首个金额及 5 秒计数。20 秒三页合计 RPC 请求 172 → 118，Vaults 和 Dashboard 首个金额分别晚 195 和 97 ms。目录均差一行，不据此判断数据完全一致或性能稳定提升。
+最终配置三页合计 RPC HTTP 从 167 到 103（-38.3%），方法数从 167 到 179（+7.2%），浏览器记录的 RPC 中止从 1 到 6。两版均无未捕获的页面异常。基线 Dashboard 在 20 秒时仍有持仓在加载，最终版三页均无加载或读取失败提示。
 
-**阻断首端点时**，Playwright 只对每链首个公共 URL 执行网络中止，不伪造后备响应。浏览器从生产模块取得实际 wagmi 配置及 `simulateFresh`（仅在本地为压缩模块增加测试引用）。对 29 条链分别用 `config.getClient({ chainId }).request` 发出 Multicall3 `aggregate3`，核对返回的链 ID 和实际访问的 URL 顺序。两链并发时 26/29 通过，Polygon、Monad、Metis 的两个备选均超时。再逐链串行测得 29/29，其中 26 条走第二个，Ethereum、BNB 和 X Layer 走第三个。页面并不一定会用到每条链的 RPC，因此另测未插桩的三个页面。
+在只差 Monad、X Layer 末位的前一版，两轮对照合计 HTTP 339 → 245，方法数 339 → 434，中止 5 → 51。第一轮新版 Vaults 有 24 次请求中止。新版有一轮 Markets 和一轮 Dashboard 在 20 秒时仍在加载，基线也有一次 Dashboard 显示 BNB Lista 未知。单独复测新版 Markets 和 Dashboard 时，加载提示分别在 16.1 和 18.0 秒消失。部分早期采样与其他测试同时进行，结果包含共享网络波动。行数不能证明逐字段完整，样本不足以推断长期速度。
 
-同时阻断全部首选 URL，20 秒内 Markets、Vaults、Dashboard 分别出现 838、567、5 行，首个金额分别为 1533、1184、1189 ms。三页合计触发了 18 条链的首选 RPC，18 条均观察到后备节点返回合约数据。Dashboard 仍提示 Avalanche 的 Spark 存款读取不完整。在相同阻断条件下单独重跑 Dashboard，20 秒时未再出现该告警。RPC 能回退不代表每项协议查询都会成功。
+### 构建和 Osaka 分叉
 
-**组合预检**使用真实公共节点，全程不阻断、不签名、不广播。从 `0x1111111111111111111111111111111111111111` 发起，对下表代币模拟 `approve(本链 Morpho, 12345)` 和 `allowance(该账户, 本链 Morpho)`。检查链头和模拟父块、两项均成功、第二项恰好读到 12345。16/16 通过，无跳过，12 条只访问首个端点，HyperEVM、Tempo、Katana 访问两个，OP Mainnet 访问三个。前期筛选时 Robinhood 曾遇到三个节点均超时，单独复测及最终轮均通过。该样本检验临时状态传递，不代表所有业务调用均可执行。
-
-表中为**成功端点序号 / 总耗时 ms**，含之前失败节点的等待。– 为只读链，未做授权组合测试。
-
-| 链 ID | 阻断首端点，两链并发 | 阻断首端点，串行 | 组合预检 | 测试代币 |
-|---|---|---|---|---|
-| Ethereum 1 | 2 / 1172 | 3 / 4840 | 1 / 3568 | `0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2` |
-| OP Mainnet 10 | 2 / 2076 | 2 / 1037 | 3 / 10040 | `0x4200000000000000000000000000000000000006` |
-| BNB 56 | 2 / 1744 | 3 / 5255 | 1 / 2097 | `0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c` |
-| Gnosis 100 | 2 / 845 | 2 / 858 | – | – |
-| Unichain 130 | 2 / 704 | 2 / 737 | 1 / 753 | `0x4200000000000000000000000000000000000006` |
-| Polygon 137 | 超时 | 2 / 780 | 1 / 999 | `0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270` |
-| Monad 143 | 超时 | 2 / 1148 | 1 / 812 | `0x3bd359C1119dA7Da1D913D1C4D2B7c461115433A` |
-| Sonic 146 | 2 / 1439 | 2 / 944 | – | – |
-| X Layer 196 | 3 / 4913 | 3 / 4578 | 1 / 3695 | `0xe538905cf8410324e03A5A23C1c177a474D59b2b` |
-| ZKsync Era 324 | 2 / 1267 | 2 / 1386 | – | – |
-| World Chain 480 | 2 / 979 | 2 / 1068 | 1 / 2231 | `0x4200000000000000000000000000000000000006` |
-| Stable 988 | 2 / 2100 | 2 / 2683 | 1 / 844 | `0x779Ded0c9e1022225f8E0630b35a9b54bE713736` |
-| HyperEVM 999 | 2 / 1122 | 2 / 861 | 2 / 5002 | `0x5555555555555555555555555555555555555555` |
-| Metis 1088 | 超时 | 2 / 1122 | – | – |
-| Soneium 1868 | 2 / 1190 | 2 / 1077 | – | – |
-| Tempo 4217 | 2 / 798 | 2 / 1300 | 2 / 5788 | `0x20C0000000000000000000000000000000000000` |
-| MegaETH 4326 | 2 / 2298 | 2 / 1156 | – | – |
-| Robinhood 4663 | 2 / 1067 | 2 / 3067 | 1 / 589 | `0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73` |
-| Mantle 5000 | 2 / 1954 | 2 / 1564 | – | – |
-| Arc 5042 | 2 / 661 | 2 / 615 | 1 / 2772 | `0x3600000000000000000000000000000000000000` |
-| Base 8453 | 2 / 687 | 2 / 702 | 1 / 3980 | `0x4200000000000000000000000000000000000006` |
-| Plasma 9745 | 2 / 442 | 2 / 1500 | – | – |
-| Arbitrum One 42161 | 2 / 921 | 2 / 671 | 1 / 1290 | `0x82aF49447D8a07e3bd95BD0d56f35241523fBab1` |
-| Celo 42220 | 2 / 1099 | 2 / 1107 | – | – |
-| Avalanche 43114 | 2 / 754 | 2 / 2507 | – | – |
-| Ink 57073 | 3 / 5837 | 2 / 2190 | – | – |
-| Linea 59144 | 2 / 663 | 2 / 1077 | – | – |
-| Scroll 534352 | 2 / 556 | 2 / 599 | – | – |
-| Katana 747474 | 2 / 697 | 2 / 1365 | 2 / 4689 | `0xEE7D8BCFb72bC1880D0Cf19822eB0A2e6577aB62` |
-
-### 本轮构建与分叉回归
-
-`npm run typecheck && npm run build && npm test` 通过，514 项常规测试通过。Vite 仍有分块大于 500 kB 的提示。默认跳过的 10 项分叉测试单独启用，4 个文件 10/10 通过，耗时 353 秒。
-
-在本机 19943、19953、19963、19973 端口各启动干净的 `anvil --hardfork osaka --fork-block-number 26717329`，核对硬分叉和链 ID。设置 `OSAKA_EULER=1 OSAKA_POOL=1 OSAKA_REPAY=1 OSAKA_FLUID=1`，执行 `npm test -- scripts/stage2 scripts/stage3-a scripts/stage3-b scripts/stage3-c --no-file-parallelism`。覆盖 7 项 Max 还款和 Euler、Aave / Spark、Fluid 杠杆。前一轮 dRPC 直连等待 Euler 尾差用例回执超时，单上游转发仍遇到 HTTP 429。最终轮用临时本地只读转发器缓存固定分叉读取并回退上游，Sentio 在 Node 环境出现连接失败后由 thirdweb 提供归档读取。此转发器不参与应用或浏览器测试。交易只发给本地 Anvil。
+`npm run typecheck`、`npm run build` 通过。Vite 仍提示部分分块超过 500 kB。以太坊主网区块 26717329，启动四个 `anvil --hardfork osaka`，用 `anvil_nodeInfo` 核对 Osaka、链 ID 和分叉高度。启用 `OSAKA_EULER=1 OSAKA_POOL=1 OSAKA_REPAY=1 OSAKA_FLUID=1` 运行全部 Vitest，44 个文件 531/531 通过，含 10 项分叉。复用复核者固定区块的本机只读缓存和转发器，缺失读取由公共归档补齐。交易只发给本地 Anvil。
 
 ### 授权预检时效
 

@@ -2,19 +2,26 @@ import { z } from 'zod'
 
 const storageKey = 'morpho-console.rpc.v1'
 
-export const rpcSettings = z.object({
-  urls: z.record(z.string(), z.string().trim().refine((value) => {
-    if (!value) return true
-    if (!URL.canParse(value)) return false
-    const url = new URL(value)
-    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password
-  }, 'Use an HTTP or HTTPS URL without embedded credentials.')),
-})
+const rpcUrl = z.string().trim().refine((value) => {
+  if (!value) return true
+  // URL alone repairs inputs like https:/host and normalizes numeric IP aliases.
+  if (!/^https?:\/\/[^/\\?#]/i.test(value) || /[\s\\]/.test(value) || !URL.canParse(value)) return false
+  const url = new URL(value)
+  if (url.username || url.password) return false
+  return url.protocol === 'https:' || /^http:\/\/(localhost|127\.0\.0\.1)(?=[:/?#]|$)/i.test(value)
+}, 'Use a valid HTTPS URL without credentials. HTTP is allowed only for localhost and 127.0.0.1.')
+
+export const rpcSettings = z.object({ urls: z.record(z.string(), rpcUrl) })
+
+function overrides(urls: Record<string, string>) {
+  return Object.fromEntries(Object.entries(urls).filter(([, value]) => value))
+}
 
 export function readRpcUrls(): Record<string, string> {
   try {
-    const urls = JSON.parse(localStorage.getItem(storageKey) ?? '{}')
-    return rpcSettings.parse({ urls }).urls
+    // Ignore invalid legacy overrides without dropping unrelated custom RPCs.
+    const stored = JSON.parse(localStorage.getItem(storageKey) ?? '{}')
+    return overrides(z.record(z.string(), rpcUrl.catch('')).parse(stored))
   } catch {
     return {}
   }
@@ -22,6 +29,5 @@ export function readRpcUrls(): Record<string, string> {
 
 export function saveRpcUrls(settings: z.infer<typeof rpcSettings>) {
   const { urls } = rpcSettings.parse(settings)
-  const overrides = Object.fromEntries(Object.entries(urls).filter(([, value]) => value))
-  localStorage.setItem(storageKey, JSON.stringify(overrides))
+  localStorage.setItem(storageKey, JSON.stringify(overrides(urls)))
 }

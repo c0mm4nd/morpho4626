@@ -9,13 +9,31 @@ export type Context = { chainId: number; user: Address; config: Config; client: 
 type Call = { address: Address; abi: readonly unknown[]; functionName: string; args?: readonly unknown[] }
 
 /** Preserve call order and failures, including partially failed multicalls. */
-export async function batch<T>({ config, chainId }: Context, calls: Call[], blockNumber?: bigint) {
+export async function batch<T>({ config, chainId, signal }: Context, calls: Call[], blockNumber?: bigint) {
   if (!calls.length) return []
   // A 4 KiB calldata budget groups up to 60 Lista position reads per Dashboard RPC.
-  const results = await readContracts(config, {
-    contracts: calls.map((call) => ({ ...call, chainId })) as never, blockNumber, allowFailure: true, batchSize: 4096,
-  }) as { status: string; result?: T }[]
-  return results.map((r) => r.status === 'success' ? r.result : undefined)
+  const read = (subset: Call[]) => readContracts(config, {
+    contracts: subset.map((call) => ({ ...call, chainId })) as never, blockNumber, allowFailure: true, batchSize: 4096,
+  }) as Promise<{ status: string; result?: T }[]>
+  const results = await read(calls)
+  const values = calls.map((_, i) => results[i]?.status === 'success' ? results[i].result : undefined)
+  const missing = values.flatMap((value, i) => value === undefined ? [i] : [])
+  if (!missing.length || signal.aborted) return values
+
+  // Retry only missing calls on this chain, once, at the original block.
+  // Keep the successful slots even if the whole second request fails.
+  await new Promise(resolve => setTimeout(resolve, 750))
+  if (signal.aborted) return values
+  let timer: ReturnType<typeof setTimeout>
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Position retry timed out')), 12_000)
+  })
+  const retry = await Promise.race([read(missing.map(i => calls[i])), deadline])
+    .catch(() => []).finally(() => clearTimeout(timer))
+  missing.forEach((index, i) => {
+    if (retry[i]?.status === 'success') values[index] = retry[i].result
+  })
+  return values
 }
 
 export async function metadata(ctx: Context, assets: Address[]) {

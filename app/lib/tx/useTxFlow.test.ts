@@ -575,11 +575,13 @@ it.each([
 ] as const)('checks each RPC before approving (%s then %s)', async (first, second, expected) => {
   const attempts: (number | string)[] = []
   const heads: (number | string)[] = []
+  const labels: string[] = []
   const endpoint = (url: string, response: number | string) => http(url, {
     fetchFn: async (_, init) => {
       const { id, method } = JSON.parse(String(init?.body))
       const height = response === 'behind' ? 80 : 100
       if (method === 'eth_getBlockByNumber') {
+        labels.push(render(999).steps[0]!.label)
         heads.push(response)
         const timestamp = Math.floor(Date.now() / 1000) - (response === 'stalled' ? 190 : 0)
         const result = response === 'missing head' ? null : { number: toHex(height), timestamp: toHex(timestamp) }
@@ -606,6 +608,8 @@ it.each([
   expect(await render(999).run([approval, operation])).toBe(expected)
   expect(attempts).toEqual(second === 'unused' ? [first] : [first, second])
   expect(heads).toEqual(attempts)
+  expect(labels).toEqual(second === 'unused' ? ['Approve'] : ['Approve', '正在切换节点复核交易，尚未发送授权'])
+  expect(render(999).steps[0]!.label).toBe('Approve')
   expect(actions.sendTransaction).toHaveBeenCalledTimes(expected ? 1 : 0)
   expect(actions.simulateContract).toHaveBeenCalledTimes(expected ? 1 : 0)
   expect(actions.writeContract).toHaveBeenCalledTimes(expected ? 1 : 0)

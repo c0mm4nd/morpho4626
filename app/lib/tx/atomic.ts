@@ -137,7 +137,7 @@ function eoaRepayment(client: PublicClient, user: Address, step: Repayment): TxS
 }
 
 export async function sendRepayment(client: PublicClient, provider: Provider, walletId: string, user: Address, chainId: number,
-  step: Repayment, checkWallet: () => void, report: (hash: Hex) => void) {
+  step: Repayment, checkWallet: () => void, report: (hash: Hex) => void, onSwitch?: (switching: boolean) => void) {
   if (!await atomicWallet(provider, user, chainId, walletId)) {
     if (await client.getCode({ address: user })) throw Error('Contract wallets need atomic calls for Max repayment.')
     return eoaRepayment(client, user, step)
@@ -149,7 +149,7 @@ export async function sendRepayment(client: PublicClient, provider: Provider, wa
   const simulation = await simulateFresh(client, user, [
     ...request.params[0].calls.map(({ to, data }) => ({ to, data })),
     { to: grant.token, data: encodeFunctionData(read) },
-  ])
+  ], onSwitch)
   if (!simulation) throw Error('Atomic repayment requires eth_simulateV1.')
   const { results } = simulation
   if (results.length !== calls.length + 1 || results.some(r => r.status !== 'success') || BigInt(results.at(-1)!.data!) !== 0n) {

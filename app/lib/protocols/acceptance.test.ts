@@ -15,7 +15,7 @@ vi.mock('wagmi/actions', () => ({
   readContract: vi.fn(async () => [20460n]),
   readContracts: vi.fn(),
 }))
-afterEach(() => vi.clearAllMocks())
+afterEach(() => { vi.clearAllMocks(); vi.useRealTimers() })
 
 const token = { address: zeroAddress, symbol: 'USDC', decimals: 6 }
 const pair = { token0: token, token1: { ...token, symbol: 'USDT' } }
@@ -40,8 +40,10 @@ describe('Fluid resolver and smart rates', () => {
     if (borrow) vi.mocked(readContracts).mockResolvedValueOnce([direct == null
       ? { status: 'failure', error: new Error('Oracle reverted') }
       : { status: 'success', result: direct }])
+    if (direct == null) vi.mocked(readContracts).mockRejectedValueOnce(new Error('Oracle unavailable'))
+    const signal = new AbortController().signal
     const client = { fetchQuery: async () => ({ rows: [vault] }) }
-    return fluidPositions({ chainId: 1, user: zeroAddress, client } as unknown as Context)
+    return fluidPositions({ chainId: 1, user: zeroAddress, client, signal } as unknown as Context)
   }
 
   it('keeps residual balances, using the same resolver price and LT even if REST quotes double', async () => {
@@ -126,12 +128,26 @@ it.each(['aave', 'spark'] as const)('flags partial %s balances alongside the ind
   expect(healthNotice({ ...pool, incomplete: false }, row)).toBeUndefined()
 })
 
-it('uses larger Dashboard batches without dropping the index of a failed read', async () => {
+it.each(['recovered', 'failed', 'stalled', 'cancelled'])('retries only missing positions on the affected chain once (%s)', async outcome => {
+  vi.useFakeTimers()
   const { readContracts } = await import('wagmi/actions')
-  vi.mocked(readContracts).mockResolvedValueOnce([{ status: 'failure', error: new Error() }, { status: 'success', result: 2n }])
+  const controller = new AbortController()
+  const failure = { status: 'failure' as const, error: new Error() }
+  vi.mocked(readContracts).mockResolvedValueOnce([failure, { status: 'success', result: 2n }])
+  if (outcome === 'stalled') vi.mocked(readContracts).mockReturnValueOnce(new Promise(() => {}))
+  if (outcome === 'failed') vi.mocked(readContracts).mockResolvedValueOnce([failure])
+  if (outcome === 'recovered') vi.mocked(readContracts).mockResolvedValueOnce([{ status: 'success', result: 0n }])
   const call = { address: zeroAddress, abi: [], functionName: 'position' }
-  expect(await batch({ chainId: 56 } as Context, [call, call])).toEqual([undefined, 2n])
-  expect(readContracts).toHaveBeenCalledWith(undefined, expect.objectContaining({ batchSize: 4096 }))
+  const values = batch({ chainId: 56, signal: controller.signal } as Context, [call, { ...call, functionName: 'other' }], 123n)
+  await vi.advanceTimersByTimeAsync(700)
+  expect(readContracts).toHaveBeenCalledOnce()
+  if (outcome === 'cancelled') controller.abort()
+  await vi.advanceTimersByTimeAsync(12_100)
+  expect(await values).toEqual([outcome === 'recovered' ? 0n : undefined, 2n])
+  expect(readContracts).toHaveBeenCalledTimes(outcome === 'cancelled' ? 1 : 2)
+  if (outcome !== 'cancelled') expect(readContracts).toHaveBeenLastCalledWith(undefined, {
+    batchSize: 4096, blockNumber: 123n, allowFailure: true, contracts: [{ ...call, chainId: 56 }],
+  })
 })
 
 it('shows wstETH/WETH broker APR per term without a floating loan or supply APY', () => {

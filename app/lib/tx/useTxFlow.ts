@@ -149,6 +149,9 @@ export function useTxFlow(chainId: number) {
           await switchChain(config, { chainId })
           onChain = true
         }
+        const onSwitch = (switching: boolean) => update(index, {
+          label: switching ? '正在切换节点复核交易，尚未发送授权' : step.label,
+        })
         let hash: Hex | undefined
         if (step.kind === 'approve') {
           const approval = { account, chainId, token: step.token, spender: step.spender }
@@ -175,7 +178,7 @@ export function useTxFlow(chainId: number) {
           }
           const next = queue[index + 1]
           if (step.amount && next && (next.kind === 'call' || next.kind === 'raw')) {
-            await preflight(getPublicClient(config, { chainId })!, account, step, next)
+            await preflight(getPublicClient(config, { chainId })!, account, step, next, onSwitch)
           }
           const data = approveData(step)
           const result = await call(config, { chainId, account, to: step.token, data })
@@ -210,7 +213,7 @@ export function useTxFlow(chainId: number) {
           const report = (hash: Hex) => update(index, { hash })
           const result = step.kind === 'atomic' ? await step.send(checkWallet, report)
             : await sendRepayment(getPublicClient(config, { chainId })!, await connector!.getProvider() as Provider,
-              connector!.id, account, chainId, step, checkWallet, report)
+              connector!.id, account, chainId, step, checkWallet, report, onSwitch)
           if (Array.isArray(result)) {
             insertNext(result)
             update(index, { label: 'Prepare separate repayment transactions', status: 'done' })
