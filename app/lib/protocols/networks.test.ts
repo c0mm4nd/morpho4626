@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { chainCapabilities, chains, hasMorpho, isReadOnlyChain, requireMorpho } from '../chains'
-import { markets, usdc } from '../leverage/pool/route'
+import { usdc } from '../leverage/pool/route'
 import { merklChainIds } from '../merkl/hooks'
 import { AAVE_CHAINS } from './aave'
 import { EULER_CHAINS } from './euler'
@@ -10,7 +10,7 @@ import { lens } from './positions/euler'
 import { resolver } from './positions/fluid'
 import { SPARK_SAVINGS } from './savings'
 import { SPARKLEND } from './spark'
-import { verifiedMarket, verifiedVault } from './verified'
+import { marketActionsEnabled, vaultActionsEnabled } from './verified'
 
 it('keeps wallet and discovery coverage aligned with the union of indexed protocols', () => {
   const ids = chains.map(({ id }) => id)
@@ -38,12 +38,28 @@ it('does not infer Morpho or write support from the wallet or SDK registry', () 
   }
 })
 
-it('matches a complete verified market key, including chain, pool and underlying', () => {
-  expect(verifiedMarket(`aave:1:${markets.aave.pool}:${usdc}`)).toBe(true)
-  expect(verifiedMarket(`aave:100:${markets.aave.pool}:${usdc}`)).toBe(false)
-  expect(verifiedMarket(`spark:100:${SPARKLEND[100]!.pool}:${usdc}`)).toBe(false)
-  expect(verifiedMarket(`aave:1:${markets.aave.pool}:${markets.aave.aToken}`)).toBe(false)
-  for (const [chain, vaults] of Object.entries(SPARK_SAVINGS)) {
-    for (const v of vaults) expect(verifiedVault(`spark:${chain}:${v.address}`)).toBe(chain === '1' && !v.v2)
+it('keeps the original 16 networks and their lending and earn deployments enabled', () => {
+  const ids = chains.map(chain => chain.id)
+  expect(new Set(ids.filter(id => !isReadOnlyChain(id)))).toEqual(new Set([
+    1, 10, 56, 130, 137, 143, 196, 480, 988, 999, 4217, 4663, 5042, 8453, 42161, 747474,
+  ]))
+  const baseline = {
+    aave: [1, 10, 56, 137, 143, 196, 8453, 42161],
+    spark: [1],
+    lista: [1, 56, 4663],
+    fluid: [1, 56, 137, 8453, 42161],
+    euler: [1, 56, 130, 143, 8453, 42161],
   }
+  for (const protocol of Object.keys(baseline) as (keyof typeof baseline)[]) {
+    expect(new Set(ids.filter(id => marketActionsEnabled(protocol, id)))).toEqual(new Set(baseline[protocol]))
+    if (protocol === 'spark' || protocol === 'aave') continue
+    expect(new Set(ids.filter(id => vaultActionsEnabled(protocol, id, usdc)))).toEqual(new Set(baseline[protocol]))
+  }
+})
+
+it('keeps original Spark ERC-4626 vaults enabled and excludes bridged tokens and Vault V2', () => {
+  const enabled = Object.entries(SPARK_SAVINGS).flatMap(([chain, vaults]) =>
+    vaults.filter(v => vaultActionsEnabled('spark', Number(chain), v.address.toLowerCase())).map(() => Number(chain)))
+  expect(enabled).toEqual([1, 1, 10, 130, 8453, 42161])
+  expect(vaultActionsEnabled('spark', 1, usdc)).toBe(false)
 })

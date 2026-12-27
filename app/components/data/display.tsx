@@ -12,7 +12,7 @@ import type { TokenMeta } from '@/lib/morpho-api/onchain'
 
 export function explorerUrl(chainId: number, path: `address/${string}` | `tx/${string}`) {
   const base = chains.find((chain) => chain.id === chainId)?.blockExplorers?.default.url
-  return base ? `${base}/${path}` : undefined
+  return base ? `${base.replace(/\/+$/, '')}/${path}` : undefined
 }
 
 export function chainName(chainId: number) {

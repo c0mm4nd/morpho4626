@@ -74,11 +74,11 @@ it.each(['aave', 'spark'] as const)('decodes legacy isolation bits only where ap
 })
 
 it('verifies the recovery token and spender without any batch, oracle, account or configuration preview', async () => {
-  const client = (current: Address, reserve: Address) => ({
+  const client = (current: Address, reserve: Address, poolProvider = provider) => ({
     readContract: async (req: Read & { account: Address }) => {
       expect(req.account).toBe(target.user)
       switch (req.functionName) {
-        case 'ADDRESSES_PROVIDER': return provider
+        case 'ADDRESSES_PROVIDER': return poolProvider
         case 'getPool': return current
         case 'getReserveData': return [...Array(8), reserve]
         default: throw Error('Unexpected preview dependency')
@@ -89,4 +89,7 @@ it('verifies the recovery token and spender without any batch, oracle, account o
   await expect(recover(pool, aToken)).resolves.toEqual({ pool, asset })
   await expect(recover(asset, aToken)).rejects.toThrow(/Pool mismatch/)
   await expect(recover(pool, zeroAddress)).rejects.toThrow(/Unknown reserve/)
+  const onGnosis = (address: Address) => verifiedPoolAsset(client(pool, aToken, address), 100, 'aave', pool, asset, target.user)
+  await expect(onGnosis('0x36616cf17557639614c1cdDb356b1B83fc0B2132')).resolves.toEqual({ pool, asset })
+  await expect(onGnosis(provider)).rejects.toThrow(/Unverified Pool provider/)
 })

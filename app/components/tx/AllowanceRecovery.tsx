@@ -1,10 +1,29 @@
 import { useQuery } from '@tanstack/react-query'
-import { erc4626Abi, isAddress, type Address } from 'viem'
+import { erc4626Abi, getAddress, isAddress, type Address } from 'viem'
 import { useAccount, usePublicClient, useReadContract } from 'wagmi'
 import { verifiedPoolAsset } from '@/lib/pool/read'
+import { MOOLAH } from '@/lib/protocols/lista'
+import type { LendingRow } from '@/lib/protocols/types'
 import { useTxFlow } from '@/lib/tx/useTxFlow'
 import { vaultBundler } from '@/lib/vault/shareProtection'
 import { RevokeAllowance } from './RevokeAllowance'
+
+// Listed markets may support revocation even when the trading form is unavailable.
+export function MarketAllowanceRecovery({ row }: { row: LendingRow }) {
+  const { chainId, pool, loan, collateral, lista, fluid } = row
+  const flow = useTxFlow(chainId)
+  const spender = pool ?? (fluid ? getAddress(fluid.address) : lista ? MOOLAH[chainId]?.moolah
+    : row.protocol === 'euler' ? getAddress(row.key.split(':')[2]!) : undefined)
+  if (!spender) return null
+  return <>
+    <RevokeAllowance chainId={chainId} flow={flow} spender={spender}
+      token={loan && getAddress(loan.address)} decimals={loan?.decimals}
+      label={`${loan?.symbol ?? 'Loan'} → ${pool ? 'Pool' : spender}`} />
+    {collateral && <RevokeAllowance chainId={chainId} flow={flow} spender={spender}
+      token={getAddress(collateral.address)} decimals={collateral.decimals}
+      label={`${collateral.symbol ?? 'Collateral'} → ${spender}`} />}
+  </>
+}
 
 // A directory outage can prevent the entire panel from mounting. Resolve the
 // addresses separately, without the listing, multicall, price or position data.

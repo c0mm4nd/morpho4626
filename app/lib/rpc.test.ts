@@ -26,6 +26,12 @@ it('falls back to default endpoints when local storage is unavailable or corrupt
   expect(readRpcUrls()).toEqual({})
 })
 
+it('enables Morpho on exactly the 15 indexed networks', async () => {
+  const { chains, hasMorpho } = await import('./chains')
+  const expected = new Set([1, 10, 130, 137, 143, 196, 480, 988, 999, 4217, 4663, 5042, 8453, 42161, 747474])
+  expect(new Set(chains.map(chain => chain.id).filter(hasMorpho))).toEqual(expected)
+})
+
 it('configures fallback transports (custom > public > default) for Blue markets and keeps injected wallets available without a project ID', async () => {
   vi.stubEnv('VITE_WALLETCONNECT_PROJECT_ID', '')
   vi.stubGlobal('localStorage', { getItem: () => '{"chain-1":"https://rpc.example.test"}' })

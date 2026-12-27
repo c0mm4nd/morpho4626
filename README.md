@@ -1,6 +1,6 @@
 # Lending Console
 
-Lending Console 汇总 Morpho、Aave、Spark、Lista、Fluid 和 Euler 的市场、金库与跨链持仓。可在已验证的市场存取、借贷或调整杠杆。网络菜单中的 Read-only 表示该链仅支持查询。详见[覆盖与验证记录](docs/NETWORKS.md)。
+Lending Console 汇总 Morpho、Aave、Spark、Lista、Fluid 和 Euler 的市场、金库与跨链持仓。可在支持的市场存取、借贷或调整杠杆。网络菜单中的 Read-only 表示该链仅支持查询和撤销已有 ERC-20 授权。详见[覆盖与验证记录](docs/NETWORKS.md)。
 
 在线部署地址：<https://morpho4626.web3resear.ch>
 

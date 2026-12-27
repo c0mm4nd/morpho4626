@@ -117,16 +117,23 @@ export function Vaults() {
   const chainIds = useMemo(() => resolveNetwork(filters.text.network, chainId), [filters.text.network, chainId])
   const allChains = chainIds.length > 1
   const { lists: rawLists, numbers: rawNumbers, flags, text } = filters
+  const lists = useMemo(() => ({
+    ...rawLists,
+    protocol: rawLists.protocol.map(value => value.toLowerCase()),
+    asset: qualifyTokens(rawLists.asset, chainIds),
+  }), [rawLists, chainIds])
+  const matchesProtocol = useCallback((protocol: string) =>
+    lists.protocol.length === 0 || lists.protocol.includes(protocol), [lists.protocol])
   // A global APY sort or bound needs all eligible rates. Otherwise request only the displayed page.
   const [page, setPage] = useState({ keys: new Set<string>(), byApy: false })
   const onPage = useCallback((keys: string[], sorting: SortingState) => {
     setPage({ keys: new Set(keys), byApy: sorting.some((sort) => sort.id === 'apy') })
   }, [])
   const apyFor = useCallback(
-    (vault: { key: string; tvlUsd: number | null }) => (rawLists.protocol.length === 0 || rawLists.protocol.includes('morpho'))
+    (vault: { key: string; tvlUsd: number | null }) => matchesProtocol('morpho')
       && (rawNumbers.minApy != null || page.keys.has(vault.key)
         || (page.byApy && (flags.small || flags.mine || vault.tvlUsd == null || vault.tvlUsd >= SMALL_VAULT_USD))),
-    [flags.small, flags.mine, rawNumbers.minApy, rawLists.protocol, page],
+    [flags.small, flags.mine, rawNumbers.minApy, matchesProtocol, page],
   )
   const { rows, isLoading, loadingProtocols, failed, partial, retryProtocol, error, partialError, listingWaiting, apyLoaded, apyTotal, apyFailed, retryApy, incomplete, retry, settling, rewardsError, rewardsPartial } = useEarnRows(chainIds, apyFor)
   const { vaults: positions } = useUserPositions(address, chainIds, 'deposits')
@@ -137,8 +144,6 @@ export function Vaults() {
   other.depositKeys.forEach((key) => mine.add(key))
   const tableColumns = useMemo(() => (allChains ? [columns[0]!, columns[1]!, chainColumn, ...columns.slice(2)] : columns), [allChains])
 
-
-  const lists = useMemo(() => ({ ...rawLists, asset: qualifyTokens(rawLists.asset, chainIds) }), [rawLists, chainIds])
   const { values: numbers, ignored } = useMemo(() => sanitizeRanges(rangeFields, rawNumbers), [rawNumbers])
   const mineMode = mineState(flags.mine, address, positions)
   // Without a wallet the flag is ignored (with a notice) rather than silently emptying the list.
@@ -150,7 +155,7 @@ export function Vaults() {
     const atLeast = (value: number | null | undefined, min: number | undefined) => min == null || (value != null && value >= min)
     return (row: EarnRow, skip?: string) =>
       (skip === 'chain' || !allChains || inList(lists.chain, String(row.chainId))) &&
-      (skip === 'protocol' || inList(lists.protocol, row.protocol)) &&
+      (skip === 'protocol' || matchesProtocol(row.protocol)) &&
       (skip === 'asset' || lists.asset.length === 0 || (!!row.asset && inTokenList(lists.asset, row.chainId, row.asset.address))) &&
       (skip === 'curator' || inList(lists.curator, curatorKey(row))) &&
       // Version is a Morpho concept: the facet only keeps Morpho vaults of that version.
@@ -161,7 +166,7 @@ export function Vaults() {
       atLeast(row.apy, numbers.minApy) &&
       matchesFee(row.fee, numbers.maxFee) &&
       (!query || [row.name, row.symbol, row.address, row.asset?.symbol, row.curator?.name, row.kind, protocols[row.protocol].name].some((v) => v?.toLowerCase().includes(query)))
-  }, [lists, numbers, flags, text, mine, byMine, allChains])
+  }, [lists, numbers, flags, text, mine, byMine, allChains, matchesProtocol])
   const filtered = useMemo(() => rows.filter((row) => matches(row)), [rows, matches])
   const facets = useMemo(() => ({
     chain: facetOptions(rows, rows.filter((r) => matches(r, 'chain')), (r) => String(r.chainId), (r) => chainName(r.chainId), (r) => <ChainIcon chainId={r.chainId} />, lists.chain),

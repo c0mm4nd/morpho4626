@@ -60,9 +60,16 @@ export function useTxFlow(chainId: number) {
     setSteps((current) => current.map((step, i) => (i === index ? { ...step, ...patch } : step)))
 
   const run = useCallback(async (plan: TxStep[], { successMessage }: { successMessage?: string } = {}) => {
+    const queue = [...plan]
     if (isReadOnlyChain(chainId)) {
-      toast.error('This network is read-only.')
-      return false
+      // A single, independent ERC-20 revoke is the only permitted write.
+      const step = queue[0]
+      if (queue.length !== 1 || step?.kind !== 'approve' || !step.standalone ||
+          step.amount !== 0n || step.fresh || step.beforeSign) {
+        toast.error('This network is read-only.')
+        return false
+      }
+      queue[0] = { kind: 'approve', label: step.label, token: step.token, spender: step.spender, amount: 0n, standalone: true }
     }
     if (!account) {
       toast.error('Connect a wallet first.')
@@ -92,7 +99,6 @@ export function useTxFlow(chainId: number) {
     const allowanceOf = (a: Approval) => readContract(config, {
       chainId: a.chainId, account: a.account, address: a.token, abi: erc20Abi, functionName: 'allowance', args: [a.account, a.spender],
     })
-    const queue = [...plan]
     setSteps(queue.map((step) => ({ label: step.label, status: 'idle' })))
     setRunning(true)
     let index = 0
@@ -130,6 +136,7 @@ export function useTxFlow(chainId: number) {
         if (step.kind === 'approve') {
           const approval = { account, chainId, token: step.token, spender: step.spender }
           const allowance = await allowanceOf(approval)
+          if (typeof allowance !== 'bigint' || allowance < 0n) throw Error('Unable to verify allowance.')
           if (step.fresh && step.amount > 0n && allowance !== 0n) {
             throw Error('Repayment allowance changed after reset. Review the approval before retrying.')
           }

@@ -1,4 +1,4 @@
-import { BaseError, encodeFunctionData, erc20Abi, hexToBigInt, type Address, type Hex, type PublicClient } from 'viem'
+import { encodeFunctionData, erc20Abi, hexToBigInt, type Address, type Hex, type PublicClient } from 'viem'
 import type { TxStep } from './useTxFlow'
 
 type Approval = Extract<TxStep, { kind: 'approve' }>
@@ -13,16 +13,23 @@ export function checkApproval(data?: Hex) {
 }
 
 export function methodNotFound(error: unknown) {
-  const missing = (e: unknown) => !!e && typeof e === 'object' && 'code' in e && e.code === -32601
-  if (missing(error) || (error instanceof BaseError && error.walk(missing))) return true
-
-  // viem can synthesize "method not supported" from other codes. Match only
-  // the provider's message, never wrapper text or the echoed request body.
-  const rpc = error instanceof BaseError ? error.walk() : error
-  if (!rpc || typeof rpc !== 'object' || !('message' in rpc) || typeof rpc.message !== 'string') return false
-  const message = rpc.message.trim().replace(/["'`]/g, '')
-  return /^(?:the )?(?:method |method eth_simulateV1 |eth_simulateV1 )(?:does not exist|(?:is )?not (?:found|supported))\b/i.test(message)
-    || /^(?:unknown|unsupported) (?:rpc )?method\b/i.test(message)
+  // Providers may wrap the RPC error in cause or data. Conflicting codes,
+  // missing codes and message-only errors must all stop the approval.
+  const pending = [error]
+  const seen = new Set<object>()
+  let found = false
+  while (pending.length) {
+    const current = pending.pop()
+    if (!current || typeof current !== 'object' || seen.has(current)) continue
+    seen.add(current)
+    if ('code' in current) {
+      if (current.code !== -32601) return false
+      found = true
+    }
+    if ('cause' in current) pending.push(current.cause)
+    if ('data' in current) pending.push(current.data)
+  }
+  return found
 }
 
 // eth_simulateV1 runs consecutive calls against one ephemeral state, so the

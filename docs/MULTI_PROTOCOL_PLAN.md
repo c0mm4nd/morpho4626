@@ -48,7 +48,9 @@ rounding down.
 Recompute share and tick rounding at the fresh index. Bind the borrow amount and any new fee
 independently, including the Fluid fee rate. Only the existing debt can fund the 10 bps allowance.
 When the next call is available, simulate the approval and operation together with `eth_simulateV1`.
-If the RPC lacks this method, retain the protocol checks and the mandatory simulation after approval.
+Only JSON-RPC error code `-32601` (method not found) permits fallback. Keep the protocol checks and
+the mandatory simulation after approval on this path. Any other error, including a message without
+a numeric code, stops execution before granting the allowance.
 After success, re-read all recovery allowances and discard confirmed zero balances. Recheck before revoking.
 
 For ERC-4626, display the minted or burned shares, their immediate redemption quote and the remaining deposit

@@ -1,4 +1,3 @@
-import { cv } from '@/lib/leverage/euler/route'
 import { useState } from 'react'
 import { erc4626Abi, formatUnits, getAddress, type Address } from 'viem'
 import { useAccount, usePublicClient, useReadContract } from 'wagmi'
@@ -7,6 +6,7 @@ import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
 import { HealthConfirmation, useHealthConfirmation } from '@/components/tx/HealthConfirmation'
 import { MaxRepaymentNotice } from '@/components/tx/MaxRepaymentNotice'
 import { Preview } from '@/components/tx/Preview'
+import { MarketAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
 import { RevokeAllowance } from '@/components/tx/RevokeAllowance'
 import { TxSteps } from '@/components/tx/TxSteps'
 import { Button } from '@/components/ui/button'
@@ -36,7 +36,7 @@ export function readOnlyReason(row: LendingRow) {
 export function LendingActionPanel({ row }: { row: LendingRow }) {
   const { address } = useAccount()
   const reason = readOnlyReason(row)
-  if (reason) return <p className="text-sm">Read-only · {reason}</p>
+  if (reason) return <div><p className="text-sm">Read-only · {reason}</p><MarketAllowanceRecovery row={row} /></div>
   if (!address) return <WalletButton />
   return <Form key={address} row={row} user={address} />
 }
@@ -104,7 +104,7 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
       <p className="text-xs text-muted-foreground">Choose an unused number to start a new account. No operator approvals.</p>
       <select aria-label="Collateral vault" className={field} disabled={flow.running} value={col ?? ''} onChange={e => { change(); setCol(e.target.value ? getAddress(e.target.value) : undefined) }}>
         <option value="">Select collateral vault</option>
-        {choices.data?.filter(c => c.address.toLowerCase() === cv.toLowerCase()).map(c => <option key={c.address} value={c.address}>{c.label} · {c.address}</option>)}
+        {choices.data?.map(c => <option key={c.address} value={c.address}>{c.label} · {c.address}</option>)}
       </select>
       {choices.blocked && <p className="text-xs">{choices.blocked}</p>}
     </>}

@@ -7,7 +7,7 @@ import { useTxFlow, type TxStep } from './useTxFlow'
 const { wallet, actions, state } = vi.hoisted(() => ({
   wallet: { address: '0x1111111111111111111111111111111111111111', chainId: 1, connector: { id: 'test', uid: 'test', getProvider: vi.fn() } },
   actions: {
-    getCode: vi.fn(), simulateCalls: vi.fn(), call: vi.fn(), readContract: vi.fn(), sendTransaction: vi.fn(), simulateContract: vi.fn(),
+    switchChain: vi.fn(), getCode: vi.fn(), simulateCalls: vi.fn(), call: vi.fn(), readContract: vi.fn(), sendTransaction: vi.fn(), simulateContract: vi.fn(),
     waitForTransactionReceipt: vi.fn(), writeContract: vi.fn(),
   },
   state: { values: [] as unknown[], index: 0 },
@@ -48,8 +48,9 @@ const operation: TxStep = { kind: 'call', label: 'Operate', call: { address: spe
 beforeEach(() => {
   vi.resetAllMocks()
   wallet.connector.getProvider.mockResolvedValue({ request: async () => ({}) })
+  wallet.chainId = 1
   state.values = []
-  actions.simulateCalls.mockRejectedValue(Error('Method not supported'))
+  actions.simulateCalls.mockResolvedValue({ results: [{ status: 'success', data: '0x' }, { status: 'success' }] })
   actions.call.mockResolvedValue({ data: '0x' })
   actions.simulateContract.mockResolvedValue({ request: {} })
   actions.waitForTransactionReceipt.mockResolvedValue({ status: 'success' })
@@ -136,7 +137,10 @@ it('checks every recovery entry and preserves positive and unreadable allowances
 it.each([
   [-32601, 'Method not found', true],
   [-32601, 'Unknown RPC', true],
-  [-32603, 'The method eth_simulateV1 does not exist', true],
+  [-32601, 'The method eth_simulateV1 does not exist', true],
+  [-32603, 'The method eth_simulateV1 does not exist', false],
+  [4200, 'The method eth_simulateV1 does not exist', false],
+  [429, 'The method eth_simulateV1 does not exist', false],
   [-32603, 'upstream timeout', false],
   [-32603, 'eth_simulateV1 temporarily unavailable', false],
   [-32004, 'eth_simulateV1 not available right now', false],
@@ -152,6 +156,33 @@ it.each([
   expect(actions.simulateContract).toHaveBeenCalledTimes(fallback ? 1 : 0)
   expect(actions.writeContract).toHaveBeenCalledTimes(fallback ? 1 : 0)
   if (!fallback) expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/No approval.*retry/))
+})
+
+it.each([
+  [new Error('wrapped', { cause: { data: { code: -32601 } } }), true],
+  [{ data: { cause: { code: -32601 } } }, true],
+  [{ cause: { data: { code: -32603 } } }, false],
+  [{ code: 429, cause: { code: -32601 } }, false],
+  [{ code: -32601, data: { code: 4200 } }, false],
+  [{ data: { code: '-32601' } }, false],
+  [Error('Method not supported'), false],
+] as const)('checks wrapped preflight error %o before granting allowance', async (error, fallback) => {
+  actions.simulateCalls.mockRejectedValueOnce(error)
+  actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+  expect(await render().run([approval, operation])).toBe(fallback)
+  expect(actions.sendTransaction).toHaveBeenCalledTimes(fallback ? 1 : 0)
+  expect(actions.writeContract).toHaveBeenCalledTimes(fallback ? 1 : 0)
+})
+
+it('still requires the operation simulation after a -32601 fallback', async () => {
+  actions.simulateCalls.mockRejectedValueOnce({ cause: { code: -32601 } })
+  actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+  actions.simulateContract.mockRejectedValueOnce(Error('Operation reverted'))
+  expect(await render().run([approval, operation])).toBe(false)
+  expect(actions.sendTransaction).toHaveBeenCalledOnce()
+  expect(actions.simulateContract).toHaveBeenCalledOnce()
+  expect(actions.writeContract).not.toHaveBeenCalled()
+  expect(render().steps.some(step => step.revoke)).toBe(true)
 })
 
 it('keeps a refused final revoke independently retryable after successful repayment', async () => {
@@ -443,10 +474,42 @@ it.each(['cleared', 'debt remains', 'unverified'])('checks the mined share balan
   expect(atomicDisabled(wallet.connector.id)).toBe(false)
 })
 
-it('stops read-only network transactions before switching wallets or starting approvals', async () => {
-  expect(await render(100).run([approval, operation])).toBe(false)
-  expect(toast.error).toHaveBeenCalledWith('This network is read-only.')
+const readOnlyChains = [100, 146, 324, 1088, 1868, 4326, 5000, 9745, 42220, 43114, 57073, 59144, 534352]
+const revoke = { ...approval, amount: 0n, standalone: true }
+
+it.each(readOnlyChains)('allows only standalone revocation on chain %i', async chainId => {
+  const task = vi.fn()
+  for (const plan of [[approval, operation], [revoke, operation], [{ ...revoke, amount: 1n }], [{ ...revoke, fresh: true }],
+    [{ ...revoke, beforeSign: task }], [bundle], [sign], [maxRepay]]) {
+    expect(await render(chainId).run(plan)).toBe(false)
+    expect(toast.error).toHaveBeenLastCalledWith('This network is read-only.')
+  }
+  expect(actions.switchChain).not.toHaveBeenCalled()
+  expect(actions.readContract).not.toHaveBeenCalled()
   expect(actions.sendTransaction).not.toHaveBeenCalled()
   expect(actions.writeContract).not.toHaveBeenCalled()
   expect(wallet.connector.getProvider).not.toHaveBeenCalled()
+  expect(task).not.toHaveBeenCalled()
+
+  wallet.chainId = chainId
+  actions.readContract.mockResolvedValueOnce(12n)
+  expect(await render(chainId).run([revoke])).toBe(true)
+  expect(actions.readContract).toHaveBeenCalledWith({}, expect.objectContaining({
+    chainId, address: token, functionName: 'allowance', args: [wallet.address, spender],
+  }))
+  expect(actions.readContract).toHaveBeenCalledBefore(actions.sendTransaction)
+  expect(actions.sendTransaction).toHaveBeenCalledOnce()
+  expect(actions.sendTransaction).toHaveBeenCalledWith({}, { account: wallet.address, chainId, ...approveCall(0n) })
+  expect(actions.readContract).toHaveBeenCalledTimes(2)
+})
+
+it.each([1, 100])('never revokes zero or unreadable allowances on chain %i', async chainId => {
+  wallet.chainId = chainId
+  actions.readContract.mockRejectedValueOnce(Error('RPC unavailable')).mockResolvedValueOnce(undefined)
+  expect(await render(chainId).run([revoke])).toBe(false)
+  expect(await render(chainId).run([revoke])).toBe(false)
+  expect(await render(chainId).run([revoke])).toBe(true)
+  expect(render(chainId).steps[0]?.status).toBe('skipped')
+  expect(actions.call).not.toHaveBeenCalled()
+  expect(actions.sendTransaction).not.toHaveBeenCalled()
 })

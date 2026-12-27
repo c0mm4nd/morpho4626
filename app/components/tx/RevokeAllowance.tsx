@@ -15,8 +15,8 @@ export function RevokeAllowance({ chainId, token, spender, label, decimals, flow
     args: address && spender ? [address, spender] : undefined,
     query: { enabled, refetchInterval: 15_000, retry: 1 },
   })
-  if (!enabled || flow.running || (!allowance.data && !allowance.isError)) return null
-  const value = allowance.isError ? 'unknown' : decimals == null ? `${allowance.data} raw` : formatUnits(allowance.data!, decimals)
+  if (!enabled || flow.running || allowance.isError || allowance.data == null || allowance.data <= 0n) return null
+  const value = decimals == null ? `${allowance.data} raw` : formatUnits(allowance.data, decimals)
   return <Button className="h-auto w-full whitespace-normal break-all" variant="outline" size="sm"
     title={`Token ${token} · Spender ${spender}`} onClick={() => flow.run([{
       kind: 'approve', amount: 0n, spender, token, label: `Revoke ${label} allowance`, standalone: true,

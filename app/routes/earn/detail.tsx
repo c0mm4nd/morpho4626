@@ -1,5 +1,5 @@
 import { ChainBadge } from '@/components/filters/NetworkSelect'
-import { verifiedVault } from '@/lib/protocols/verified'
+import { vaultActionsEnabled } from '@/lib/protocols/verified'
 import { isAddress } from 'viem'
 import { VaultAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
 import { isSupportedChain } from '@/lib/wagmi'
@@ -46,7 +46,7 @@ export function EarnDetail() {
   if (!row) {
     if (unavailable) return <>
       {failure}
-      {params.address && isAddress(params.address) && isSupportedChain(chainId) && verifiedVault(key) &&
+      {params.address && isAddress(params.address) && isSupportedChain(chainId) &&
         <VaultAllowanceRecovery chainId={chainId} vault={params.address} />}
     </>
     if (loadingProtocols.includes(protocol)) return <Skeleton className="h-64 w-full" />
@@ -82,8 +82,11 @@ export function EarnDetail() {
           </CardContent></Card>
         </Section>
         {bridged ? <Alert><AlertDescription>Bridged sUSDS is an ERC-20. Deposits and withdrawals via PSM3 are unsupported here.</AlertDescription></Alert>
-          : !verifiedVault(row.key) ? <Alert><AlertDescription>Read-only · Transactions have not been verified for this vault.</AlertDescription></Alert>
-          : protocol !== 'aave' && <EarnActionPanel key={row.key} row={row} />}
+          : !vaultActionsEnabled(protocol, chainId, row.address) ? <div className="space-y-2">
+            <Alert><AlertDescription>Read-only · Transactions have not been verified for this vault. Existing allowances can be revoked.</AlertDescription></Alert>
+            <VaultAllowanceRecovery key={row.key} chainId={chainId} vault={row.address} />
+          </div>
+          : <EarnActionPanel key={row.key} row={row} />}
       </div>
     </div>
   )

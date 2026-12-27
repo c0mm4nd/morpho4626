@@ -1,6 +1,6 @@
 # Lending Console 网络覆盖与验证
 
-2026-12-27 对照 `96a5b2f`。网络从 16 条增加到 29 条。下表记录官方接口和注册表的当日快照。新增的 13 条链全部只读。其余网络的交易能力仍按具体产品、路径和钱包能力判断。
+2026-12-27 对照 `96a5b2f`。网络从 16 条增加到 29 条。下表记录官方接口和注册表的当日快照。新增的 13 条链只读，唯一例外是撤销已有 ERC-20 授权。原有 16 条链保留基线交易范围，仍按具体产品、路径和钱包能力判断。
 
 Aave 列为各池供应储备数之和。Euler 列为 EVK / Earn 接口返回的总数，Fluid 列为借贷市场 / fToken 数，Morpho 列为已收录的 Blue 市场 / V1 金库 / V2 金库数。Spark Savings 包含桥接产品和 Vault V2。✓ 表示已确认覆盖，– 表示未启用。前端还会按产品条件和规模过滤，表中数量不等于默认可见行数。
 
@@ -36,7 +36,7 @@ Aave 列为各池供应储备数之和。Euler 列为 EVK / Earn 接口返回的
 | Scroll (只读) | 534352 | 5 | – | – | – | – | – | – |
 | Katana | 747474 | – | – | – | – | – | – | 35/5/9 |
 
-\* World Chain 查询时有两个未收录的 Blue 市场，保留详情和持仓发现。默认列表只展示已收录产品。
+\* World Chain 保留详情和持仓发现。2026-12-27（新加坡时间，UTC+8）20:05:28 采集的 [Blue 原始请求](https://api.morpho.org/v0/blue/markets?chain_id=480) 和 20:12:57 采集的 [limit=1000 请求](https://api.morpho.org/v0/blue/markets?chain_id=480&limit=1000) 均返回 34 个不同的 `market_id`，`cursor` 均为 `null`。其中 25 个满足 `collateral_token` 非零地址且 `lltv_wad > 0`。20:05:29 采集的 [listed=true 全局列表](https://api.morpho.org/v0/blue/markets?listed=true&limit=1000) 按 `chain_id === 480` 筛选后为 0 个，故表中已收录市场数为 0。
 
 ## 官方数据与合约
 
@@ -87,7 +87,9 @@ Markets 总行数从 1925 到 2151，Vaults 从 895 到 1081。Morpho 金库 APY
 
 ## 交易和 Dashboard 回归
 
-第二阶段按[交易白名单](../app/lib/protocols/verified.ts)匹配协议、链、合约及储备资产，依据 [2A 分叉记录](MULTI_PROTOCOL_2A_FORK.md) 和 [2B 分叉记录](MULTI_PROTOCOL_2B_FORK.md)。第三阶段继续限定已验证的 Ethereum 路径。新增网络在交易执行前再次检查只读状态。
+第二阶段保留基线[协议和网络范围](../app/lib/protocols/verified.ts)。详情页按协议、链和产品标识匹配目录，操作面板继续执行原有链上核验和风险限制。[2A 分叉记录](MULTI_PROTOCOL_2A_FORK.md) 和 [2B 分叉记录](MULTI_PROTOCOL_2B_FORK.md) 记录抽测样本。新增的 Euler HyperEVM、Spark Vault V2 仍只读。第三阶段继续限定已验证的 Ethereum 路径。
+
+撤销已有 ERC-20 授权独立于交易范围。只读网络在执行层只允许单独的 `approve(spender, 0)`。发送前重新读取当前账户对该 spender 的链上额度，只有额度大于零才发送，确认后再核对归零结果。
 
 本次在 Ethereum 区块 26717329 的本地 Osaka Anvil 分叉执行 10 项测试。第二阶段覆盖 Aave、Spark、Lista、Euler、Euler 尾差、Fluid、Morpho 的 Max 还款。第三阶段覆盖 Euler、Aave / Spark 和 Fluid。仅向本地分叉发送交易。
 
