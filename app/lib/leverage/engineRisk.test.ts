@@ -10,7 +10,7 @@ import type { BaseSnapshot, VaultSnapshot } from './types'
 
 // Supply the hooks with synchronous query results, but run the actual plan builders and wallet tasks.
 const mocks = vi.hoisted(() => ({
-  query: vi.fn(), detail: vi.fn(), base: vi.fn(), vault: vi.fn(), quote: vi.fn(), position: vi.fn(), sign: vi.fn(),
+  query: vi.fn(), detail: vi.fn(), base: vi.fn(), vault: vi.fn(), quote: vi.fn(), position: vi.fn(), latest: vi.fn(), sign: vi.fn(),
 }))
 vi.mock('react', () => ({
   useMemo: (fn: () => unknown) => fn(), useEffect: () => {}, useState: (value: unknown) => [value, vi.fn()],
@@ -21,7 +21,7 @@ vi.mock('@/lib/blue/useMarketDetail', () => ({ useMarketDetail: mocks.detail }))
 vi.mock('./snapshots', () => ({ fetchBaseSnapshot: mocks.base, fetchVaultSnapshot: mocks.vault }))
 vi.mock('../swap/velora', () => ({ fetchSellQuote: mocks.quote }))
 vi.mock('@morpho-org/blue-sdk-viem', async importOriginal => ({
-  ...await importOriginal<typeof import('@morpho-org/blue-sdk-viem')>(), fetchAccrualPosition: mocks.position,
+  ...await importOriginal<typeof import('@morpho-org/blue-sdk-viem')>(), fetchAccrualPosition: mocks.position, fetchPosition: mocks.latest,
 }))
 vi.mock('wagmi', () => ({
   useAccount: () => ({ address: user }), useConfig: () => ({}), usePublicClient: () => ({}),
@@ -85,6 +85,7 @@ function setup(route: 'direct' | 'psm' | 'swap', mode: LeverageForm['mode']) {
   mocks.base.mockResolvedValue(base)
   mocks.vault.mockResolvedValue(vault)
   mocks.position.mockResolvedValue({ ...position, market, accrueInterest: () => position })
+  mocks.latest.mockResolvedValue(position)
   mocks.quote.mockResolvedValue(quote)
 
   function preview(overrides: Partial<LeverageForm> = {}) {
@@ -122,6 +123,29 @@ async function runTask(steps: TxStep[]) {
 beforeEach(() => vi.clearAllMocks())
 
 describe.each(routes)('%s %s risk limits', (route, mode) => {
+  it.each(['borrowShares', 'collateral'] as const)('stops if %s changes during the final quote', async field => {
+    const { preview, base, quote, vault } = setup(route, mode)
+    if (mode === 'redeem') {
+      vault.redeemShares = vault.previewRedeemAssets = 1_400_000n
+      quote.srcAmount = quote.quotedDstAmount = 1_400_000n
+      quote.minDstAmount = 1_393_000n
+    }
+    const engine = preview(mode === 'redeem' ? { repayAssets: '', withdrawAll: true } : {})
+    const checked = await runTask(engine.buildSteps(engine.after.healthFactor))
+    const pricing = route === 'swap' ? mocks.quote : mocks.vault
+    // Vault deposits have a second, sized preview after the metadata read.
+    if (route !== 'swap' && mode === 'deposit') pricing.mockResolvedValueOnce(vault)
+    pricing.mockImplementationOnce(async () => {
+      // A position read started in parallel with pricing would still see the old amounts.
+      await Promise.resolve()
+      mocks.latest.mockResolvedValue({ ...base, [field]: base[field] + 1n })
+      return route === 'swap' ? quote : vault
+    })
+    await expect(runTask(checked)).rejects.toThrow(/confirm again/)
+    expect(mocks.latest).toHaveBeenLastCalledWith(user, base.marketId, expect.anything(), { chainId: 1, blockTag: 'latest' })
+    expect(mocks.sign).not.toHaveBeenCalled()
+  })
+
   it('blocks either limit even with explicit consent and requires consent when both pass', () => {
     const { preview } = setup(route, mode)
     const engine = preview()
@@ -150,6 +174,27 @@ describe.each(routes)('%s %s risk limits', (route, mode) => {
     await expect(runTask(checked)).rejects.toThrow(/risk limits/)
     expect(mocks.sign).not.toHaveBeenCalled()
   })
+})
+
+it.each(['swap', 'direct', 'psm'] as const)('guards the first %s approval against a changed position', async route => {
+  const { preview, base } = setup(route, 'deposit')
+  const engine = preview()
+  const [approve] = await runTask(engine.buildSteps(engine.after.healthFactor))
+  if (approve?.kind !== 'approve' || !approve.beforeSign) throw Error('Missing approval guard')
+  mocks.latest.mockResolvedValue({ ...base, collateral: base.collateral + 1n })
+  await expect(approve.beforeSign()).rejects.toThrow(/confirm again/)
+})
+
+it('keeps the guard on the raw transaction when no authorization signature is required', async () => {
+  const { preview, base } = setup('direct', 'redeem')
+  base.isBundlerAuthorized = true
+  const engine = preview({ autoRevoke: false })
+  const checked = await runTask(engine.buildSteps(engine.after.healthFactor))
+  const [bundle] = await runTask(checked)
+  expect(mocks.sign).not.toHaveBeenCalled()
+  if (bundle?.kind !== 'raw' || !bundle.beforeSign) throw Error('Missing transaction guard')
+  mocks.latest.mockResolvedValue({ ...base, borrowShares: base.borrowShares + 1n })
+  await expect(bundle.beforeSign()).rejects.toThrow(/confirm again/)
 })
 
 it.each(['deposit', 'redeem'] as const)('uses the minimum swap output even when the quoted %s outcome passes', mode => {

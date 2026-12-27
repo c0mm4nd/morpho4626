@@ -24,7 +24,10 @@ vi.mock('react', () => ({
   },
 }))
 vi.mock('wagmi', () => ({ useAccount: () => wallet, useConfig: () => ({}) }))
-vi.mock('wagmi/actions', () => ({ ...actions, getPublicClient: () => actions, getAccount: () => wallet }))
+vi.mock('wagmi/actions', () => ({
+  ...actions, getPublicClient: () => actions, getAccount: () => wallet,
+  waitForTransactionReceipt: async () => { throw new Error('nonce too low') },
+}))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/data/display', () => ({ explorerUrl: () => undefined }))
 vi.mock('@tanstack/react-query', () => ({
@@ -162,6 +165,35 @@ it('keeps a refused final revoke independently retryable after successful repaym
 })
 
 const bundle: TxStep = { kind: 'raw', label: 'Bundle', to: spender, data: '0x1234' }
+
+it.each([approval, operation, bundle])('reports the mined revert and hash for $kind without wagmi replay', async step => {
+  const sent = '0x01'
+  const mined = '0x' + 'ab'.repeat(32)
+  actions.sendTransaction.mockResolvedValueOnce(sent)
+  actions.writeContract.mockResolvedValueOnce(sent)
+  actions.waitForTransactionReceipt.mockResolvedValueOnce({ status: 'reverted', transactionHash: mined })
+  expect(await render().run([step])).toBe(false)
+  expect(actions.waitForTransactionReceipt).toHaveBeenCalledWith(expect.objectContaining({ hash: sent }))
+  expect(render().steps[0]).toMatchObject({ status: 'error', label: `${step.label} (reverted)`, hash: mined })
+  expect(toast.error).toHaveBeenCalledWith(`Transaction reverted. Transaction hash ${mined}`)
+  expect(toast.success).not.toHaveBeenCalled()
+})
+
+it('keeps the submitted hash and RPC error when no receipt was observed', async () => {
+  actions.sendTransaction.mockResolvedValueOnce('0x01')
+  actions.waitForTransactionReceipt.mockRejectedValueOnce(Error('RPC unavailable'))
+  expect(await render().run([bundle])).toBe(false)
+  expect(render().steps[0]).toMatchObject({ hash: '0x01', label: 'Bundle', status: 'error' })
+  expect(toast.error).toHaveBeenCalledWith('RPC unavailable')
+})
+
+it('checks the position after simulation when the bundle is the first signature', async () => {
+  const beforeSign = vi.fn().mockRejectedValue(Error('Position changed'))
+  expect(await render().run([{ ...bundle, beforeSign }])).toBe(false)
+  expect(actions.call).toHaveBeenCalledBefore(beforeSign)
+  expect(actions.sendTransaction).not.toHaveBeenCalled()
+})
+
 const sign: TxStep = { kind: 'task', wallet: true, label: 'Sign', run: async () => [bundle] }
 const approveCall = (amount: bigint) => ({
   to: token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, amount] }),

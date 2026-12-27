@@ -27,7 +27,10 @@ export function TxSteps({ steps, chainId }: { steps: StepState[]; chainId: numbe
         return (
           <li key={index} className="flex items-center gap-2">
             {icons[step.status]}
-            <span className={cn('flex-1', step.status === 'skipped' && 'text-muted-foreground line-through')}>{step.label}</span>
+            <span className={cn('min-w-0 flex-1', step.status === 'skipped' && 'text-muted-foreground line-through')}>
+              {step.label}
+              {step.status === 'error' && step.hash && <span className="block break-all font-mono">{step.hash}</span>}
+            </span>
             {step.status === 'skipped' && <span className="text-[10px] text-muted-foreground">allowance ok</span>}
             {url && <a href={url} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground"><ExternalLink className="size-3" /></a>}
           </li>

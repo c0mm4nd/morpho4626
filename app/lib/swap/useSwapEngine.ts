@@ -3,17 +3,18 @@ import { blueBorrow } from '../blue/marketActions'
 import { healthAccepted } from '../tx/health'
 import { checkOutcomes } from '../tx/outcomes'
 import { accrualTimestamp } from '@/lib/blue/accrual'
-import { blueAbi, fetchAccrualPosition, getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
+import { blueAbi, fetchAccrualPosition } from '@morpho-org/blue-sdk-viem'
 import { useOnline } from '@/hooks/use-online'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { isHex, parseUnits, type Address, type Hex } from 'viem'
+import { isHex, parseUnits, type Hex } from 'viem'
 import { useConfig, usePublicClient, useReadContracts } from 'wagmi'
-import { readContracts, signTypedData } from 'wagmi/actions'
+import { readContracts } from 'wagmi/actions'
 import { buildSwapDeleveragePlan, buildSwapLeveragePlan, type SwapPlan, type SwapSellQuote } from '../../../sdk/morphoSwapLeverage.js'
 import { useMarketDetail } from '@/lib/blue/useMarketDetail'
-import { encodeBundlerExecutionRequest, type BundlerExecutionAction } from '@/lib/leverage/depositFunding'
-import { checkConfirmedPosition, checkFreshLeverageRisk, leverageRiskError } from '../leverage/risk'
+import { signBundle } from '../leverage/signBundle'
+import { checkConfirmedPosition, positionGuard } from '../blue/positionGuard'
+import { checkFreshLeverageRisk, leverageRiskError } from '../leverage/risk'
 import type { LeverageForm } from '@/lib/leverage/useLeverageEngine'
 import type { TxStep } from '@/lib/tx/useTxFlow'
 import { fetchSellQuote } from './velora'
@@ -136,8 +137,9 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
       checkOutcomes(blueBorrow(position, plan.result.flashAssets, plan.result.finalPosition.borrowAssets),
         blueBorrow(current, fresh.flashAssets, fresh.finalPosition.borrowAssets))
     }
+    const beforeSign = positionGuard(client!, chainId, user, position)
     const approve: TxStep[] = leverage && walletAssets && walletAssets > 0n
-      ? [{ kind: 'approve', label: `Approve ${loan?.symbol ?? 'loan token'} to GeneralAdapter1`, token: market.params.loanToken, spender: generalAdapter1, amount: walletAssets }]
+      ? [{ kind: 'approve', label: `Approve ${loan?.symbol ?? 'loan token'} to GeneralAdapter1`, token: market.params.loanToken, spender: generalAdapter1, amount: walletAssets, beforeSign }]
       : []
     // Nothing reaches the wallet (not even the approval) before a bundle built from a fresh position and a
     // fresh quote validates; the signing step requotes and rebuilds once more right before signing.
@@ -164,14 +166,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
         if (fullExit && (fresh.finalPosition.collateral !== 0n || fresh.finalPosition.borrowShares !== 0n)) {
           throw new Error('The position changed and this exit would not close it fully; review the preview and retry.')
         }
-        const actions = fresh.actions as BundlerExecutionAction[]
-        for (const action of actions) {
-          if ('type' in action && action.type === 'morphoSetAuthorizationWithSig' && action.args[1] == null) {
-            action.args[1] = await signTypedData(config, { account: user, ...getAuthorizationTypedData(action.args[0], chainId) })
-          }
-        }
-        const { request } = encodeBundlerExecutionRequest({ chainId, from: user as Address, actions })
-        return [{ kind: 'raw', label: 'Send Bundler3 transaction', to: request.to, data: request.data, value: BigInt(request.value) }]
+        return signBundle(config, chainId, user, fresh.actions, beforeSign)
       },
     }
     return [{

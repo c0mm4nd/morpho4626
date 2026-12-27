@@ -1,4 +1,4 @@
-import { getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
+import { positionGuard } from '../blue/positionGuard'
 import { blueBorrow } from '../blue/marketActions'
 import { healthAccepted } from '../tx/health'
 import { checkOutcomes } from '../tx/outcomes'
@@ -9,11 +9,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { erc4626Abi, isAddress, isHex, maxUint256, zeroAddress, type Address, type Hex } from 'viem'
 import { getChainAddresses } from '@morpho-org/blue-sdk'
 import { useAccount, useConfig, usePublicClient, useReadContracts } from 'wagmi'
-import { readContracts, signTypedData } from 'wagmi/actions'
+import { readContracts } from 'wagmi/actions'
 import type { DepositFlashAssetKind, RedeemFlashAssetKind } from '../../../sdk/morphoBundlerOfficial.js'
 import type { TxStep } from '@/lib/tx/useTxFlow'
 import { loadCustomLitePsmRoutes } from './customRoutes'
-import { encodeBundlerExecutionRequest, isMorphoAuthorizationAction, type BundlerExecutionAction } from './depositFunding'
+import { signBundle } from './signBundle'
 import { buildBundleDraft } from './draft'
 import { prepareBundle } from './prepareBundle'
 import { checkFreshLeverageRisk, leverageRiskError, previewDepositConstraints } from './risk'
@@ -378,18 +378,14 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     const confirmed = debounced.mode === 'deposit' && activeSizing && summary
       ? { walletAssets: activeSizing.walletAssets, debt: blueBorrow(snapshot, summary.additionalBorrowAssets, summary.finalBorrowAssets) }
       : undefined
+    const beforeSign = positionGuard(client!, chainId, address, snapshot)
     const sign: TxStep = {
       kind: 'task',
       label: 'Refresh state and sign Morpho authorization',
       wallet: true,
       run: async () => {
         const { plan } = await freshPlan({ health, confirmed })
-        for (const action of plan.actions as BundlerExecutionAction[]) {
-          if (!isMorphoAuthorizationAction(action) || action.type !== 'morphoSetAuthorizationWithSig' || action.args[1] != null) continue
-          action.args[1] = await signTypedData(config, { account: address, ...getAuthorizationTypedData(action.args[0], chainId) })
-        }
-        const { request } = encodeBundlerExecutionRequest({ chainId, from: address, actions: plan.actions })
-        return [{ kind: 'raw', label: 'Send Bundler3 transaction', to: request.to, data: request.data, value: BigInt(request.value) }]
+        return signBundle(config, chainId, address, plan.actions, beforeSign)
       },
     }
     const steps: TxStep[] = [{
@@ -398,7 +394,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
       run: async () => {
         const { walletAssets } = await freshPlan({ health, checkAllowance: false, confirmed })
         return [
-          ...(walletAssets > 0n ? [{ kind: 'approve' as const, label: `Approve ${snapshot.loanTokenSymbol} to GeneralAdapter1`, token: params.loanToken, spender: snapshot.generalAdapter1, amount: walletAssets }] : []),
+          ...(walletAssets > 0n ? [{ kind: 'approve' as const, label: `Approve ${snapshot.loanTokenSymbol} to GeneralAdapter1`, token: params.loanToken, spender: snapshot.generalAdapter1, amount: walletAssets, beforeSign }] : []),
           sign,
         ]
       },

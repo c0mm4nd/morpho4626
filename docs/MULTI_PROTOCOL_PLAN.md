@@ -62,8 +62,19 @@ exact transfer only. Transfer underlying for deposits or shares for exits, send 
 return all unburned shares in the same bundle. EVC batches and chains without GA1 disclose the absence of
 on-chain slippage protection and retain the pre-signature checks.
 
-For a debt-free Morpho exit, confirm both borrow shares and collateral on each rebuild. Keep the quoted
-swap or redemption size fixed during signing. The last repayment uses
+For Morpho Blue actions and all three leverage routes, compare borrow shares and collateral with the
+position the user confirmed. Read both together at the latest block after the final Velora quote and
+calldata or ERC-4626 / LitePSM previews have completed, before the first signature. Apply the same
+check after simulations for approvals and direct transactions. If either value changed, stop and ask
+for a new confirmation. Interest accrual alone does not change borrow shares.
+
+**A full exit must repay all debt or revert the entire bundle (P2-2 closed).** Keep the quoted swap
+or redemption size fixed during signing. If the same account borrows again after signing, the flash
+loan buffer may cover the new debt too. In that case the exit may settle with zero borrow shares and
+zero collateral. If the buffer is insufficient, the bundle must revert. An exit with residual debt
+must never settle. No on-chain equality check against the confirmed borrow shares is required.
+
+The last repayment uses
 [GA1's live share lookup](https://github.com/morpho-org/bundler3/blob/main/src/adapters/GeneralAdapter1.sol#L240-L264)
 with zero assets, maximum shares and a price cap derived from the preview and repayment slippage.
 This includes exits that keep collateral and LitePSM positions sold through Velora. If the position
@@ -71,7 +82,9 @@ starts debt-free, withdraw all collateral to enforce Morpho's health check, then
 to the position in the same bundle.
 
 Reuse a wallet approval only when it equals the required amount. For every change between two nonzero
-amounts, confirm a zero allowance first. This covers USDT and custom tokens without a token list.
+amounts, confirm a zero allowance first. Apply this rule to every token, including unknown tokens.
+The extra transaction for tokens such as WETH and USDC that allow direct replacement is an accepted
+trade-off for compatibility with USDT and other tokens that require a reset (P3-1).
 Verify the exact grant after its receipt. After execution, check even reused grants and revoke any remainder.
 
 GeneralAdapter1's existing ERC-20 allowances to Morpho are protocol-level settings. GA1 holds no user

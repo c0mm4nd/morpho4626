@@ -17,6 +17,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { marketActionLabels, maxAmount, planMarketAction, type MarketAction } from '@/lib/blue/marketActions'
+import { checkConfirmedPosition, positionGuard } from '@/lib/blue/positionGuard'
 import type { useMarketDetail } from '@/lib/blue/useMarketDetail'
 import { fmt, oraclePrice } from '@/lib/format'
 import { format } from '@morpho-org/morpho-ts'
@@ -118,14 +119,20 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
   const ready = !!plan?.steps.length && !flow.running && (!guarded || risk.ready)
   const submit = async () => {
     if (!ready || !plan || !position || !user || !client || !amount) return
+    const beforeSign = positionGuard(client, chainId, user, position)
     const steps = guarded ? guardedSteps(plan, async () => {
       const blockNumber = await latestBlock(client)
       const [fresh, block] = await Promise.all([
         fetchAccrualPosition(user, position.market.id, client, { chainId, blockNumber }),
         client.getBlock({ blockNumber }),
       ])
-      return planMarketAction({ action, position: fresh.accrueInterest(block.timestamp), user, morpho, amount, isMax })
-    }, risk.accepted) : plan.steps
+      checkConfirmedPosition(position, fresh)
+      const rebuilt = planMarketAction({ action, position: fresh.accrueInterest(block.timestamp), user, morpho, amount, isMax })
+      await beforeSign()
+      return rebuilt
+    }, risk.accepted) : plan.steps.map(step =>
+      // A post-repayment revoke must still work after the position changes.
+      step.kind === 'call' || (step.kind === 'approve' && step.amount > 0n) ? { ...step, beforeSign } : step)
     const ok = await flow.run(steps, { successMessage: `${marketActionLabels[action]} complete` })
     if (ok) {
       setValue('')

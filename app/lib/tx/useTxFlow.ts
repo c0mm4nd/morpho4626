@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { BaseError, erc20Abi, type Abi, type Address, type Hex } from 'viem'
 import { useAccount, useConfig } from 'wagmi'
 import {
-  call, getAccount, getPublicClient, readContract, sendTransaction, simulateContract, switchChain, waitForTransactionReceipt, writeContract,
+  call, getAccount, getPublicClient, readContract, sendTransaction, simulateContract, switchChain, writeContract,
 } from 'wagmi/actions'
 import { explorerUrl } from '@/components/data/display'
 import { approveData, checkApproval, preflight } from './preflight'
@@ -21,7 +21,7 @@ export type ContractCall = {
 export type TxStep =
   | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; standalone?: boolean; beforeSign?: () => Promise<void> }
   | { kind: 'call'; label: string; call: ContractCall; settle?: Settlement; expectedResult?: bigint; maximumResult?: bigint; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
-  | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint }
+  | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint; beforeSign?: () => Promise<void> }
   /** Runs arbitrary async work (e.g. typed-data signatures) and may return extra steps to append. */
   | { kind: 'task'; label: string; run: () => Promise<TxStep[] | void>; /** The task asks the wallet for something (e.g. a signature). */ wallet?: boolean }
 
@@ -156,6 +156,8 @@ export function useTxFlow(chainId: number) {
           // Simulate the full bundle first so reverts (e.g. vaults that only redeem through a request queue)
           // surface with their reason before the wallet prompt.
           await call(config, { chainId, account, to: step.to, data: step.data, value: step.value })
+          await step.beforeSign?.()
+          checkWallet()
           hash = await sendTransaction(config, { chainId, account, to: step.to, data: step.data, value: step.value })
         } else {
           const extra = await step.run()
@@ -164,8 +166,16 @@ export function useTxFlow(chainId: number) {
           continue
         }
         update(index, { hash })
-        const receipt = await waitForTransactionReceipt(config, { chainId, hash })
-        if (receipt.status !== 'success') throw new Error(`${step.label} reverted`)
+        // wagmi replays a reverted transaction and can throw a nonce error instead of returning the receipt.
+        const receipt = await getPublicClient(config, { chainId })!.waitForTransactionReceipt({ hash, timeout: 0 })
+        if (receipt.transactionHash !== hash) {
+          hash = receipt.transactionHash
+          update(index, { hash })
+        }
+        if (receipt.status !== 'success') {
+          update(index, { label: `${step.label} (reverted)` })
+          throw new Error(`Transaction reverted. Transaction hash ${hash}`)
+        }
         if (step.kind === 'approve') {
           const { standalone, amount, token, spender } = step
           const approval = { account, chainId, token, spender }

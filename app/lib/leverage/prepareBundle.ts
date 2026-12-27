@@ -1,7 +1,7 @@
 import { formatUnits, type Address, type PublicClient, maxUint256 } from 'viem'
 import type { DepositFlashAssetKind, RedeemFlashAssetKind } from '../../../sdk/morphoBundlerOfficial.js'
 import type { BaseSnapshot, BuilderMode } from './types'
-import { checkConfirmedPosition } from './risk'
+import { checkConfirmedPosition } from '../blue/positionGuard'
 import type { SupportedLitePsmRouteConfig } from './depositFunding'
 import { fetchBaseSnapshot, fetchVaultSnapshot } from './snapshots'
 import { buildDepositExecutionPlan, buildRedeemExecutionPlan, buildRedeemPlanWithPreview } from './preview'
