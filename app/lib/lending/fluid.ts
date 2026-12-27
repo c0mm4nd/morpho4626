@@ -1,3 +1,4 @@
+import { batchRepayment } from '../tx/atomic'
 import { formatUnits, getAddress, isAddressEqual, maxInt128, minInt256, parseAbi, parseEventLogs, type Address, type PublicClient } from 'viem'
 import { min } from '../pool/math'
 import { fluidHealth } from '../protocols/fluid'
@@ -80,7 +81,7 @@ export function planFluid(s: FluidState, input: Input, confirmed?: Plan): Plan {
     },
   })
   if (repay) steps.push(approve(loan, 0n))
-  return risk({ steps, budget, health, debtAfter, collateralAfter, scaledPrincipal: s.debtRaw,
+  return risk({ steps: repay && full ? batchRepayment(steps) : steps, budget, health, debtAfter, collateralAfter, scaledPrincipal: s.debtRaw,
     borrow: borrow ? borrowOutcome(debt, amount, debtAfter, fluidFee(s, amount, s.fee), s.fee) : undefined,
     repayAll: cost, assetsReceived: withdraw || borrow ? amount : undefined })
 }

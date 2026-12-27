@@ -26,10 +26,18 @@ export async function verifyEuler(client: PublicClient, plan: EulerPlan, receipt
   const outgoing = (vault: Address, receiver: Address) => withdrawals.find(e => isAddressEqual(e.address, vault) && e.args.receiver === receiver)?.args
   const deposit = incoming(open ? cv : dv, verifier)
   const returned = outgoing(cv, user)
+  function collateralFill(sold: bigint) {
+    if (!returned) return ''
+    const extra = sold + returned.shares - shares
+    if (extra <= 0n) return `Returned ${formatUnits(returned.assets, 18)} WETH`
+    // There is one combined redemption. Report the exact extra shares and
+    // the combined proceeds without guessing a second redemption price.
+    return `Redeemed ${formatUnits(shares - sold, 18)} eWETH-2 · Extra shares swept ${formatUnits(extra, 18)} eWETH-2 · Total proceeds ${formatUnits(returned.assets, 18)} WETH`
+  }
   if (exit && !inputs.sell) {
     if (events.length || deposit || !returned || returned.shares < shares || !returned.assets ||
         transfers(receipt, weth, cv, user) !== returned.assets) throw new Error('Unexpected collateral release.')
-    return `Controller disabled · Returned ${formatUnits(returned.assets, 18)} WETH`
+    return `Controller disabled · ${collateralFill(0n)}`
   }
   // With zero live debt repayWithShares returns (0, 0) without either burn or Repay.
   const skipRepay = !open && !post.debt && !events.length
@@ -61,8 +69,8 @@ export async function verifyEuler(client: PublicClient, plan: EulerPlan, receipt
   const cost = deposit.assets - refund.assets
   if (cost < paid || cost > paid + roundingReserve || (exit && cost > plan.budget)) throw new Error('Unexpected conversion cost.')
   checkOutcomes({ sharesSpent: legs[0].sharesSpent }, { sharesSpent: sold.shares })
-  const out = returned ? ` · Returned ${formatUnits(returned.assets, 18)} WETH` : ''
+  const out = returned ? ` · ${collateralFill(sold.shares)}` : ''
   const cleared = !exit && !post.debt ? ' · Debt cleared. Use Full exit to disable the controller and recover WETH.' : ''
   const capped = !exit && paid < inputs.repayCap ? ' (capped at live debt)' : ''
-  return `Repaid ${formatUnits(paid, 6)} USDC${capped} · Cost ${formatUnits(cost, 6)} · Wallet refund ${formatUnits(refund.assets, 6)} USDC${out}${historical}${cleared}`
+  return `Repaid ${formatUnits(paid, 6)} USDC${capped} · Requested cap ${formatUnits(inputs.repayCap, 6)} USDC · Cost ${formatUnits(cost, 6)} · Wallet refund ${formatUnits(refund.assets, 6)} USDC${out}${historical}${cleared}`
 }

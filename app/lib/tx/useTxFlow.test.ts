@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { useTxFlow, type TxStep } from './useTxFlow'
 
 const { wallet, actions, state } = vi.hoisted(() => ({
-  wallet: { address: '0x1111111111111111111111111111111111111111', chainId: 1 },
+  wallet: { address: '0x1111111111111111111111111111111111111111', chainId: 1, connector: { id: 'test', uid: 'test' } },
   actions: {
     simulateCalls: vi.fn(), call: vi.fn(), readContract: vi.fn(), sendTransaction: vi.fn(), simulateContract: vi.fn(),
     waitForTransactionReceipt: vi.fn(), writeContract: vi.fn(),
@@ -266,7 +266,7 @@ it('continues cleanup after a mined transaction fails result verification', asyn
 
 it('keeps a failed atomic hash without falling back to individual sends', async () => {
   const hash = '0x1234'
-  const step: TxStep = { kind: 'atomic', label: 'Batch', verify: vi.fn(), send: async (checkWallet, report) => {
+  const step: TxStep = { kind: 'atomic', permissions: [], label: 'Batch', verify: vi.fn(), send: async (checkWallet, report) => {
     checkWallet()
     report(hash)
     throw Error('Atomic batch reverted')
@@ -281,7 +281,45 @@ it('waits for a mined atomic receipt before verifying settlement', async () => {
   const hash = '0x1234', receipt = { status: 'success', transactionHash: hash }
   const verify = vi.fn().mockResolvedValue('Verified')
   actions.waitForTransactionReceipt.mockResolvedValue(receipt)
-  expect(await render().run([{ kind: 'atomic', label: 'Batch', send: async () => hash, verify }])).toBe(true)
+  expect(await render().run([{ kind: 'atomic', permissions: [], label: 'Batch', send: async () => hash, verify }])).toBe(true)
   expect(verify).toHaveBeenCalledWith(receipt)
   expect(render().steps[0]).toMatchObject({ status: 'done', hash, label: 'Verified' })
+})
+
+it.each(['split', 'partial', 'false success', 'unknown'])('reads every distinct approval and disables the wallet after %s execution', async mode => {
+  const { atomicWallet, batchRequest, sendBatch } = await import('./atomic')
+  const hash = ('0x' + '12'.repeat(32)) as `0x${string}`
+  const request = vi.fn(async ({ method }) => {
+    if (method === 'wallet_getCapabilities') return { '0x1': { atomic: { status: 'supported' } } }
+    if (method === 'wallet_sendCalls') return { id: 'batch' }
+    if (mode === 'unknown') throw Error('Unable to query wallet')
+    return { id: 'batch', chainId: '0x1', status: 200, atomic: mode !== 'split',
+      receipts: Array(mode === 'partial' ? 2 : 1).fill({ transactionHash: hash }) }
+  })
+  const provider = { request }
+  const walletId = 'wallet-' + mode
+  wallet.connector.id = walletId
+  const owner = wallet.address as Address
+  const grant = { token, spender, kind: 'allowance' as const, amount: 200000000000000000n }
+  const verify = vi.fn().mockRejectedValue(Error('Missing swap'))
+  actions.waitForTransactionReceipt.mockResolvedValue({ status: 'success', transactionHash: hash })
+  actions.readContract.mockResolvedValueOnce(grant.amount).mockResolvedValueOnce(0n).mockRejectedValueOnce(Error('RPC'))
+  const step: TxStep = { kind: 'atomic', permissions: [grant, { ...grant, spender: owner }, grant, { ...grant, token: spender }],
+    label: 'Batch', verify, send: async (_, report) => sendBatch(provider, batchRequest(owner, 1, [operation.call]), report, walletId) }
+  expect(await atomicWallet(provider, owner, 1, walletId)).toBe(true)
+  expect(await render().run([step])).toBe(false)
+  expect(actions.readContract).toHaveBeenCalledTimes(3)
+  expect(actions.sendTransaction).not.toHaveBeenCalled()
+  expect(verify).toHaveBeenCalledTimes(mode === 'false success' ? 1 : 0)
+  const result = render().steps
+  expect(result[0].label).toMatch(/disabled/)
+  expect(result.filter(s => s.revoke)).toHaveLength(2)
+  expect(result[1].label).toContain(grant.amount.toString())
+  expect(result[2].label).toMatch(/may remain/)
+  expect(await atomicWallet({ request }, owner, 1, walletId)).toBe(false)
+  expect(await atomicWallet({ request }, owner, 1, 'different-wallet')).toBe(true)
+  actions.readContract.mockResolvedValueOnce(grant.amount)
+  expect(await result[1].revoke!()).toBe(true)
+  expect(actions.sendTransaction).toHaveBeenLastCalledWith({}, expect.objectContaining({ to: token,
+    data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, 0n] }) }))
 })

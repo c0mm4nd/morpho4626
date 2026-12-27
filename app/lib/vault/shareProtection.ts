@@ -57,6 +57,7 @@ export function protectedSteps(chainId: ChainId, vault: Address, asset: Address,
   const { generalAdapter1: adapter, bundler3 } = requireBundler3(chainId)
   const { operation, assets, shares } = conversion
   const { transfer, price } = limits
+  if (transfer <= 0n || transfer >= maxUint256) throw Error('An exact wallet transfer is required.')
   const token = operation === 'deposit' ? asset : vault
   const calls = BundlerAction.erc20TransferFrom(chainId, token, transfer, adapter)
   if (operation === 'deposit') {

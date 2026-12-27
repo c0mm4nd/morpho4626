@@ -1,3 +1,4 @@
+import { batchRepayment } from '../tx/atomic'
 import { decodeFunctionResult, encodeFunctionData, erc20Abi, erc4626Abi, getAddress, isAddressEqual, maxUint256, parseAbi, zeroAddress,
   type Address, type ContractFunctionReturnType, type Hex, type PublicClient } from 'viem'
 import { min, WAD } from '../pool/math'
@@ -195,7 +196,7 @@ export async function readEuler(client: PublicClient, row: LendingRow, user: Add
       // bound until the exact simulation after approval, before signing batch.
       const outcome = needsApproval ? { health: repay && full ? unleveraged : simulated.health,
         debtAfter: repay ? full ? 0n : debt - amount : debt } : simulated
-      return risk({ ...outcome, steps, budget, collateralAfter, sharesReceived: minted, sharesSpent: burned,
+      return risk({ ...outcome, steps: repay && full ? batchRepayment(steps) : steps, budget, collateralAfter, sharesReceived: minted, sharesSpent: burned,
         redeemable, borrow: action === 'borrow' ? borrowOutcome(debt, amount) : undefined,
         scaledPrincipal: exact * 10n ** 27n / accumulator >> 31n, repayAll: repay && full ? debt : undefined,
         assetsReceived: withdraw ? full ? deposited : amount : action === 'borrow' ? amount : undefined,

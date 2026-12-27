@@ -1,12 +1,14 @@
 import { writeFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
-import { createPublicClient, createWalletClient, encodeFunctionData, erc20Abi, http, maxUint256, parseAbi, formatUnits, toHex, type Address, type Hex } from 'viem'
+import { createPublicClient, createWalletClient, encodeFunctionData, erc20Abi, http, maxUint256, parseAbi, formatUnits, toHex, type Address, type Hex, type RpcTransactionReceipt } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { mainnet } from 'viem/chains'
 import { readEuler } from '../../app/lib/lending/euler'
 import type { LendingRow } from '../../app/lib/protocols/types'
 import { eulerPreview } from '../../app/components/leverage/eulerPreview'
-import { revokeOperator } from '../../app/lib/leverage/euler/operators'
+import { batchData, implementation, type Batch } from '../atomicWallet'
+import { sendRepayment, type Provider } from '../../app/lib/tx/atomic'
+import { activeOperators, revokeOperator } from '../../app/lib/leverage/euler/operators'
 import { verifyEuler } from '../../app/lib/leverage/euler/receipt'
 import { buildEuler } from '../../app/lib/leverage/euler/plan'
 import { abi, cv, dv, evc, item, usdc, pair, pairOut, pairIn, verifier, weth, type Request } from '../../app/lib/leverage/euler/route'
@@ -18,7 +20,7 @@ it.skipIf(process.env.OSAKA_EULER !== '1')('executes the product plans on a clea
   const transport = http('http://127.0.0.1:19943', { retryCount: 0, timeout: 180000 })
   const client = createPublicClient({ chain: mainnet, transport, cacheTime: 0 })
   const rpc = (method: string, ...params: unknown[]) => client.transport.request({ method, params })
-  const node = await rpc('anvil_nodeInfo')
+  const node = await rpc('anvil_nodeInfo') as { hardFork: string; forkConfig: { forkBlockNumber: number } }
   expect(node.hardFork).toBe('Osaka')
   expect(node.forkConfig.forkBlockNumber).toBe(26717329)
   expect(await client.getBlockNumber()).toBe(26717329n)
@@ -129,6 +131,14 @@ it.skipIf(process.env.OSAKA_EULER !== '1')('executes the product plans on a clea
       await buildEuler(client, open)
       await grant(sub)
       await expect(buildEuler(client, open, preview)).rejects.toThrow(operator)
+      const inconsistent = { ...client, request: async (q: { method: string; params: unknown[] }) => {
+        const result = await client.request<{ Method: string; Parameters: unknown[]; ReturnType: unknown }>(q)
+        if (q.method !== 'eth_getBlockReceipts') return result
+        return (result as RpcTransactionReceipt[]).map(r => ({ ...r, logs: r.logs.map(l => ({ ...l,
+          topics: l.topics.map(t => t.toLowerCase().endsWith(operator.slice(2).toLowerCase()) ? toHex(BigInt(cv), { size: 32 }) : t),
+        })) }))
+      } }
+      await expect(activeOperators(inconsistent as typeof client, sub, await client.getBlockNumber())).rejects.toThrow(/Cannot confirm/)
       const revoke = revokeOperator(client, sub, operator)
       if (revoke.kind !== 'call') throw Error()
       const receipt = await send('revoke operator', evc, encodeFunctionData(revoke.call))
@@ -169,9 +179,21 @@ it.skipIf(process.env.OSAKA_EULER !== '1')('executes the product plans on a clea
                 const plan = await market.quote({ action, amount: action === 'repay' ? market.debt : market.deposited, full: true })
                 expect(plan.error).toBeUndefined()
                 for (const step of plan.steps) {
-                  if (step.kind === 'approve') {
-                    await send(step.label, step.token, encodeFunctionData({ abi: erc20Abi, functionName: 'approve',
-                      args: [step.spender, step.amount] }))
+                  if (step.kind === 'repayAll') {
+                    await rpc('anvil_setCode', user, '0xef0100' + implementation.slice(2))
+                    let id: Hex
+                    const provider: Provider = { request: async ({ method, params }) => {
+                      if (method === 'wallet_getCapabilities') return { '0x1': { atomic: { status: 'supported' } } }
+                      if (method === 'wallet_sendCalls') {
+                        const batch = params[0] as Batch
+                        expect(batch.atomicRequired).toBe(true)
+                        id = (await send('atomic Max', user, batchData(batch.calls))).transactionHash
+                        return { id }
+                      }
+                      return { id, status: 200, chainId: '0x1', atomic: true, receipts: [{ transactionHash: id }] }
+                    } }
+                    await sendRepayment(client, provider, 'euler', user, 1, step, () => {}, () => {})
+                    expect(await client.readContract({ address: usdc, abi: erc20Abi, functionName: 'allowance', args: [user, dv] })).toBe(0n)
                   } else if (step.kind === 'call') await send(action, step.call.address, encodeFunctionData(step.call))
                 }
               }

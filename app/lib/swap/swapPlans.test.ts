@@ -41,6 +41,7 @@ describe('swap leverage plan', () => {
     expect(plan.actions.map((a) => a.type)).toEqual([
       'morphoSetAuthorizationWithSig', 'erc20TransferFrom', 'morphoFlashLoan', 'erc20Transfer', 'erc20Transfer', 'morphoSetAuthorizationWithSig',
     ])
+    expect(plan.actions[1]).toMatchObject({ type: 'erc20TransferFrom', args: [loanToken, 1000n, bundler3.generalAdapter1, false] })
     const flash = plan.actions[2]!
     expect(flash.type === 'morphoFlashLoan' && flash.args[1]).toBe(3_000n)
     const callback = flash.type === 'morphoFlashLoan' ? flash.args[2] : []
@@ -56,6 +57,7 @@ describe('swap leverage plan', () => {
 
   it('rejects stale quotes and liquidatable results', () => {
     const base = { ...common, position: position(), walletAssets: 1_000n, flashAssets: 3_000n, borrowSlippageBps: 30n }
+    expect(() => buildSwapLeveragePlan({ ...base, walletAssets: maxUint256, swap: quote(loanToken, collateralToken, maxUint256, 1000n) })).toThrow(/exact wallet transfer/)
     expect(() => buildSwapLeveragePlan({ ...base, swap: quote(loanToken, collateralToken, 3_000n, 3_000n) })).toThrow(/stale/)
     expect(() => buildSwapLeveragePlan({ ...base, flashAssets: 9_000n, swap: quote(loanToken, collateralToken, 10_000n, 10_000n) })).toThrow(/liquidatable/)
     expect(() => buildSwapLeveragePlan({ ...base, swap: quote(collateralToken, loanToken, 4_000n, 4_000n) })).toThrow(/tokens/)

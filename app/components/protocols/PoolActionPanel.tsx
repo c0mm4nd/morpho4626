@@ -85,6 +85,7 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
         {toggle && plan?.error && <p className="text-xs text-destructive">{plan.error}</p>}
         <Preview rows={[
           { label: 'Supplied', before: units(r?.supplied), after: units(next?.supplied), changed: !!next && next.supplied !== r?.supplied },
+          ...(full && action === 'repay' && plan?.approvalLimit ? [{ label: 'Max repayment budget', before: fmt.exact(plan.approvalLimit, decimals, decimals) }] : []),
           { label: 'Variable debt', before: units(r?.debt), after: units(next?.debt), changed: !!next && next.debt !== r?.debt },
           { label: 'Used as collateral', before: !r ? '—' : r.collateral ? 'Yes' : 'No', after: next?.collateral ? 'Yes' : 'No', changed: !!next && next.collateral !== r?.collateral },
           { label: 'E-mode / Isolation', before: state ? `${state.mode || 'Off'} / ${isolated ? state.isolation === 'unknown' ? 'Check Pool' : 'On' : 'Off'}` : '—' },
@@ -102,7 +103,7 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
         <RevokeAllowance chainId={chainId} flow={flow} token={target.asset} spender={target.pool}
           decimals={decimals} label={`${row.loan?.symbol} → Pool`} />
         <p className="text-[11px] text-muted-foreground">
-          {action === 'repay' ? 'Fixed repayments are capped by outstanding debt. Max repays all variable debt when funded. Approval includes up to 0.1% interest. Confirm the final revoke to clear any remainder.'
+          {action === 'repay' ? 'Fixed repayments are capped by outstanding debt. Max requires an atomic wallet and includes up to 0.1% for interest.'
             : 'Direct Pool calls. Variable-rate borrowing only. Wrap native assets before supplying.'}
         </p>
       </CardContent>

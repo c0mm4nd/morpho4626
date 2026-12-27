@@ -63,10 +63,10 @@ describe.each([true, false])('Pool (Aave v3.5+ rounding = %s)', modern => {
     const all = { ...repay, amount: 4999n, full: true }
     s.reserve.debt = s.scaledDebt = all.amount
     expect(planPool(s, all).steps).toMatchObject([
-      { amount: 5003n }, { call: { args: [s.asset, maxUint256, 2n, s.user] } }, { amount: 0n },
+      { kind: 'repayAll', amount: 5003n, call: { args: [s.asset, maxUint256, 2n, s.user] } },
     ])
     s.allowance = 5001n
-    expect(planPool(s, all).steps[0]).toMatchObject({ amount: 5001n })
+    expect(planPool(s, all).steps[0]).toMatchObject({ amount: 5003n })
     s.wallet = 5000n
     expect(planPool(s, all).steps[0]).toMatchObject({ amount: 5000n })
     s.wallet = 4998n

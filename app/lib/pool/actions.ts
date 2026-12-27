@@ -1,3 +1,4 @@
+import { batchRepayment } from '../tx/atomic'
 import { maxUint256, parseAbi, type Address } from 'viem'
 import type { ActionPlan } from '@/lib/tx/guarded'
 import { borrowOutcome, debtLimit } from '@/lib/tx/outcomes'
@@ -75,6 +76,7 @@ export function planPool(s: PoolState, input: PoolInput, confirmedLimit?: bigint
   if (!r.active) return fail('Inactive reserve')
   if (r.paused) return fail('Reserve paused')
   if (r.frozen && (action === 'supply' || action === 'borrow')) return fail('Reserve frozen')
+  if (!toggle && amount >= maxUint256) return fail('Enter a finite amount.')
   if (!toggle && amount <= 0n) return { steps: [] }
   if ((action === 'supply' || action === 'repay') && amount > s.wallet) return fail('Exceeds wallet balance')
   if (full && action !== 'withdraw' && action !== 'repay') return fail('Invalid Max operation')
@@ -129,11 +131,8 @@ export function planPool(s: PoolState, input: PoolInput, confirmedLimit?: bigint
     call('supply', [asset, amount, user, 0], 'Supply')
   } else if (action === 'repay') {
     const limit = min(debtLimit(r.debt), s.wallet)
-    // A previous attempt may have stopped after approval when interest moved the
-    // preview. Reuse that allowance only if it still falls inside the new bounds.
-    const buffered = s.allowance >= r.debt && s.allowance <= limit ? s.allowance : limit
     // Keep the signed budget fixed as interest accrues. Never enlarge it on refresh.
-    approvalLimit = full ? min(confirmedLimit ?? buffered, limit) : amount
+    approvalLimit = full ? min(confirmedLimit ?? limit, limit) : amount
     if (full && r.debt > approvalLimit) return fail('Debt exceeds the approved budget. Review the new preview.')
     approve(approvalLimit, 'Approve repayment')
     call('repay', [asset, full ? maxUint256 : amount, 2n, user], full ? 'Repay all' : 'Repay')
@@ -142,7 +141,7 @@ export function planPool(s: PoolState, input: PoolInput, confirmedLimit?: bigint
   else if (action === 'borrow') call('borrow', [asset, amount, 2n, 0, user], 'Borrow')
   else call('setUserUseReserveAsCollateral', [asset, next.collateral], next.collateral ? 'Enable collateral' : 'Disable collateral')
   return {
-    steps, health, next, notice, approvalLimit, warning: limits.warning,
+    steps: full && action === 'repay' ? batchRepayment(steps) : steps, health, next, notice, approvalLimit, warning: limits.warning,
     confirmedAmount: toggle || full ? undefined : amount,
     sharesReceived: action === 'supply' ? delta : undefined,
     sharesSpent: action === 'withdraw' ? delta : undefined,

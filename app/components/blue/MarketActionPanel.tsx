@@ -5,7 +5,7 @@ import { guardedSteps, latestBlock } from '@/lib/tx/guarded'
 import { ChartNoAxesCombined } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { zeroAddress } from 'viem'
+import { formatUnits, zeroAddress } from 'viem'
 import { HealthFactor, healthTone, toneClass } from '@/components/data/display'
 import { AmountInput, parseAmount } from '@/components/tx/AmountInput'
 import { HealthConfirmation, useHealthConfirmation } from '@/components/tx/HealthConfirmation'
@@ -138,7 +138,7 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
       return rebuilt
     }, risk.accepted) : plan.steps.map(step =>
       // A post-repayment revoke must still work after the position changes.
-      step.kind === 'call' || (step.kind === 'approve' && step.amount > 0n) ? { ...step, beforeSign } : step)
+      step.kind === 'call' || step.kind === 'repayAll' || (step.kind === 'approve' && step.amount > 0n) ? { ...step, beforeSign } : step)
     const ok = await flow.run(steps, { successMessage: `${marketActionLabels[action]} complete` })
     if (ok) {
       setValue('')
@@ -224,7 +224,9 @@ export function MarketActionPanel({ detail, chainId }: { detail: Detail; chainId
           </Button>
         )}
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Direct calls to Morpho Blue. Approvals use exact amounts (full repay adds at most 0.1% for interest accrued until inclusion). Confirm the final revoke to clear any remaining approval. Every call is simulated before your wallet is asked to sign.
+          {loan && plan?.steps[0]?.kind === 'repayAll'
+            ? `Max repayment requires an atomic wallet. Spending cap including interest: ${formatUnits(plan.steps[0].amount, loan.decimals)} ${loan.symbol}.`
+            : 'Direct calls to Morpho Blue. Every call is simulated before signing.'}
           {position && position.market.params.collateralToken !== zeroAddress && <> Current health: <HealthFactor value={position.borrowShares === 0n ? undefined : position.healthFactor} className="text-[11px]" /></>}
         </p>
       </CardContent>

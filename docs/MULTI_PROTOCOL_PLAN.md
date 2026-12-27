@@ -81,7 +81,13 @@ This includes exits that keep collateral and LitePSM positions sold through Velo
 starts debt-free, withdraw all collateral to enforce Morpho's health check, then return unsold collateral
 to the position in the same bundle.
 
-Reuse a wallet approval only when it equals the required amount. For every change between two nonzero
+Only a fixed wallet pull with its own signed amount can reuse an approval equal to that amount.
+For Max and share-based repayments that rely on allowance to bound wallet spending, sign the reset,
+exact budget, repayment and final reset together. This rule also applies when the current grant
+already equals the budget. These repayments require an atomic wallet and a successful simulation of
+the whole sequence. See the [route review](STAGE3_LEVERAGE_DESIGN.md#s3b-budget).
+
+For every change between two nonzero
 amounts, confirm a zero allowance first. Apply this rule to every token, including unknown tokens.
 The extra transaction for tokens such as WETH and USDC that allow direct replacement is an accepted
 trade-off for compatibility with USDT and other tokens that require a reset (P3-1).

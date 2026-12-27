@@ -1,4 +1,4 @@
-import { encodeAbiParameters, encodeEventTopics, parseAbi, zeroAddress, type Address, type PublicClient } from 'viem'
+import { encodeAbiParameters, encodeEventTopics, parseAbi, zeroAddress, zeroHash, type Address, type PublicClient } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
 import { fmt } from '../../format'
 import { debtLimit } from '../../tx/outcomes'
@@ -60,13 +60,13 @@ it('reserves at least one unit of interest in addition to conversion rounding be
 
 describe('prefix operator scan', () => {
   const log = (operator: Address) => ({
-    address: evc, blockNumber: '0x63', removed: false,
+    address: evc, blockNumber: '0x63', removed: false, blockHash: zeroHash, transactionHash: zeroHash, logIndex: '0x0',
     topics: encodeEventTopics({ abi: parseAbi(['event OperatorStatus(bytes19 indexed prefix,address indexed operator,uint256 flags)']),
       args: { prefix: account.slice(0, 40) as Address, operator } }),
     data: encodeAbiParameters([{ type: 'uint256' }], [1n]),
   })
   it('checks each candidate once on the selected account, including historical grants', async () => {
-    const logs = [log(cv), log(cv), log(dv)]
+    const logs = [log(cv), { ...log(cv), logIndex: '0x1' }, { ...log(dv), logIndex: '0x2' }]
     const request = vi.fn().mockResolvedValueOnce(logs).mockResolvedValueOnce([]).mockResolvedValueOnce([{ logs }]).mockResolvedValue([])
     const readContract = vi.fn().mockResolvedValue(account)
     const multicall = vi.fn().mockResolvedValue([false, true])
@@ -76,6 +76,16 @@ describe('prefix operator scan', () => {
     expect(multicall.mock.calls[0][0].contracts.map((c: { args: Address[] }) => c.args)).toEqual([[account, cv], [account, dv]])
     expect(revokeOperator(client, account, dv)).toMatchObject({ kind: 'call',
       call: { address: evc, functionName: 'setAccountOperator', args: [account, dv, false] } })
+  })
+  it.each([
+    { topics: log(dv).topics }, { data: zeroHash }, { logIndex: '0x1' },
+    { blockHash: '0x' + '11'.repeat(32) }, { transactionHash: '0x' + '22'.repeat(32) },
+  ])('rejects equal counts with conflicting log identity %o', async patch => {
+    const request = vi.fn().mockResolvedValueOnce([log(cv)]).mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ logs: [{ ...log(cv), ...patch }] }]).mockResolvedValue([])
+    const multicall = vi.fn().mockResolvedValue([false])
+    await expect(activeOperators({ request, multicall } as unknown as PublicClient, account, 100n)).rejects.toThrow(/Cannot confirm/)
+    expect(multicall).not.toHaveBeenCalled()
   })
   it('bisects range errors and recovers silently omitted earlier grants', async () => {
     const logs = [{ ...log(cv), blockNumber: '0x53' }, log(dv)]

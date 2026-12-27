@@ -31,6 +31,7 @@ export type ActionPlan = Outcomes & { steps: TxStep[]; error?: string; confirmed
 
 function fingerprint(step: TxStep) {
   if (step.kind === 'approve') return [step.token, step.spender, step.amount].join('/')
+  if (step.kind === 'repayAll') return [step.kind, step.token, step.spender, step.amount, step.call.address, encodeFunctionData(step.call)].join('/')
   if (step.kind === 'call') return [step.call.address, encodeFunctionData(step.call), step.call.value, step.expectedResult, step.maximumResult].join('/')
   throw new Error('Unsupported plan step')
 }
@@ -42,8 +43,8 @@ export function checkPlan(preview: ActionPlan, fresh: ActionPlan) {
       const updated = fresh.steps[i]!
       // A lower wallet balance or debt may shrink a Max repayment budget. Never
       // change its token, recipient or increase the amount the user confirmed.
-      if (preview.repayAll != null && fresh.repayAll != null && step.kind === 'approve' &&
-          updated.kind === 'approve' && updated.amount >= fresh.repayAll && updated.amount <= step.amount) {
+      if (preview.repayAll != null && fresh.repayAll != null && step.kind === 'repayAll' &&
+          updated.kind === 'repayAll' && updated.amount >= fresh.repayAll && updated.amount <= step.amount) {
         return fingerprint({ ...step, amount: updated.amount }) !== fingerprint(updated)
       }
       return fingerprint(step) !== fingerprint(updated)
@@ -73,14 +74,14 @@ export function guardedSteps(preview: ActionPlan, rebuild: () => Promise<ActionP
       const beforeSign = async () => { await check() }
       return initial.steps.map((step, index): TxStep => {
         if (step.kind === 'call') return { ...step, beforeSign }
-        if (step.kind !== 'approve') throw new Error('Unexpected step')
+        if (step.kind !== 'approve' && step.kind !== 'repayAll') throw new Error('Unexpected step')
         if (!step.amount) return step
         return { ...step, beforeSign: async () => {
           // The approval is already encoded. Check both bounds again if
           // the wallet balance or the full repayment cost changed.
           const latest = await check()
           const fresh = latest.steps[index]
-          if (fresh?.kind !== 'approve' || step.amount > fresh.amount || step.amount < (latest.repayAll ?? 0n)) {
+          if (fresh?.kind !== step.kind || step.amount > fresh.amount || step.amount < (latest.repayAll ?? 0n)) {
             throw new Error('Approval outside the latest repayment budget. Review the new preview.')
           }
         } }

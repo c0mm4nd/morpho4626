@@ -226,6 +226,7 @@ export function buildPsmAwareDepositActions(parameters: {
   const { bundler3 } = getChainAddresses(parameters.chainId)
   const adapter = bundler3.generalAdapter1
   const psmRoute = isPsmDepositAssetRoute(parameters.route) ? parameters.route : null
+  if (parameters.walletAssets < 0n || parameters.walletAssets >= maxUint256) throw Error('An exact wallet transfer is required.')
   const needsWalletPrefundRoute = psmRoute != null && !parameters.bundleHasFlashCallback && parameters.walletAssets > 0n
 
   if (
@@ -251,6 +252,7 @@ export function buildPsmAwareDepositActions(parameters: {
       type: 'erc20TransferFrom',
       args: [parameters.marketParams.loanToken, parameters.walletAssets, bundler3.bundler3, false],
     })
+    actions.push(buildApproveRawCall(parameters.marketParams.loanToken, psmRoute!.psmWrapper, 0n))
     actions.push(buildApproveRawCall(parameters.marketParams.loanToken, psmRoute!.psmWrapper, parameters.walletAssets))
     actions.push(buildSellGemRawCall(psmRoute!.psmWrapper, adapter, parameters.walletAssets))
     actions.push(buildApproveRawCall(parameters.marketParams.loanToken, psmRoute!.psmWrapper, 0n))
@@ -323,6 +325,8 @@ function buildDepositCallbackActions(parameters: {
     0n,
   )
   if (needsPsmApproval) {
+    if (psmSellTotal <= 0n || psmSellTotal >= maxUint256) throw Error('An exact PSM allowance is required.')
+    callbackActions.push(buildApproveRawCall(parameters.marketParams.loanToken, psmRoute!.psmWrapper, 0n))
     callbackActions.push(buildApproveRawCall(parameters.marketParams.loanToken, psmRoute!.psmWrapper, psmSellTotal))
   }
 

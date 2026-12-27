@@ -1,6 +1,7 @@
 import { encodeFunctionData, erc20Abi, formatUnits, isAddressEqual, parseAbi, parseEventLogs,
   type Address, type Log, type PublicClient, type TransactionReceipt } from 'viem'
 import { balance, scaled } from '../../pool/math'
+import { transfers } from '../../tx/settlement'
 import { checkApproval, methodNotFound } from '../../tx/preflight'
 import type { ContractCall } from '../../tx/useTxFlow'
 import { adapter, augustus, bundler, ga, markets, migration, morpho, pair, usdc, weth, type PoolPlan } from './route'
@@ -13,7 +14,7 @@ const events = parseAbi([
   'event Withdraw(address indexed reserve,address indexed user,address indexed to,uint256 amount)',
   'event FlashLoan(address indexed caller,address indexed token,uint256 assets)',
 ])
-function checkEvents(p: PoolPlan, logs: Log[]) {
+function checkEvents(p: PoolPlan, logs: Log[], income: bigint) {
   const { user, direction, market, inputs: { seed, principal, sell, repayCap }, quote } = p
   const { aToken, cash } = markets[p.protocol]
   const flash = !p.atomicRequired, open = direction === 'open', exit = direction === 'exit'
@@ -33,7 +34,7 @@ function checkEvents(p: PoolPlan, logs: Log[]) {
         loan.mode !== 2 || supplied.length !== expected.length || supplied.some(({ args: a }, i) =>
           a.user !== user || a.onBehalfOf !== user || a.reserve !== weth || a.amount !== expected[i]) ||
         sent(usdc, cash, user) !== principal || sent(weth, user, aToken) !== seed + quote.minimum) throw Error('Funding or self-borrow mismatch.')
-    return { output, paid: 0n, returned: 0n, refund: output - quote.minimum, extra: 0n }
+    return { output, paid: 0n, returned: 0n, refund: output - quote.minimum, extra: 0n, extraWeth: 0n }
   }
   const repay = pool.find(e => e.eventName === 'Repay')?.args
   const payer = flash ? migration : user
@@ -56,8 +57,20 @@ function checkEvents(p: PoolPlan, logs: Log[]) {
         sent(usdc, migration, user) < repayCap - repay.amount) throw Error('Flash principal, sweep or adapter transfer mismatch.')
     extra = sent(usdc, ga, user) + sent(usdc, migration, user) + sent(usdc, adapter, user) - (output - repay.amount)
   }
-  return { output, paid: repay.amount, returned: flash ? sent(weth, adapter, user) + sent(weth, migration, user) : returned,
-    refund: output - repay.amount, extra }
+  const received = flash ? sent(weth, adapter, user) + sent(weth, migration, user) : returned
+  const collateral = splitCollateral(p, income, received)
+  return { output, paid: repay.amount, ...collateral, refund: output - repay.amount, extra }
+}
+
+// Attribute only the confirmed shares at the settlement index to the trade.
+// A flash withdrawal can also release a wei of ordinary aToken rounding.
+export function splitCollateral(p: PoolPlan, income: bigint, received: bigint) {
+  const modern = p.protocol === 'aave'
+  const sold = scaled(p.inputs.sell, income, modern, true)
+  const expected = !p.atomicRequired ? balance(sold, income, modern, false) - p.inputs.sell
+    : p.direction === 'exit' && p.scaledSupply > sold ? balance(p.scaledSupply - sold, income, modern, false) : 0n
+  const returned = received < expected ? received : expected
+  return { returned, extraWeth: received - returned }
 }
 
 // The transaction's own indexes distinguish principal from interest. A full
@@ -107,22 +120,51 @@ export async function simulatePool(client: PublicClient, plan: PoolPlan) {
   if (residuals.some(Boolean) || !income || !index) {
     throw Error('Simulated position, allowance, delegation or transit balance mismatch.')
   }
-  const deal = checkEvents(plan, results.flatMap(r => r.logs ?? []))
+  const deal = checkEvents(plan, results.flatMap(r => r.logs ?? []), income)
   checkShares(plan, deal.paid, supply, debt, income, index)
-  if (deal.extra || deal.output < plan.quote.minimum) throw Error('Unexpected simulated proceeds.')
+  if (deal.extra || deal.extraWeth || deal.output < plan.quote.minimum) throw Error('Unexpected simulated proceeds.')
 }
 
 export async function verifyPool(client: PublicClient, p: PoolPlan, receipt: TransactionReceipt) {
   const { direction, inputs, user, atomicRequired: atomic } = p
   if (receipt.status !== 'success' || (!atomic && (!receipt.to || !isAddressEqual(receipt.from, user) || !isAddressEqual(receipt.to, bundler)))) throw Error('Unexpected Pool receipt.')
-  const { paid, returned, refund, extra } = checkEvents(p, receipt.logs)
-  const { c, d, currentGrants } = await readPair(client, receipt.blockNumber, { ...p, atomic, repayCap: 0n })
-  if (currentGrants.some(Boolean)) throw Error('Permission remains after settlement.')
-  const eth = (n: bigint) => formatUnits(n, 18), usd = (n: bigint) => formatUnits(n, 6)
-  checkShares(p, paid, c.scaledSupply, d.scaledDebt, c.supplyIndex, d.debtIndex)
-  if (direction === 'open') {
-    return `Borrowed ${usd(inputs.principal)} USDC · Supplied ${eth(inputs.seed + p.quote.minimum)} WETH · Returned ${eth(refund)} WETH`
+  let remaining: bigint | undefined
+  let deal: ReturnType<typeof checkEvents> | undefined
+  try {
+    const { c, d, currentGrants } = await readPair(client, receipt.blockNumber, { ...p, atomic, repayCap: 0n })
+    remaining = d.reserve.debt
+    deal = checkEvents(p, receipt.logs, c.supplyIndex)
+    if (currentGrants.some(Boolean)) throw Error('Permission remains after settlement.')
+    checkShares(p, deal.paid, c.scaledSupply, d.scaledDebt, c.supplyIndex, d.debtIndex)
+  } catch (cause) {
+    if (atomic) throw cause
+    // A changed account configuration may prevent a complete pair read.
+    // Only report the amounts independently supported by this receipt/block.
+    const reason = cause instanceof Error ? cause.message : 'Position mismatch.'
+    const fill = deal ? fillDetails(inputs.repayCap, deal) : repaymentEvidence(p, receipt)
+    remaining ??= await client.readContract({ address: markets.aave.variable, abi: erc20Abi, functionName: 'balanceOf',
+      args: [user], blockNumber: receipt.blockNumber }).catch(() => undefined)
+    const debt = remaining == null ? 'unverified' : `${usd(remaining)} USDC`
+    throw Error(`${reason} ${fill} · Remaining debt ${debt}. Check your position. Do not repeat this transaction.`, { cause })
   }
-  return `Repaid ${usd(paid)} USDC · Returned ${usd(refund)} USDC and ${eth(returned)} WETH` +
-    (extra ? ` · Extra sweep ${usd(extra)} USDC` : '') + (!d.scaledDebt ? ' · Debt cleared' : '')
+  if (direction === 'open') {
+    return `Borrowed ${usd(inputs.principal)} USDC · Supplied ${eth(inputs.seed + p.quote.minimum)} WETH · Returned ${eth(deal.refund)} WETH`
+  }
+  return fillDetails(inputs.repayCap, deal) + (remaining === 0n ? ' · Debt cleared' : '')
+}
+
+const eth = (n: bigint) => formatUnits(n, 18), usd = (n: bigint) => formatUnits(n, 6)
+
+export function fillDetails(cap: bigint, { paid, refund, returned, extra, extraWeth }: Omit<ReturnType<typeof checkEvents>, 'output'>) {
+  return `Requested cap ${usd(cap)} USDC · Repaid ${usd(paid)} USDC · Returned ${usd(refund)} USDC and ${eth(returned)} WETH` +
+    (extra ? ` · Extra sweep ${usd(extra)} USDC` : '') + (extraWeth ? ` · Extra sweep ${eth(extraWeth)} WETH` : '')
+}
+
+function repaymentEvidence(p: PoolPlan, receipt: TransactionReceipt) {
+  const payments = parseEventLogs({ abi: events, logs: receipt.logs, eventName: 'Repay' })
+    .filter(e => isAddressEqual(e.address, p.market) && e.args.reserve === usdc && e.args.user === p.user &&
+      e.args.repayer === migration && !e.args.useATokens)
+  const amount = payments[0]?.args.amount
+  const verified = payments.length === 1 && amount && amount === transfers(receipt, usdc, migration, markets.aave.cash)
+  return `Requested cap ${usd(p.inputs.repayCap)} USDC · ` + (verified ? `Repaid ${usd(amount)} USDC` : 'Repayment unverified')
 }

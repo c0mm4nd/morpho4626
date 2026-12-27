@@ -1451,6 +1451,7 @@ function assertDepositParameters(parameters: MorphoBundlerDepositParameters) {
   }
   if (parameters.flashLoanLiquidityAssets < 0n) throw new Error('flashLoanLiquidityAssets cannot be negative.')
   if (parameters.marketBorrowLiquidityAssets < 0n) throw new Error('marketBorrowLiquidityAssets cannot be negative.')
+  if (parameters.walletAssets >= maxUint256) throw new Error('An exact wallet transfer is required.')
   if (parameters.walletAssets < 0n) throw new Error('walletAssets cannot be negative.')
   if (parameters.flashAssets < 0n) throw new Error('flashAssets cannot be negative.')
   if (parameters.targetDepositAssets <= 0n) {

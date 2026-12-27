@@ -1,4 +1,4 @@
-import { decodeEventLog, encodeEventTopics, isAddressEqual, parseAbi, zeroAddress, type Address, type Hex, type PublicClient, type RpcTransactionReceipt } from 'viem'
+import { decodeEventLog, encodeEventTopics, isAddressEqual, isHash, parseAbi, zeroAddress, type Address, type Hex, type PublicClient, type RpcLog, type RpcTransactionReceipt } from 'viem'
 import type { TxStep } from '../../tx/useTxFlow'
 import { abi, evc } from './route'
 
@@ -6,6 +6,12 @@ const operatorAbi = parseAbi([
   'event OperatorStatus(bytes19 indexed addressPrefix,address indexed operator,uint256 accountOperatorAuthorized)',
   'function setAccountOperator(address account,address operator,bool authorized)',
 ])
+
+function identity(log: RpcLog) {
+  if (log.removed || !log.blockHash || !isHash(log.blockHash) || !log.transactionHash ||
+      !isHash(log.transactionHash) || log.logIndex == null || !/^0x[0-9a-f]+$/i.test(log.logIndex)) throw Error()
+  return { index: BigInt(log.logIndex), id: JSON.stringify([log.blockHash, log.transactionHash, log.topics, log.data]).toLowerCase() }
+}
 
 export class OperatorError extends Error {
   constructor(readonly account: Address, readonly operators: Address[]) {
@@ -41,13 +47,17 @@ export async function activeOperators(client: PublicClient, account: Address, bl
     })
     if (logs === null || logs?.length >= 1000) return split()
     if (!Array.isArray(logs) || Object.keys(logs).length !== logs.length) throw Error()
-    const blocks = new Map<bigint, number>()
+    const blocks = new Map<bigint, Map<bigint, string>>()
     for (const log of logs) {
       if (!isAddressEqual(log.address, evc) || log.removed || log.blockNumber == null) throw Error()
       const block = BigInt(log.blockNumber)
       const { args } = decodeEventLog({ abi: operatorAbi, data: log.data, topics: log.topics })
       if (block < start || block > end || args.addressPrefix !== addressPrefix.toLowerCase()) throw Error()
-      blocks.set(block, (blocks.get(block) ?? 0) + 1)
+      const expected = blocks.get(block) ?? new Map<bigint, string>()
+      const { index, id } = identity(log)
+      if (expected.has(index)) throw Error()
+      expected.set(index, id)
+      blocks.set(block, expected)
     }
     if (!blocks.size) return
     let cursor = start
@@ -57,9 +67,13 @@ export async function activeOperators(client: PublicClient, account: Address, bl
       const receipts = await client.request<{ Method: 'eth_getBlockReceipts'; Parameters: [Hex]; ReturnType: RpcTransactionReceipt[] }>({ method: 'eth_getBlockReceipts', params: [`0x${block.toString(16)}`] })
       const matches = receipts.flatMap(r => r.logs).filter(l => isAddressEqual(l.address, evc) &&
         l.topics[0] === topics[0] && l.topics[1]?.toLowerCase() === String(topics[1]).toLowerCase())
-      if (matches.length !== blocks.get(block)) throw Error()
+      const expected = blocks.get(block)!
+      if (matches.length !== expected.size) throw Error()
       for (const log of matches) {
         if (log.removed || log.blockNumber == null || BigInt(log.blockNumber) !== block) throw Error()
+        const { index, id } = identity(log)
+        if (expected.get(index) !== id) throw Error()
+        expected.delete(index)
         candidates.add(decodeEventLog({ abi: operatorAbi, data: log.data, topics: log.topics }).args.operator)
       }
     }

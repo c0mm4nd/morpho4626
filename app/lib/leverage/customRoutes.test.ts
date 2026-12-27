@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { zeroAddress } from 'viem'
+import { encodeFunctionData, erc20Abi, zeroAddress } from 'viem'
 import { quoteDepositAssetOutFromLoanToken, requiredLoanTokenForDepositAssetOut } from '../../../sdk/morphoBundlerOfficial.js'
 import { loadCustomLitePsmRoutes, persistCustomLitePsmRoutes, upsertCustomLitePsmRoute } from './customRoutes'
 import { findSupportedLitePsmRouteConfig, resolveDepositAssetRoute, SUPPORTED_LITE_PSM_ROUTES } from './depositFunding'
@@ -58,8 +58,11 @@ describe('PSM-aware deposit actions', () => {
       route, bundleHasFlashCallback: true,
       iterations: [{ index: 0, depositAssets: 30n * 10n ** 12n, loanTokenSpentForDeposit: 30n, depositShares: 1n, borrowAssets: 20n, borrowShares: 20n, loanTokenBalanceAfter: 0n, totalDepositAssetsAfter: 0n, totalBorrowAssetsAfter: 0n, borrowAssetsAfter: 0n, borrowSharesAfter: 0n, collateralAfter: 0n }],
     })
+    expect(actions[0]).toEqual({ type: 'erc20TransferFrom', args: [preset!.loanToken, 10n, bundler3.generalAdapter1, false] })
     const flash = actions.find((a) => !isRawBundlerAction(a) && a.type === 'morphoFlashLoan')!
     const callback = (flash as unknown as { args: [unknown, unknown, typeof actions] }).args[2]
+    expect(callback.filter(isRawBundlerAction).filter(a => a.args[0] === preset!.loanToken).map(a => a.args[1]))
+      .toEqual([0n, 30n, 0n].map(amount => encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [preset!.wrapper, amount] })))
     const sellIndex = callback.findIndex((a) => isRawBundlerAction(a) && a.args[0] === preset!.wrapper)
     const move = callback[sellIndex - 1]!
     expect(!isRawBundlerAction(move) && move.type === 'erc20Transfer' && move.args.slice(0, 4)).toEqual([preset!.loanToken, bundler3.bundler3, 30n, bundler3.generalAdapter1])
@@ -93,6 +96,8 @@ describe('PSM deposit units (acceptance H1/H3)', () => {
       route: psm, bundleHasFlashCallback: false,
       iterations: [{ index: 0, depositAssets: 10n ** 18n, loanTokenSpentForDeposit: 1_000_000n, depositShares: 1n, borrowAssets: 0n, borrowShares: 0n, loanTokenBalanceAfter: 0n, totalDepositAssetsAfter: 0n, totalBorrowAssetsAfter: 0n, borrowAssetsAfter: 0n, borrowSharesAfter: 0n, collateralAfter: 0n }],
     })
+    expect(actions.filter(isRawBundlerAction).filter(a => a.args[0] === preset!.loanToken).map(a => a.args[1]))
+      .toEqual([0n, 1000000n, 0n].map(amount => encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [preset!.wrapper, amount] })))
     const sells = actions.filter((a) => isRawBundlerAction(a) && a.args[0] === preset!.wrapper)
     expect(sells).toHaveLength(1)
   })

@@ -108,6 +108,7 @@ export function buildSwapLeveragePlan(parameters: CommonParameters & {
   const { generalAdapter1, paraswapAdapter } = addresses(parameters.chainId)
   assertSwap(swap, marketParams.loanToken, marketParams.collateralToken)
   if (flashAssets <= 0n) throw new Error('Flash loan size must be greater than zero.')
+  if (walletAssets < 0n || walletAssets >= maxUint256) throw new Error('An exact wallet transfer is required.')
   if (swap.srcAmount !== walletAssets + flashAssets) throw new Error('Swap quote is stale: it does not sell wallet + flash assets.')
   if (flashAssets > position.market.liquidity) throw new Error('Borrow exceeds market liquidity.')
 

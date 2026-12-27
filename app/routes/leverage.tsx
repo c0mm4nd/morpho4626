@@ -13,7 +13,7 @@ import { ChoiceField, SwitchField, TextField } from '@/components/leverage/field
 import { parseRiskLimits } from '@/lib/leverage/risk'
 import { poolPreview } from '@/components/leverage/poolPreview'
 import { usePoolEngine } from '@/lib/leverage/pool/usePoolEngine'
-import { markets, ga } from '@/lib/leverage/pool/route'
+import { markets, ga, router, usdc } from '@/lib/leverage/pool/route'
 import { eulerPreview } from '@/components/leverage/eulerPreview'
 import { cv, dv, minimumDebt, smallExit, weth } from '@/lib/leverage/euler/route'
 import { useEulerEngine } from '@/lib/leverage/euler/useEulerEngine'
@@ -568,6 +568,12 @@ function Workbench({ chainId }: { chainId: number }) {
                     </Collapsible>
                   )}
                   <Separator />
+                  {protocol && pool.disabled && <>
+                    <p role="alert" className="text-xs text-destructive">Atomic execution is disabled for this wallet this session. Check your wallet activity and position before trading again.</p>
+                    {!flow.steps.some(s => s.revoke) && ([weth, usdc] as const).flatMap(token => ([markets[protocol].pool, router] as const).map(spender =>
+                      <RevokeAllowance key={token + spender} chainId={chainId} flow={flow} token={token} spender={spender}
+                        decimals={token === weth ? 18 : 6} label={`${token === weth ? 'WETH' : 'USDC'} → ${spender === router ? 'Uniswap V3' : markets[protocol].label}`} />))}
+                  </>}
                   {protocol ? protocol === 'aave' && <RevokeAllowance chainId={chainId} flow={flow} token={markets.aave.aToken} spender={ga} decimals={18} label="aWETH → GeneralAdapter1" />
                     : isEuler ? <RevokeAllowance chainId={chainId} flow={flow} token={weth} spender={cv} decimals={18} label="WETH → eWETH-2" />
                     : <RevokeAllowance chainId={chainId} flow={flow} token={swap.detail.loanToken}
@@ -582,7 +588,7 @@ function Workbench({ chainId }: { chainId: number }) {
                     </Button>
                   ) : <div className="[&>button]:h-9 [&>button]:w-full"><WalletButton /></div>}
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    {protocol ? eoaPartial ? 'Only a verified partial repayment can use an independent exact approval.' : 'One atomic wallet request. Temporary approvals are cleared within the batch. No credit delegation.'
+                    {protocol ? eoaPartial ? 'Only a verified partial repayment can use an independent exact approval.' : 'Requires an atomic wallet. Check approvals and your position if execution is interrupted. No credit delegation.'
                       : isEuler ? 'The quote and account are rechecked before each signature. Opening uses an exact WETH approval followed by one EVC batch. Revoke any unused approval after cancellation.' : <>
                     {isSwap ? 'The swap is requoted' : 'State, nonce and vault quotes are refreshed'} right before signing. You sign a Morpho authorization for GeneralAdapter1 (off-chain) and send one transaction{values.autoRevoke ? '; the authorization is revoked at the end of the same transaction' : ''}.</>}
                   </p>

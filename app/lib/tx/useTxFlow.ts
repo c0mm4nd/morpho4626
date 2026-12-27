@@ -8,7 +8,9 @@ import {
 } from 'wagmi/actions'
 import { explorerUrl } from '@/components/data/display'
 import { approveData, checkApproval, preflight } from './preflight'
-import type { Settlement } from './settlement'
+import { batchWarning, disableAtomic, outstanding, sendRepayment, UnverifiedBatch, type Provider } from './atomic'
+import type { Permission } from '../leverage/execution'
+import { transfers, type Settlement } from './settlement'
 
 export type ContractCall = {
   address: Address
@@ -21,14 +23,15 @@ export type ContractCall = {
 export type TxStep =
   | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; standalone?: boolean; recoverReused?: boolean; beforeSign?: (current?: bigint) => Promise<void> }
   | { kind: 'call'; label: string; call: ContractCall; settle?: Settlement; verify?: (receipt: TransactionReceipt) => Promise<string>; expectedResult?: bigint; maximumResult?: bigint; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
-  | { kind: 'atomic'; label: string; send: (checkWallet: () => void, report: (hash: Hex) => void) => Promise<Hex>; verify: (receipt: TransactionReceipt) => Promise<string> }
+  | { kind: 'repayAll'; label: string; token: Address; spender: Address; amount: bigint; call: ContractCall; settle?: Settlement; beforeSign?: () => Promise<void> }
+  | { kind: 'atomic'; permissions: Permission[]; label: string; send: (checkWallet: () => void, report: (hash: Hex) => void) => Promise<Hex>; verify: (receipt: TransactionReceipt) => Promise<string> }
   | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint; beforeSign?: () => Promise<void> }
   /** Runs arbitrary async work (e.g. typed-data signatures) and may return extra steps to append. */
   | { kind: 'task'; label: string; run: () => Promise<TxStep[] | void>; /** The task asks the wallet for something (e.g. a signature). */ wallet?: boolean }
 
 export type StepStatus = 'idle' | 'pending' | 'skipped' | 'done' | 'error'
 export type StepState = { label: string; status: StepStatus; hash?: Hex; revoke?: () => void }
-type Approval = { account: Address; chainId: number; token: Address; spender: Address }
+type Approval = { remaining?: bigint; account: Address; chainId: number; token: Address; spender: Address }
 
 function approvalKey(a: Approval) {
   return [a.chainId, a.account, a.token, a.spender].join('/').toLowerCase()
@@ -47,7 +50,7 @@ export function errorMessage(error: unknown) {
 export function useTxFlow(chainId: number) {
   const config = useConfig()
   const queryClient = useQueryClient()
-  const { address: account, chainId: walletChainId } = useAccount()
+  const { address: account, chainId: walletChainId, connector } = useAccount()
   const [steps, setSteps] = useState<StepState[]>([])
   const [recovery, setRecovery] = useState<Approval[]>([])
   const [running, setRunning] = useState(false)
@@ -67,7 +70,7 @@ export function useTxFlow(chainId: number) {
     }
     const checkWallet = () => {
       const wallet = getAccount(config)
-      if (!onlineManager.isOnline() || wallet.address !== account || wallet.chainId !== chainId) {
+      if (!onlineManager.isOnline() || wallet.connector?.uid !== connector?.uid || wallet.address !== account || wallet.chainId !== chainId) {
         throw new Error('Wallet or network changed. Reconnect and review the preview.')
       }
     }
@@ -95,6 +98,15 @@ export function useTxFlow(chainId: number) {
         ...extra.map(s => ({ label: s.label, status: 'idle' as const })),
         ...current.slice(index + 1),
       ])
+    }
+    let batchSent = false
+    const recoverBatch = async (step: Extract<TxStep, { kind: 'atomic' | 'repayAll' }>) => {
+      disableAtomic(undefined, connector?.id)
+      const permissions = step.kind === 'atomic' ? step.permissions : [step]
+      const approvals = permissions.map(({ token, spender }) => ({ account, chainId, token, spender }))
+      const remaining = await outstanding(approvals, allowanceOf)
+      const keys = new Set(approvals.map(approvalKey))
+      setRecovery(current => [...current.filter(a => !keys.has(approvalKey(a))), ...remaining])
     }
     let settled = false
     let verificationFailed = false
@@ -157,9 +169,13 @@ export function useTxFlow(chainId: number) {
             checkWallet()
           }
           hash = await writeContract(config, request as Parameters<typeof writeContract>[1])
-        } else if (step.kind === 'atomic') {
+        } else if (step.kind === 'atomic' || step.kind === 'repayAll') {
           checkWallet()
-          hash = await step.send(checkWallet, hash => update(index, { hash }))
+          const report = (hash: Hex) => update(index, { hash })
+          hash = step.kind === 'atomic' ? await step.send(checkWallet, report)
+            : await sendRepayment(getPublicClient(config, { chainId })!, await connector!.getProvider() as Provider,
+              connector!.id, account, chainId, step, checkWallet, report)
+          batchSent = true
         } else if (step.kind === 'raw') {
           // Simulate the full bundle first so reverts (e.g. vaults that only redeem through a request queue)
           // surface with their reason before the wallet prompt.
@@ -181,6 +197,7 @@ export function useTxFlow(chainId: number) {
           update(index, { hash })
         }
         if (receipt.status !== 'success') {
+          batchSent = false
           update(index, { label: `${step.label} (reverted)` })
           throw new Error(`Transaction reverted. Transaction hash ${hash}`)
         }
@@ -213,23 +230,36 @@ export function useTxFlow(chainId: number) {
           pendingGrants.clear()
           if (cleanup.length) insertNext(cleanup)
         }
+        if (step.kind === 'repayAll') {
+          const remaining = await allowanceOf({ account, chainId, token: step.token, spender: step.spender })
+          const paid = transfers(receipt, step.token, account)
+          if (remaining || !paid || paid > step.amount) {
+            throw new UnverifiedBatch(batchWarning)
+          }
+          batchSent = false
+        }
         if (step.kind === 'call') step.onConfirmed?.()
         const url = explorerUrl(chainId, `tx/${hash}`)
         if ((step.kind === 'call' || step.kind === 'atomic') && step.verify) {
           settled = true
           try {
             const label = await step.verify(receipt)
+            batchSent = false
             update(index, { label })
             toast.success(label)
           } catch (error) {
-            const label = `Mined, verification failed. ${errorMessage(error)}`
+            if (step.kind === 'atomic') {
+              batchSent = false
+              await recoverBatch(step)
+            }
+            const label = `Mined, verification failed. ${errorMessage(error)}` + (step.kind === 'atomic' ? ' ' + batchWarning : '')
             verificationFailed = true
             update(index, { label, status: 'error' })
             toast.warning(label)
             // The operation was mined. Still read and clear the exact grant.
             continue
           }
-        } else if (step.kind === 'call' && step.settle) {
+        } else if ((step.kind === 'call' || step.kind === 'repayAll') && step.settle) {
           settled = true
           // A missing log must never prevent a subsequent allowance cleanup.
           let result
@@ -254,6 +284,11 @@ export function useTxFlow(chainId: number) {
       if (successMessage && !settled) toast.success(successMessage)
       return true
     } catch (error) {
+      const step = queue[index]
+      if ((error instanceof UnverifiedBatch || batchSent) && (step?.kind === 'atomic' || step?.kind === 'repayAll')) {
+        update(index, { label: batchWarning })
+        await recoverBatch(step)
+      }
       update(index, { status: 'error' })
       if (recoverable.size) {
         setRecovery(current => [...current.filter(a => !recoverable.has(approvalKey(a))), ...recoverable.values()])
@@ -264,13 +299,13 @@ export function useTxFlow(chainId: number) {
       setRunning(false)
       await queryClient.invalidateQueries()
     }
-  }, [account, walletChainId, chainId, config, queryClient, recovery])
+  }, [account, connector, walletChainId, chainId, config, queryClient, recovery])
 
   const cleanup: StepState[] = running ? [] : recovery
     .filter(a => a.account === account && a.chainId === chainId)
-    .map(({ token, spender }) => ({
+    .map(({ token, spender, remaining }) => ({
       status: 'error',
-      label: `Approval may remain after failure. Token ${token} → spender ${spender}`,
+      label: `${remaining == null ? 'Approval may remain after failure.' : 'Outstanding approval (' + remaining + ' base units).'} Token ${token} → spender ${spender}`,
       revoke: () => run([{ kind: 'approve', label: 'Clear approval', token, spender, amount: 0n, standalone: true }]),
     }))
   return { run, steps: [...steps, ...cleanup], running, reset: () => setSteps([]) }

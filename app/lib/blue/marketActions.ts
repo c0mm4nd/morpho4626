@@ -1,3 +1,4 @@
+import { batchRepayment } from '../tx/atomic'
 import { MathLib, type AccrualPosition, type MarketParams } from '@morpho-org/blue-sdk'
 import { blueAbi } from '@morpho-org/blue-sdk-viem'
 import type { Abi, Address } from 'viem'
@@ -140,16 +141,14 @@ export function planMarketAction(input: MarketActionInput): MarketActionPlan {
           : amount
         if (required > loanBalance) return { steps: [], error: 'Exceeds wallet balance' }
         const next = fullRepay ? position.repay(0n, position.borrowShares).position : position.repay(amount, 0n).position
-        return {
-          next,
-          steps: [
-            { kind: 'approve', label: 'Approve loan token', token: market.params.loanToken, spender: morpho, amount: required },
-            fullRepay
-              ? call('repay', [params, 0n, position.borrowShares, user, '0x'], 'Repay all')
-              : call('repay', [params, amount, 0n, user, '0x'], 'Repay'),
-            ...(fullRepay ? [revokeRemaining(market.params.loanToken, morpho)] : []),
-          ],
-        }
+        const steps: TxStep[] = [
+          { kind: 'approve', label: 'Approve loan token', token: market.params.loanToken, spender: morpho, amount: required },
+          fullRepay
+            ? call('repay', [params, 0n, position.borrowShares, user, '0x'], 'Repay all')
+            : call('repay', [params, amount, 0n, user, '0x'], 'Repay'),
+          ...(fullRepay ? [revokeRemaining(market.params.loanToken, morpho)] : []),
+        ]
+        return { next, steps: fullRepay ? batchRepayment(steps) : steps }
       }
     }
   } catch (error) {

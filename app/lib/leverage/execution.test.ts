@@ -140,7 +140,7 @@ it('encodes one indivisible wallet request and scopes exact permissions to the c
   expect(calls[0].args).toEqual([dv, 0n])
   expect(calls[1].args).toEqual([dv, 5n])
   expect(calls[3].args).toEqual([dv, 0n])
-  expect(withPermission({ ...grant, kind: 'allowance' }, 5n, base.calls[0]).map(c => c.functionName)).toEqual(['batch', 'approve'])
+  expect(withPermission({ ...grant, kind: 'allowance' }, 5n, base.calls[0]).map(c => c.functionName)).toEqual(['approve', 'approve', 'batch', 'approve'])
   const pool = { ...base, protocol: 'aave', poolSnapshot: '0x', calls, atomicRequired: true } as const
   const request = vi.fn().mockResolvedValueOnce({ '0x1': { atomic: { status: 'ready' } } })
     .mockResolvedValueOnce({ '0x1': { atomic: { status: 'supported' } } })

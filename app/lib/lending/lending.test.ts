@@ -42,7 +42,7 @@ describe('Moolah', () => {
     const repay = (amount: bigint, full = false) => planLista({ ...state, position: p }, input('repay', amount, full))
     expect(repay(2000n).debtAfter).toBe(1000n)
     expect(repay(2001n).error).toMatch(/minLoan/)
-    expect(repay(3000n, true).steps).toMatchObject([{ amount: 3003n }, { call: { args: [expect.anything(), 0n, p.borrowShares, user, '0x'] } }, { amount: 0n }])
+    expect(repay(3000n, true).steps).toMatchObject([{ kind: 'repayAll', amount: 3003n, call: { args: [expect.anything(), 0n, p.borrowShares, user, '0x'] } }])
   })
   it('binds wallet, health and share outcomes', () => {
     const p = planLista(state, input('borrow', 80000n))
@@ -97,7 +97,7 @@ describe('Fluid T1', () => {
     expect(planFluid(open, input('supplyCollateral', 40000n)).steps[1]).toMatchObject({ call: { args: [0n, 40000n, 0n, user] } })
     expect(planFluid({ ...state, owner: col }, input('repay', 10000n)).error).toMatch(/owner/)
     expect(planFluid(state, input('repay', 10000n)).steps[1]).toMatchObject({ call: { args: [89n, 0n, -10000n, user] } })
-    expect(planFluid(state, input('repay', 50000n, true)).steps).toMatchObject([{ amount: 50052n }, { call: { args: [89n, 0n, minInt256, user] } }, { amount: 0n }])
+    expect(planFluid(state, input('repay', 50000n, true)).steps).toMatchObject([{ kind: 'repayAll', amount: 50052n, call: { args: [89n, 0n, minInt256, user] } }])
     expect(planFluid({ ...state, debt: 0n, debtRaw: 0n }, input('withdrawCollateral', 100000n, true)).steps[0]).toMatchObject({ call: { args: [89n, minInt256, 0n, user] } })
   })
   it('checks minimum debt, gap-adjusted cash, borrow limit, collateral factor and liquidation maximum', () => {
@@ -229,7 +229,7 @@ describe('Fluid T1', () => {
     }
     for (const [balance, budget] of [[12004n, 12004n], [12008n, 12008n], [99999n, 12016n]] as const) {
       expect(repayAll(balance)).toMatchObject({ repayAll: 12004n, budget, debtAfter: 0n,
-        steps: [{ amount: budget }, { call: { args: [89n, 0n, minInt256, user] } }, { amount: 0n }] })
+        steps: [{ kind: 'repayAll', amount: budget, call: { args: [89n, 0n, minInt256, user] } }] })
     }
     const plan = repayAll(99999n)
     let wallet = 12002n
@@ -239,12 +239,12 @@ describe('Fluid T1', () => {
     wallet = 99999n
     const steps = await task.run()
     const approve = steps && steps[0]
-    if (!approve || approve.kind !== 'approve') throw Error()
+    if (!approve || approve.kind !== 'repayAll') throw Error()
     wallet = 12004n
     await expect(approve.beforeSign!()).rejects.toThrow(/budget/)
     const reduced = await task.run()
     const capped = reduced && reduced[0]
-    if (!capped || capped.kind !== 'approve') throw Error()
+    if (!capped || capped.kind !== 'repayAll') throw Error()
     wallet = 12002n
     await expect(capped.beforeSign!()).rejects.toThrow(/Insufficient wallet/)
   })

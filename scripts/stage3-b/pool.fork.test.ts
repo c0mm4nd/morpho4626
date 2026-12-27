@@ -1,27 +1,21 @@
 import { writeFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
-import { createPublicClient, createWalletClient, encodeAbiParameters, encodeFunctionData, erc20Abi, http, keccak256,
-  parseAbi, parseAbiParameters, toHex, type Address, type Hex } from 'viem'
+import { createPublicClient, createWalletClient, encodeFunctionData, erc20Abi, formatUnits, http, keccak256,
+  toHex, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { mainnet } from 'viem/chains'
 import { buildPool } from '../../app/lib/leverage/pool/plan'
 import { poolExecution } from '../../app/lib/leverage/pool/execute'
 import { verifyPool } from '../../app/lib/leverage/pool/receipt'
-import { adapter, ga, markets, usdc, weth, type PoolRequest } from '../../app/lib/leverage/pool/route'
+import { adapter, ga, markets, migration, usdc, weth, type PoolRequest } from '../../app/lib/leverage/pool/route'
 import { probes, readPair } from '../../app/lib/leverage/pool/state'
 import { poolWrites } from '../../app/lib/pool/actions'
 import type { Provider } from '../../app/lib/leverage/capabilities'
 
-const implementation = '0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B'
+import { batchData, implementation, type Batch } from '../atomicWallet'
+import { atomicWallet, outstanding, sendRepayment } from '../../app/lib/tx/atomic'
+import { planPool } from '../../app/lib/pool/actions'
 const gas = { gas: 11000000n, maxFeePerGas: 50000000000n, maxPriorityFeePerGas: 1000000000n }
-type Batch = { calls: { to: Address; data: Hex; value: Hex }[]; atomicRequired: boolean; from: Address; chainId: Hex }
-function batchData(calls: Batch['calls']) {
-  return encodeFunctionData({ abi: parseAbi(['function execute(bytes32,bytes)']), functionName: 'execute', args: [
-    ('0x01' + '00'.repeat(31)) as Hex, encodeAbiParameters(parseAbiParameters('(address,uint256,bytes)[]'),
-      [calls.map(c => [c.to, BigInt(c.value), c.data] as const)]),
-  ] })
-}
-
 it.skipIf(process.env.OSAKA_POOL !== '1')('settles Core and Spark leverage using local EIP-5792 and EOA wallets', async () => {
   const transport = http('http://127.0.0.1:19953', { retryCount: 0, timeout: 180000 })
   const client = createPublicClient({ chain: mainnet, transport, cacheTime: 0 })
@@ -130,6 +124,29 @@ it.skipIf(process.env.OSAKA_POOL !== '1')('settles Core and Spark leverage using
           expect(reads.every(value => value === 0n)).toBe(true)
           record('allowances, transit and delegation', reads)
         }
+        if (req === open) await branch(async () => {
+          const split: Provider = { request: async q => {
+            if (q.method === 'wallet_sendCalls') {
+              const first = (q.params[0] as Batch).calls[0]
+              last = (await send(first.to, first.data)).transactionHash
+              return { id: last }
+            }
+            if (q.method === 'wallet_getCallsStatus') return { id: last, chainId: '0x1', atomic: false, status: 200,
+              receipts: [{ transactionHash: last }] }
+            return provider.request(q)
+          } }
+          const [step] = poolExecution({ ...execution, provider: async () => split })
+          if (step.kind !== 'atomic') throw Error()
+          await expect(step.send(() => {}, () => {})).rejects.toThrow(/disabled/)
+          expect(await atomicWallet(split, user, 1)).toBe(false)
+          const remaining = await outstanding(step.permissions, grant => client.readContract({
+            address: grant.token, abi: erc20Abi, functionName: 'allowance', args: [user, grant.spender],
+          }))
+          expect(remaining).toMatchObject([{ token: weth, spender: pool, remaining: open.seed }])
+          await approve(remaining[0].token, remaining[0].spender, 0n)
+          await permissionAudit()
+          record('non-atomic approval recovered', remaining)
+        })
         if (req.direction === 'partial') {
           const { health, ltv } = plan.worst
           const limits = { minHealthAfter: health, maxLtvAfter: ltv }
@@ -164,6 +181,51 @@ it.skipIf(process.env.OSAKA_POOL !== '1')('settles Core and Spark leverage using
             await rpc('evm_mine', Number(time + 12n))
             time += 12n
             record('index accrual', (await execution.rebuild()).before)
+          })
+          // The old plan omitted approve(K) if allowance already matched K.
+          for (const delta of [0n, 1n]) await branch(async () => {
+            // Price at the block that will contain the approval (interest can round up by one).
+            let cap = 0n
+            await branch(async () => {
+              await next()
+              await rpc('evm_mine')
+              cap = (await buildPool(client, req)).inputs.repayCap
+            })
+            await approve(usdc, pool, cap + delta)
+            const confirmed = await buildPool(client, req)
+            expect(confirmed.currentGrants[0]).toBe(confirmed.inputs.repayCap + delta)
+            const calls = confirmed.calls.map(c => ({ to: c.address, data: encodeFunctionData(c), value: toHex(0n) }))
+            const nonce = await client.getTransactionCount({ address: user })
+            const serializedTransaction = await wallet.signTransaction({ to: user, data: batchData(calls), ...gas, nonce: nonce + 2 })
+            await increase(1000000n)
+            await approve(usdc, pool, cap + 8000000n)
+            const before = await state()
+            await next()
+            const r = await mined(await client.sendRawTransaction({ serializedTransaction }), true)
+            const after = await state()
+            expect(r.logs).toHaveLength(0)
+            for (const key of ['walletC', 'walletD', 'supply', 'debt', 'currentGrants'] as const) expect(after[key]).toEqual(before[key])
+            record('signed exit reverted after debt and allowance increased', { cap, delta, before, after })
+          })
+          await branch(async () => {
+            await increase(1000000n)
+            const { d } = await readPair(client, await client.getBlockNumber(), req)
+            // Fund the remaining debt by transferring USDC out of an independent fork account.
+            const donor = '0x55fe002aeff02f77364de339a1292923a15844b8'
+            await rpc('anvil_impersonateAccount', donor)
+            try {
+              await rpc('anvil_setBalance', donor, toHex(10n ** 18n))
+              await next()
+              await mined(await rpc('eth_sendTransaction', { from: donor, to: usdc, gas: '0x50000',
+                data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [user, d.reserve.debt] }) }) as Hex)
+            } finally { await rpc('anvil_stopImpersonatingAccount', donor) }
+            const { d: funded } = await readPair(client, await client.getBlockNumber(), req)
+            const [step] = planPool(funded, { action: 'repay', amount: funded.reserve.debt, full: true }).steps
+            if (step.kind !== 'repayAll') throw Error()
+            await approve(usdc, pool, step.amount)
+            await sendRepayment(client, provider, protocol, user, 1, step, () => {}, () => {})
+            expect((await state()).debt).toBe(0n)
+            await permissionAudit()
           })
           const nonce = await client.getTransactionCount({ address: user })
           const calls = plan.calls.map(c => ({ to: c.address, data: encodeFunctionData(c), value: toHex(0n) }))
@@ -216,14 +278,39 @@ it.skipIf(process.env.OSAKA_POOL !== '1')('settles Core and Spark leverage using
                   await next()
                   const r = await mined(await client.sendRawTransaction({ serializedTransaction }))
                   const after = await state()
-                  await expect(step.verify!(r)).rejects.toThrow(/Unexpected remaining/)
+                  await expect(step.verify!(r)).rejects.toThrow(
+                    `Repaid 15 USDC · Returned ${formatUnits(after.walletD - before.walletD, 6)} USDC`)
+                  await expect(step.verify!(r)).rejects.toThrow(
+                    `Remaining debt ${formatUnits(after.owed, 6)} USDC. Check your position. Do not repeat`)
                   expect(after.debt).toBeGreaterThan(0n)
                   expect(after.debt).toBeLessThan(before.debt)
                   await permissionAudit()
                   record('signed EOA partial after new principal, position mismatch detected', { before, after, extra })
                 })
                 await step.beforeSign!()
+                await branch(async () => {
+                  const nonce = await client.getTransactionCount({ address: user })
+                  const serializedTransaction = await wallet.signTransaction({ to: step.call.address,
+                    data: encodeFunctionData(step.call), ...gas, nonce: nonce + 2 })
+                  for (const [token, to, amount] of [[weth, migration, 10n ** 13n], [usdc, ga, 9999n]] as const) {
+                    await send(token, encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [to, amount] }))
+                  }
+                  await next()
+                  const text = await step.verify!(await mined(await client.sendRawTransaction({ serializedTransaction })))
+                  expect(text).toContain('Extra sweep 0.00001 WETH')
+                  expect(text).toContain('Extra sweep 0.009999 USDC')
+                  record('separate sweeps', text)
+                })
                 record('verified', await step.verify!(await send(step.call.address, encodeFunctionData(step.call))))
+                await branch(async () => {
+                  const capped = { ...partial, sell: 40000000000000000n, repayCap: 50000000n }
+                  const nextPlan = await buildPool(client, capped)
+                  await approve(markets.aave.aToken, ga, capped.sell)
+                  const [call] = nextPlan.calls
+                  const text = await verifyPool(client, nextPlan, await send(call.address, encodeFunctionData(call)))
+                  expect(text).toMatch(/Requested cap 50 USDC · Repaid 45\.\d+ USDC/)
+                  record('capped repayment', text)
+                })
               } else throw Error('Unexpected wallet step')
             }
           } else throw Error('Unexpected batch')

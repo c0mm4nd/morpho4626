@@ -50,7 +50,7 @@ export function approve(token: Token, amount: bigint): TxStep {
 export function reportFill(steps: TxStep[], token: Token, user: Address, input: Input) {
   const repay = input.action === 'repay'
   if (!repay && input.action !== 'withdraw' && input.action !== 'withdrawCollateral' && input.action !== 'borrow') return
-  for (const step of steps) if (step.kind === 'call') step.settle = receipt => {
+  for (const step of steps) if (step.kind === 'call' || step.kind === 'repayAll') step.settle = receipt => {
     const amount = repay ? transfers(receipt, token.address, user) : transfers(receipt, token.address, undefined, user)
     if (amount) return filled(repay ? 'Repaid' : input.action === 'borrow' ? 'Borrowed' : 'Withdrew',
       amount, input.amount, token.decimals, token.symbol, repay && input.full, input.full)

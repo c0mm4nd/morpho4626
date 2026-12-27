@@ -58,7 +58,7 @@ export function directCalls({ user, protocol, direction, inputs, quote }: Trade,
   const { sell, seed, repayCap, principal } = inputs
   const calls: ContractCall[] = [], permissions: Permission[] = []
   const action = (functionName: string, ...args: unknown[]) => ({ address: pool, abi: poolWrites, functionName, args })
-  function spend(token: Address, amount: bigint, call: ContractCall, allowance: bigint) {
+  function spend(token: Address, amount: bigint, call: ContractCall, allowance: bigint | undefined) {
     const grant = { kind: 'allowance', token, spender: call.address, amount } as const
     permissions.push(grant)
     calls.push(...withPermission(grant, allowance, call))
@@ -71,7 +71,7 @@ export function directCalls({ user, protocol, direction, inputs, quote }: Trade,
     args: [[path(open), user, quote.deadline, sell, quote.minimum]] }, current[1])
   if (open) spend(weth, quote.minimum, action('supply', weth, quote.minimum, user, 0), seed ? 0n : current[0])
   else {
-    spend(usdc, repayCap, action('repay', usdc, exit ? maxUint256 : repayCap, 2n, user), current[0])
+    spend(usdc, repayCap, action('repay', usdc, exit ? maxUint256 : repayCap, 2n, user), exit ? undefined : current[0])
     if (exit) calls.push(action('withdraw', weth, maxUint256, user))
   }
   return { calls, permissions }

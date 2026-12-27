@@ -16,16 +16,14 @@ export function permissionRead(owner: Address, { kind, token, spender }: Omit<Pe
 
 // Inside an atomic wallet call only. Clean up even if the consumer capped
 // the payment and did not exhaust the exact grant.
-export function withPermission(grant: Permission, current: bigint, consume: ContractCall): ContractCall[] {
+export function withPermission(grant: Permission, current: bigint | undefined, consume: ContractCall): ContractCall[] {
   if (grant.amount <= 0n || grant.amount >= maxUint256) throw new Error('An exact positive grant is required.')
   const change = (value: bigint): ContractCall => ({
     address: grant.token, args: [grant.spender, value],
     ...(grant.kind === 'delegation' ? { abi: credit, functionName: 'approveDelegation' } : { abi: erc20Abi, functionName: 'approve' }),
   })
-  const prepare = []
-  if (current !== grant.amount) {
-    if (current) prepare.push(change(0n))
-    prepare.push(change(grant.amount))
-  }
-  return [...prepare, consume, change(0n)]
+  // For allowance-bounded pulls the inclusion-time allowance is unknown.
+  // Only fixed-amount calls may omit a reset when the preview read zero.
+  const reset = current === 0n ? [] : [change(0n)]
+  return [...reset, change(grant.amount), consume, change(0n)]
 }

@@ -1,8 +1,9 @@
-import { decodeAbiParameters, decodeFunctionData, encodeFunctionData, keccak256, maxUint256, parseAbi, parseAbiParameters, zeroHash } from 'viem'
+import { decodeAbiParameters, decodeFunctionData, encodeAbiParameters, encodeEventTopics, encodeFunctionData, erc20Abi, keccak256, maxUint256, parseAbi, parseAbiParameters, zeroHash, type PublicClient, type TransactionReceipt } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
 import { RAY, reserveConfig, WAD } from '../../pool/math'
 import { checkRefresh, checkRisk } from '../execution'
-import { poolExecution, waitBatch } from './execute'
+import { waitBatch } from '../../tx/atomic'
+import { poolExecution } from './execute'
 import { validateRequest } from './plan'
 import { project } from './project'
 import { adapter, bundler, directCalls, flashCalls, ga, markets, migration, router, usdc, weth, type PoolPlan,
@@ -51,17 +52,17 @@ describe.each(['aave', 'spark'] as const)('%s single round', protocol => {
       ['allowance', pool, open.seed], ['allowance', router, inputs.sell], ['allowance', pool, quote.minimum],
     ])
     expect(calls.map(c => c.functionName)).toEqual(['approve', 'approve', 'supply', 'approve', 'borrow',
-      'exactInput', 'approve', 'approve', 'supply', 'approve'])
-    expect(calls.filter(c => c.functionName === 'approve').map(c => c.args![1])).toEqual([0n, open.seed, 0n, 0n, quote.minimum, 0n])
+      'approve', 'approve', 'exactInput', 'approve', 'approve', 'supply', 'approve'])
+    expect(calls.filter(c => c.functionName === 'approve').map(c => c.args![1])).toEqual([0n, open.seed, 0n, 0n, inputs.sell, 0n, quote.minimum, 0n])
     expect(calls[4].args).toEqual([usdc, open.principal, 2n, 0, user])
     expect(calls.every(c => !!encodeFunctionData(c))).toBe(true)
   })
-  it('keeps the MAX repayment bounded by an exact allowance before MAX withdrawal', () => {
-    const inputs = { ...partial, sell: 40040n, repayCap: 40040n }
+  it.each([0n, 67067000n, 67067001n, 67067002n, maxUint256])('binds the MAX repayment despite prior allowance %s', current => {
+    const inputs = { ...partial, sell: 67067001n, repayCap: 67067001n }
     const { calls } = directCalls({ ...partial, direction: 'exit', protocol, inputs,
-      quote: { ...quote, minimum: 40040n, output: 40040n } }, [0n, 0n])
-    expect(calls.slice(-4).map(c => [c.functionName, c.args])).toEqual([
-      ['approve', [markets[protocol].pool, 40040n]], ['repay', [usdc, maxUint256, 2n, user]],
+      quote: { ...quote, minimum: 67067001n, output: 67067001n } }, [current, 0n])
+    expect(calls.slice(-5).map(c => [c.functionName, c.args])).toEqual([
+      ['approve', [markets[protocol].pool, 0n]], ['approve', [markets[protocol].pool, 67067001n]], ['repay', [usdc, maxUint256, 2n, user]],
       ['approve', [markets[protocol].pool, 0n]], ['withdraw', [weth, maxUint256, user]],
     ])
   })
@@ -156,4 +157,31 @@ it('reports a reverted atomic hash and refuses incomplete or non-atomic wallet s
   expect(report).toHaveBeenCalledWith(zeroHash)
   for (const patch of [{ id: 'wrong' }, { receipts: [] }, { atomic: false }, { chainId: '0x38' }]) await expect(run(patch)).rejects.toThrow()
   await expect(run({})).resolves.toBe(zeroHash)
+})
+
+it('retains the requested cap, actual repayment and each extra sweep separately from aToken rounding', async () => {
+  const { fillDetails, splitCollateral } = await import('./receipt')
+  const p = { ...plan(), protocol: 'aave', atomicRequired: false, inputs: { ...partial, sell: 3n } } as const
+  const collateral = splitCollateral(p, RAY * 2n, 10000000000001n)
+  expect(collateral).toEqual({ returned: 1n, extraWeth: 10000000000000n })
+  expect(fillDetails(40000000n, { paid: 38000004n, refund: 9156690n, extra: 9999n, ...collateral }))
+    .toBe('Requested cap 40 USDC · Repaid 38.000004 USDC · Returned 9.15669 USDC and 0.000000000000000001 WETH · Extra sweep 0.009999 USDC · Extra sweep 0.00001 WETH')
+  expect(splitCollateral({ ...plan(), direction: 'exit' }, RAY, 80003n)).toEqual({ returned: 80000n, extraWeth: 3n })
+})
+
+it('keeps verified EOA payment and remaining debt after an incomplete position read and never infers a fill', async () => {
+  const { verifyPool } = await import('./receipt')
+  const p = { ...plan(), protocol: 'aave', atomicRequired: false, inputs: { ...partial, repayCap: 15000000n } } as const
+  const payment = { address: p.market, topics: encodeEventTopics({ abi: parseAbi([
+    'event Repay(address indexed reserve,address indexed user,address indexed repayer,uint256 amount,bool useATokens)',
+  ]), args: { reserve: usdc, user, repayer: migration } }),
+  data: encodeAbiParameters(parseAbiParameters('uint256,bool'), [15000000n, false]) }
+  const transfer = { address: usdc, topics: encodeEventTopics({ abi: erc20Abi, eventName: 'Transfer',
+    args: { from: migration, to: markets.aave.cash } }), data: encodeAbiParameters(parseAbiParameters('uint256'), [15000000n]) }
+  const readContract = vi.fn().mockResolvedValue(38000004n)
+  const client = { readContract, multicall: async () => { throw Error('Incomplete position') } } as unknown as PublicClient
+  const run = (logs: unknown[]) => verifyPool(client, p, { from: user, to: bundler, status: 'success', blockNumber: 123n, logs } as unknown as TransactionReceipt)
+  await expect(run([payment, transfer])).rejects.toThrow(/Repaid 15 USDC · Remaining debt 38\.000004 USDC.*Do not repeat/)
+  expect(readContract).toHaveBeenCalledWith(expect.objectContaining({ address: markets.aave.variable, blockNumber: 123n }))
+  await expect(run([payment])).rejects.toThrow(/Repayment unverified/)
 })

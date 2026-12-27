@@ -50,7 +50,7 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
   const atomic = useQuery({
     queryKey: ['wallet_getCapabilities', address, connector?.uid, chainId],
     enabled: open && !!address && !!connector, retry: false,
-    queryFn: async () => atomicWallet(await connector!.getProvider(), address!, chainId),
+    queryFn: async () => atomicWallet(await connector!.getProvider(), address!, chainId, connector!.id),
   })
   const pool = chainId === 1 && (value === 'aave' || value === 'spark') ? markets[value] : undefined
   const euler = chainId === 1 && value === 'euler'

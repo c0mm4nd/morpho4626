@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useAccount, usePublicClient } from 'wagmi'
 import { useLiveQuote } from '../../tx/guarded'
-import { atomicWallet, type Provider } from '../capabilities'
+import { atomicDisabled, atomicWallet, type Provider } from '../../tx/atomic'
 import { leverageSteps } from '../executor'
 import { tradeRequest } from '../tradeRequest'
 import { useDebounced, type LeverageForm } from '../useLeverageEngine'
@@ -16,10 +16,11 @@ export function usePoolEngine(protocol: Protocol | undefined, values: LeverageFo
   const provider = async () => await connector!.getProvider() as Provider
   const capability = useQuery({
     queryKey: ['wallet_getCapabilities', address, connector?.uid, 1],
-    queryFn: async () => atomicWallet(await provider(), address!, 1),
+    queryFn: async () => atomicWallet(await provider(), address!, 1, connector!.id),
     enabled: !!protocol && !!address && !!connector, retry: false,
   })
-  const atomic = capability.data === true
+  const disabled = atomicDisabled(connector?.id)
+  const atomic = !disabled && capability.data === true
   const flash = !!address && !!protocol && capability.isSuccess && !atomic
   const unsupported = flash && (protocol === 'spark' || form.mode === 'deposit' || form.withdrawAll)
   const complete = form.mode === 'deposit' ? form.walletAssets && form.finalBorrow
@@ -36,7 +37,7 @@ export function usePoolEngine(protocol: Protocol | undefined, values: LeverageFo
   function buildSteps(accepted?: bigint) {
     if (!plan || !client || !connector) return []
     const req = request()
-    return leverageSteps({ protocol: 'pool', plan, provider,
+    return leverageSteps({ protocol: 'pool', plan, provider, walletId: connector.id,
       rebuild: base => buildPool(client, req, base), verify: receipt => verifyPool(client, plan, receipt),
     }, accepted)
   }
@@ -48,5 +49,5 @@ export function usePoolEngine(protocol: Protocol | undefined, values: LeverageFo
     await capability.refetch()
     if (enabled) await query.retry()
   }
-  return { plan, pending, flash, account: address, error: pending ? '' : error, buildSteps, retry }
+  return { plan, pending, flash, disabled, account: address, error: pending ? '' : error, buildSteps, retry }
 }

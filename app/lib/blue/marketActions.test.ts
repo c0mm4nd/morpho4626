@@ -58,9 +58,9 @@ describe('market actions', () => {
 
   it('repays and withdraws everything by shares when MAX is used', () => {
     const repay = planMarketAction({ ...base, action: 'repay', position: position({ collateral: 1_000n, borrowShares: 300_000_000n }), amount: 300n, isMax: true })
-    const call = repay.steps[1]!
-    expect(call.kind === 'call' && call.call.args?.slice(1, 3)).toEqual([0n, 300_000_000n])
-    expect(repay.steps[0]!.kind === 'approve' && repay.steps[0]!.amount).toBeGreaterThanOrEqual(300n)
+    const call = repay.steps[0]!
+    expect(call.kind === 'repayAll' && call.call.args?.slice(1, 3)).toEqual([0n, 300_000_000n])
+    expect(repay.steps[0]!.kind === 'repayAll' && repay.steps[0]!.amount).toBeGreaterThanOrEqual(300n)
     expect(repay.next?.borrowShares).toBe(0n)
 
     const withdraw = planMarketAction({ ...base, action: 'withdraw', position: position({ supplyShares: 400_000_000n }), amount: 400n, isMax: true })
@@ -127,9 +127,8 @@ describe('Blue USDC / aguaUSDCgc on the Osaka fork at Ethereum block 26716021', 
     const input = { ...base, position, action: 'repay' as const, loanBalance: 3000000n }
     const max = planMarketAction({ ...input, amount: position.borrowAssets, isMax: true })
     expect(max.steps).toMatchObject([
-      { kind: 'approve', amount: 2002118n },
-      { kind: 'call', call: { functionName: 'repay', args: [expect.anything(), 0n, position.borrowShares, user, '0x'] } },
-      { kind: 'approve', amount: 0n, token: position.market.params.loanToken, spender: morpho },
+      { kind: 'repayAll', amount: 2002118n, token: position.market.params.loanToken, spender: morpho,
+        call: { functionName: 'repay', args: [expect.anything(), 0n, position.borrowShares, user, '0x'] } },
     ])
     expect(planMarketAction({ ...input, amount: 1000000n }).steps).toHaveLength(2)
   })
@@ -152,7 +151,7 @@ describe('full repay allowance', () => {
     const p = position({ collateral: 1_000n, borrowShares: 300_000_000n })
     const plan = planMarketAction({ ...base, action: 'repay', position: p, amount: 300n, isMax: true, loanBalance: 300n })
     expect(plan.error).toBeUndefined()
-    expect(plan.steps[0]!.kind === 'approve' && plan.steps[0]!.amount).toBe(300n)
+    expect(plan.steps[0]!.kind === 'repayAll' && plan.steps[0]!.amount).toBe(300n)
   })
 })
 
@@ -162,7 +161,7 @@ describe('repay buffer rounding', () => {
       const p = position({ collateral: 10n ** 9n, borrowShares: shares })
       const owed = p.market.toBorrowAssets(shares, 'Up')
       const plan = planMarketAction({ ...base, action: 'repay', position: p, amount: owed, isMax: true, loanBalance: 10n ** 12n })
-      const approved = plan.steps[0]!.kind === 'approve' ? plan.steps[0]!.amount : 0n
+      const approved = plan.steps[0]!.kind === 'repayAll' ? plan.steps[0]!.amount : 0n
       expect(approved).toBeGreaterThanOrEqual(owed)
       expect((approved - owed) * 10_000n).toBeLessThanOrEqual(owed * 10n)
     }

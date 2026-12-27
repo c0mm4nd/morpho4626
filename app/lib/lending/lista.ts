@@ -45,7 +45,10 @@ export function planLista(s: State, input: Input, confirmed?: Plan): Plan {
   const budget = all ? repaymentBudget(amount, loan.balance, confirmed) : undefined
   if (budget != null && budget < amount) return deny('Debt exceeds approved budget.')
   // Full repayments already include the shared Blue cleanup.
-  if (budget != null) steps[0] = approve(loan, budget)
+  if (budget != null) {
+    if (steps[0]?.kind !== 'repayAll') return deny('Missing atomic repayment.')
+    steps[0].amount = budget
+  }
   else if (action === 'repay') steps.push(approve(loan, 0n))
   reportFill(steps, action === 'withdrawCollateral' ? collateral : loan, p.user, input)
   return risk({ steps, borrow, health: next.healthFactor, budget, debtAfter: next.borrowAssets, scaledPrincipal: p.borrowShares,
