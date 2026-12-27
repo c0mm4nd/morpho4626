@@ -114,7 +114,7 @@ export function useVaultDetail(chainId: number, vault: Address) {
     user,
     vault,
     meta: resolvedMeta,
-    listed: !!meta,
+    listed: !!meta && meta.asset.toLowerCase() === asset?.toLowerCase(),
     /** listed | checking (requests or retries in flight) | unavailable (a listing failed) | unlisted */
     listing: meta ? 'listed' as const : listed.isPending ? 'checking' as const : listed.failed.length ? 'unavailable' as const : 'unlisted' as const,
     rolesLoading: isFirstLoad(roles),

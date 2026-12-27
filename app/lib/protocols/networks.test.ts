@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
-import { chainCapabilities, chains, hasMorpho, isReadOnlyChain, requireMorpho } from '../chains'
+import { chainCapabilities, chains, hasMorpho, isMorphoIndexed, isReadOnlyChain, requireMorpho } from '../chains'
 import { usdc } from '../leverage/pool/route'
+import baseline from './scope-96a5b2f.json'
 import { merklChainIds } from '../merkl/hooks'
 import { AAVE_CHAINS } from './aave'
 import { EULER_CHAINS } from './euler'
@@ -15,7 +16,7 @@ import { marketActionsEnabled, vaultActionsEnabled } from './verified'
 it('keeps wallet and discovery coverage aligned with the union of indexed protocols', () => {
   const ids = chains.map(({ id }) => id)
   const deployments = [MOOLAH, SPARKLEND, SPARK_SAVINGS].flatMap((registry) => Object.keys(registry).map(Number))
-  expect(new Set(ids)).toEqual(new Set([...ids.filter(hasMorpho), ...AAVE_CHAINS, ...EULER_CHAINS, ...FLUID_CHAINS, ...deployments]))
+  expect(new Set(ids)).toEqual(new Set([...ids.filter(isMorphoIndexed), ...AAVE_CHAINS, ...EULER_CHAINS, ...FLUID_CHAINS, ...deployments]))
   expect(new Set(ids).size).toBe(ids.length)
   expect(Object.keys(lens).map(Number)).toEqual(EULER_CHAINS)
   expect(Object.keys(resolver).map(Number)).toEqual(FLUID_CHAINS)
@@ -31,35 +32,42 @@ it('does not infer Morpho or write support from the wallet or SDK registry', () 
     expect(AAVE_CHAINS).toContain(id)
     expect(isReadOnlyChain(id)).toBe(true)
   }
-  for (const id of [...added, 56, 424242]) {
+  for (const id of [...added, 424242]) {
     expect(hasMorpho(id)).toBe(false)
     expect(() => requireMorpho(id)).toThrow(/unavailable/)
     expect(chainCapabilities(id)).toEqual({ leverage: false, swap: false })
   }
 })
 
-it('keeps the original 16 networks and their lending and earn deployments enabled', () => {
-  const ids = chains.map(chain => chain.id)
-  expect(new Set(ids.filter(id => !isReadOnlyChain(id)))).toEqual(new Set([
-    1, 10, 56, 130, 137, 143, 196, 480, 988, 999, 4217, 4663, 5042, 8453, 42161, 747474,
-  ]))
-  const baseline = {
-    aave: [1, 10, 56, 137, 143, 196, 8453, 42161],
-    spark: [1],
-    lista: [1, 56, 4663],
-    fluid: [1, 56, 137, 8453, 42161],
-    euler: [1, 56, 130, 143, 8453, 42161],
-  }
-  for (const protocol of Object.keys(baseline) as (keyof typeof baseline)[]) {
-    expect(new Set(ids.filter(id => marketActionsEnabled(protocol, id)))).toEqual(new Set(baseline[protocol]))
-    if (protocol === 'spark' || protocol === 'aave') continue
-    expect(new Set(ids.filter(id => vaultActionsEnabled(protocol, id, usdc)))).toEqual(new Set(baseline[protocol]))
-  }
+// Independent snapshot exported from 96a5b2f using its discovery registries
+// and SDK addresses. Intersect today's discovery with today's action gates.
+it('matches the full 96a5b2f transaction scope on all 16 original chains', () => {
+  const scope = chains.filter(({ id }) => !isReadOnlyChain(id)).map(({ id }) => {
+    const supported = {
+      aave: AAVE_CHAINS.includes(id), lista: !!MOOLAH[id], euler: EULER_CHAINS.includes(id),
+      fluid: FLUID_CHAINS.includes(id), spark: !!SPARKLEND[id],
+    }
+    const protocols = (Object.keys(supported) as (keyof typeof supported)[]).filter(p => supported[p])
+    const market = protocols.filter(p => marketActionsEnabled(p, id))
+    const vault = protocols.filter(p => p !== 'spark' && vaultActionsEnabled(p, id, '0x0'))
+    const spark = (SPARK_SAVINGS[id] ?? []).filter(v => vaultActionsEnabled('spark', id, v.address))
+      .map(v => v.address).sort()
+    const { morpho, bundler3 } = requireMorpho(id)
+    return { id, market, vault, spark, ...chainCapabilities(id), morpho, ga1: bundler3.generalAdapter1 }
+  })
+  expect(vaultActionsEnabled('spark', 1, usdc)).toBe(false)
+  expect(scope.sort((a, b) => a.id - b.id)).toEqual(baseline)
 })
 
-it('keeps original Spark ERC-4626 vaults enabled and excludes bridged tokens and Vault V2', () => {
-  const enabled = Object.entries(SPARK_SAVINGS).flatMap(([chain, vaults]) =>
-    vaults.filter(v => vaultActionsEnabled('spark', Number(chain), v.address.toLowerCase())).map(() => Number(chain)))
-  expect(enabled).toEqual([1, 1, 10, 130, 8453, 42161])
-  expect(vaultActionsEnabled('spark', 1, usdc)).toBe(false)
+it('retains direct Blue routes and Bundler3 on BNB without enabling API indexing', () => {
+  expect(isMorphoIndexed(56)).toBe(false)
+  expect(hasMorpho(56)).toBe(true)
+  expect(requireMorpho(56)).toMatchObject({
+    morpho: '0x01b0Bd309AA75547f7a37Ad7B1219A898E67a83a',
+    bundler3: {
+      bundler3: '0x16D40b9DF1497468195BFAfeb2718e486E15bF91',
+      generalAdapter1: '0x87c93660ECe6E68C6492EabBbBdbaafA102ae3a3',
+    },
+  })
+  expect(chainCapabilities(56)).toEqual({ leverage: true, swap: false })
 })

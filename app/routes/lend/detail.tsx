@@ -50,8 +50,9 @@ export function LendDetail() {
   if (!row) {
     if (unavailable) return <>
       {failure}
-      {(protocol === 'spark' || protocol === 'aave') && isSupportedChain(chainId) &&
-        <PoolAllowanceRecovery chainId={chainId} protocol={protocol} parts={parts} />}
+      {(protocol === 'spark' || protocol === 'aave') && isSupportedChain(chainId)
+        ? <PoolAllowanceRecovery chainId={chainId} protocol={protocol} parts={parts} />
+        : <p>Allowance recovery is unavailable because the directory could not verify this market.</p>}
     </>
     if (loadingProtocols.includes(protocol)) return <Skeleton className="h-64 w-full" />
     return <Alert><AlertDescription>This {protocols[protocol].name} market is not listed on {chainName(chainId)}.</AlertDescription></Alert>

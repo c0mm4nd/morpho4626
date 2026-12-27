@@ -2,7 +2,7 @@ import { CuratorIcon } from '@/components/data/icons'
 import { ProtocolBadge } from '@/components/protocols/ProtocolBadge'
 import { ChainBadge } from '@/components/filters/NetworkSelect'
 import { hasMorpho } from '@/lib/chains'
-import { VaultAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
+import { useRegistryCheck } from '@/components/tx/RevokeAllowance'
 import { useParams } from 'react-router'
 import { Card, CardContent } from '@/components/ui/card'
 import { RewardBadge, RewardList } from '@/components/rewards/RewardBadge'
@@ -37,13 +37,16 @@ function VaultDetailView({ chainId }: { chainId: number }) {
   const vault = (isAddress(params.address ?? '') ? params.address : '0x0000000000000000000000000000000000000000') as Address
   const detail = useVaultDetail(chainId, vault)
   const { assetToken, assetPrice, meta } = detail
+  const factory = useRegistryCheck(chainId, detail.asset, vault, detail.listed ? undefined : 'morpho')
+  const verified = detail.listed || (factory.isSuccess && factory.data)
   const merkl = useMerklRewards()
   const rewards = merkl.vault(chainId, vault)
   const fees = useVaultFees(chainId, vault, detail.version, meta)
 
   if (detail.error) return <>
     <Alert variant="destructive"><AlertDescription>{detail.error.message}</AlertDescription></Alert>
-    {detail.asset ? <VaultActionPanel detail={detail} chainId={chainId} /> : <VaultAllowanceRecovery chainId={chainId} vault={vault} />}
+    {detail.asset ? <VaultActionPanel detail={detail} chainId={chainId} verified={verified} />
+      : <p>Cannot verify the vault asset. Allowance recovery is unavailable.</p>}
   </>
 
   const usd = (v: bigint | undefined) => fmt.usd(toUsd(v, assetToken?.decimals, assetPrice))
@@ -56,12 +59,12 @@ function VaultDetailView({ chainId }: { chainId: number }) {
           <span className="flex items-center gap-2">
             <TokenIcon token={assetToken} className="size-7" />
             {detail.name ?? <Skeleton className="h-5 w-48" />}
-            {detail.version && <VersionBadge version={detail.version} />}
+            {verified && detail.version && <VersionBadge version={detail.version} />}
           </span>
         }
         meta={
           <>
-            <ProtocolBadge protocol="morpho" /><ChainBadge chainId={chainId} />
+            {verified ? <ProtocolBadge protocol="morpho" /> : <Badge variant="outline">Custom ERC-4626</Badge>}<ChainBadge chainId={chainId} />
             {detail.curator && (
               <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                 {detail.curator.image_url && <CuratorIcon src={detail.curator.image_url} name={detail.curator.name} />}
@@ -111,7 +114,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
                   ? `${formatPrice(Number(formatUnits(detail.sharePrice, assetToken.decimals)))} ${assetToken.symbol ?? ''}`
                   : '—'} />
                 <Param label="Total shares" value={detail.totalSupply != null ? fmt.amount(detail.totalSupply, detail.shareDecimals) : '—'} />
-                <Param label="Version" value={`${detail.version === 'v2' ? 'Vault V2' : detail.version === 'v1' ? 'MetaMorpho V1' : '—'}${{ listed: '', checking: ' · checking listing…', unavailable: ' · listing unavailable', unlisted: ' · unlisted' }[detail.listing]}`} />
+                <Param label="Version" value={!verified ? 'Unverified ERC-4626' : `${detail.version === 'v2' ? 'Vault V2' : detail.version === 'v1' ? 'MetaMorpho V1' : '—'}${{ listed: '', checking: ' · checking listing…', unavailable: ' · listing unavailable', unlisted: ' · unlisted' }[detail.listing]}`} />
                 <Param label="Created" value={meta?.createdAt ? new Date(meta.createdAt * 1000).toLocaleDateString() : '—'} />
               </div>
             </Section>
@@ -131,7 +134,7 @@ function VaultDetailView({ chainId }: { chainId: number }) {
           </TabsContent>
         </Tabs>
         <div className="lg:sticky lg:top-16">
-          <VaultActionPanel key={`${chainId}-${vault}-${detail.user}`} detail={detail} chainId={chainId} />
+          <VaultActionPanel key={`${chainId}-${vault}-${detail.user}`} detail={detail} chainId={chainId} verified={verified} />
         </div>
       </div>
     </div>

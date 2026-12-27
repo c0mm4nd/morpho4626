@@ -1,7 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
-import { erc4626Abi, getAddress, isAddress, type Address } from 'viem'
-import { useAccount, usePublicClient, useReadContract } from 'wagmi'
-import { verifiedPoolAsset } from '@/lib/pool/read'
+import { erc4626Abi, getAddress, isAddress } from 'viem'
+import { useAccount, useReadContract } from 'wagmi'
+import type { EarnRow } from '@/lib/protocols/earn'
 import { MOOLAH } from '@/lib/protocols/lista'
 import type { LendingRow } from '@/lib/protocols/types'
 import { useTxFlow } from '@/lib/tx/useTxFlow'
@@ -31,22 +30,24 @@ export function PoolAllowanceRecovery({ chainId, protocol, parts }: {
   chainId: number; protocol: 'spark' | 'aave'; parts: string[]
 }) {
   const [pool, asset] = parts
-  const { address } = useAccount()
-  const client = usePublicClient({ chainId })
   const flow = useTxFlow(chainId)
-  const verified = useQuery({
-    queryKey: ['revoke-pool', chainId, protocol, pool, asset, address],
-    enabled: !!address && !!client && !!pool && !!asset && isAddress(pool) && isAddress(asset),
-    queryFn: () => verifiedPoolAsset(client!, chainId, protocol, pool as Address, asset as Address, address!),
-  })
-  return verified.data && <RevokeAllowance chainId={chainId} flow={flow} token={verified.data.asset}
-    spender={verified.data.pool} label={`${asset} → ${pool}`} />
+  if (!isAddress(pool) || !isAddress(asset)) return <p>Cannot verify this pool and reserve.</p>
+  return <RevokeAllowance chainId={chainId} flow={flow} token={asset} spender={pool}
+    registry={protocol} label={`${asset} → ${pool}`} />
 }
 
-export function VaultAllowanceRecovery({ chainId, vault }: { chainId: number; vault: Address }) {
+// Only directory rows can reach this path. Do not discover spenders by
+// calling asset() on an address from a URL.
+export function VaultAllowanceRecovery({ row }: { row: EarnRow }) {
+  const { chainId, address: vault } = row
   const flow = useTxFlow(chainId)
   const { address: account } = useAccount()
-  const { data: asset } = useReadContract({ chainId, account, address: vault, abi: erc4626Abi, functionName: 'asset' })
+  const underlying = useReadContract({ chainId, account, address: vault, abi: erc4626Abi, functionName: 'asset' })
+  const asset = underlying.data
+  if (underlying.isError || (asset && row.asset && row.asset.address.toLowerCase() !== asset.toLowerCase())) {
+    return <p>Cannot verify the vault asset. Allowance recovery is unavailable.</p>
+  }
+  if (!asset) return null
   const adapter = vaultBundler(chainId)?.generalAdapter1
   return <>
     <RevokeAllowance chainId={chainId} flow={flow} token={asset} spender={vault} label={`${asset} → ${vault}`} />

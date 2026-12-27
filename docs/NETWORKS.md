@@ -2,7 +2,7 @@
 
 2026-12-27 对照 `96a5b2f`。网络从 16 条增加到 29 条。下表记录官方接口和注册表的当日快照。新增的 13 条链只读，唯一例外是撤销已有 ERC-20 授权。原有 16 条链保留基线交易范围，仍按具体产品、路径和钱包能力判断。
 
-Aave 列为各池供应储备数之和。Euler 列为 EVK / Earn 接口返回的总数，Fluid 列为借贷市场 / fToken 数，Morpho 列为已收录的 Blue 市场 / V1 金库 / V2 金库数。Spark Savings 包含桥接产品和 Vault V2。✓ 表示已确认覆盖，– 表示未启用。前端还会按产品条件和规模过滤，表中数量不等于默认可见行数。
+Aave 列为各池供应储备数之和。Euler 列为 EVK / Earn 接口返回的总数，Fluid 列为借贷市场 / fToken 数，Morpho 列为已收录的 Blue 市场 / V1 金库 / V2 金库数。Spark Savings 包含桥接产品和 Vault V2。✓ 表示已确认覆盖。Morpho 列的 – 表示无 API 索引，其余列的 – 表示未启用。前端还会按产品条件和规模过滤，表中数量不等于默认可见行数。
 
 | 网络 | ID | Aave | SparkLend | Spark Savings | Euler | Fluid | Lista | Morpho |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -38,10 +38,14 @@ Aave 列为各池供应储备数之和。Euler 列为 EVK / Earn 接口返回的
 
 \* World Chain 保留详情和持仓发现。2026-12-27（新加坡时间，UTC+8）20:05:28 采集的 [Blue 原始请求](https://api.morpho.org/v0/blue/markets?chain_id=480) 和 20:12:57 采集的 [limit=1000 请求](https://api.morpho.org/v0/blue/markets?chain_id=480&limit=1000) 均返回 34 个不同的 `market_id`，`cursor` 均为 `null`。其中 25 个满足 `collateral_token` 非零地址且 `lltv_wad > 0`。20:05:29 采集的 [listed=true 全局列表](https://api.morpho.org/v0/blue/markets?listed=true&limit=1000) 按 `chain_id === 480` 筛选后为 0 个，故表中已收录市场数为 0。
 
+BNB Smart Chain 的 Morpho 直达入口沿用 `96a5b2f`。目录查询限于 15 条索引链，链上访问另按 16 条原有网络的 SDK 部署判断。2026-12-27 通过 BSC PublicNode 对 SDK 地址执行 `eth_getCode`，Blue、Bundler3、GeneralAdapter1 分别有 15582、1547、13830 字节代码。[基线矩阵](../app/lib/protocols/scope-96a5b2f.json) 来自该提交的协议部署表、Spark 非桥接金库地址、SDK 地址和路由能力。[对比测试](../app/lib/protocols/networks.test.ts) 同时检查当前目录范围和操作开关。
+
+在生产预览打开 [Gauntlet x Lista BNB Vault](https://bscscan.com/address/0x57134a64b7cd9f9eb72f8255a671f5bf2fe3e2d0) 的 `/vaults/56/…` 直达页，可读取 WBNB 及份额价格并打开存取款面板。该地址按自定义 ERC-4626 显示。杠杆页有开仓和退出标签。市场详情仅用占位 ID 验证路由，未验证可成交市场。
+
 ## 官方数据与合约
 
 - [AaveKit](https://api.v3.aave.com/graphql) 的 `chains` 和 `markets` 返回 21 条有供应储备的主网。排除测试网。Ethereum 包含 Core、EtherFi、Horizon 和 Lido 四个池。
-- [Euler V3](https://v3.euler.finance/v3/chains) 按链查询 `evk/vaults` 和 `earn/vaults`。Arc 两项为零，Unichain 只有 EVK。AccountLens 对照 [Euler 部署文件](https://github.com/euler-xyz/euler-interfaces/tree/master/addresses)。在原六条链之外增加 HyperEVM、Plasma、Avalanche 和 Linea。
+- [Euler V3](https://v3.euler.finance/v3/chains) 按链查询 `evk/vaults` 和 `earn/vaults`。Arc 两项为零。Unichain 保留两类请求，[Earn](https://v3.euler.finance/v3/earn/vaults?chainId=130&limit=100&offset=0) 当日返回 `total=0`，按成功的空列表处理。AccountLens 对照 [Euler 部署文件](https://github.com/euler-xyz/euler-interfaces/tree/master/addresses)。在原六条链之外增加 HyperEVM、Plasma、Avalanche 和 Linea。
 - Fluid 逐链核对 [借贷](https://api.fluid.instadapp.io/v2/borrowing/9745/vaults) 和 [存款](https://api.fluid.instadapp.io/v2/lending/9745/tokens)，新增 Plasma。VaultResolver 来自 [Fluid 部署表](https://github.com/Instadapp/fluid-contracts-public/blob/main/deployments/deployments.md)。
 - [Lista Moolah](https://api.lista.org/api/moolah/allMarkets) 与 `/api/moolah/borrow/markets`、`/api/moolah/vault/list` 返回的网络仍为 Ethereum、BNB Smart Chain 和 Robinhood Chain。合约见 [Lista 文档](https://docs.bsc.lista.org/for-developer/lista-lending/smart-contract)。
 - [Morpho 网络](https://api.morpho.org/v0/chains) 与 [Blue](https://api.morpho.org/v0/blue/markets?listed=true&limit=1000)、[V1](https://api.morpho.org/v0/vaults-v1?listed=true&limit=1000)、[V2](https://api.morpho.org/v0/vaults-v2?listed=true&limit=1000) 交叉核对。单独查询 [World Chain](https://api.morpho.org/v0/blue/markets?chain_id=480)。Alpen 没有可用的索引数据。
@@ -49,6 +53,19 @@ Aave 列为各池供应储备数之和。Euler 列为 EVK / Earn 接口返回的
 - 依据 [Spark 各链注册表](https://github.com/sparkdotfi/spark-address-registry/tree/master/src) 加入 10 个 Vault V2。Ethereum 有 4 个，Arbitrum、Avalanche、Robinhood 各 1 个，X Layer 有 3 个。逐项调用 `asset`、`totalAssets` 和 `vsr`。spETH 不按美元面值估算。
 - 在 Chromium 中从本地页面对 [publicRpcUrls](../app/lib/wagmi.ts) 发起跨域 JSON-RPC 请求。29 条链的 Multicall3 都通过 `getChainId()` 和 `aggregate3` 内嵌 `getChainId()` 校验。ZKsync Era 使用 viem 的 `0xF9cda624FBC7e059355ce98a31693d299FACd963`，其余使用 `0xcA11bde05977b3631167028862bE2a173976CA11`。公共节点可用性随时变化。
 - [Merkl](https://api.merkl.xyz/v4/chains) 的用户奖励接口逐链实测拒绝 Metis 和 ZKsync Era。只在该接口排除这两个 ID，27 链合并请求返回 200。
+
+## World Chain 和 X Layer 模拟节点实测
+
+2026-12-27（新加坡时间，UTC+8）从 [ChainList 的 RPC 清单](https://chainlist.org/rpcs.json) 筛选公开 HTTPS 节点。20:45:17 至 20:45:23 用 curl 从 `http://127.0.0.1:14879` 的 Origin 发起 POST 和 OPTIONS，预检声明 POST 和 `content-type`。20:46:15 至 20:46:17 在 Chrome 中从 `http://127.0.0.1:14878` 用原生 fetch 复测，无密钥、代理转发或跨域豁免。
+
+| 链 | 首选公共 RPC | 浏览器 eth_chainId | OPTIONS | POST | eth_simulateV1 三个调用的 status |
+|---|---|---|---|---|---|
+| [World Chain](https://chainlist.org/chain/480) | `https://480.rpc.thirdweb.com` | `0x1e0` | 204 | 200 | 0x1 / 0x1 / 0x1 |
+| [X Layer](https://chainlist.org/chain/196) | `https://xlayer.drpc.org` | `0xc4` | 204 | 200 | 0x1 / 0x1 / 0x1 |
+
+两者 POST 均返回 `Access-Control-Allow-Origin: *`。请求使用 viem 的 `simulateCalls` 格式，区块为 `latest`，单个 `blockStateCalls` 元素包含从 0x11…11 到 0x22…22、0x33…33 的两个空数据调用及 viem 追加的零地址调用。结果仅验证当时的跨域访问和方法可用性。
+
+同轮复测原默认端点，World Chain 的 `https://worldchain-mainnet.g.alchemy.com/public` 返回 HTTP 401 和 -32600，X Layer 的 `https://rpc.xlayer.tech` 返回 HTTP 403 和 -32601。两者保留为备用。用户自定义节点仍排在首位。[普通授权预检](../app/lib/tx/preflight.ts) 逐个尝试，使用首个完整模拟结果，合约回滚仍会停止交易。全部节点均明确返回数值 -32601 才允许授权后再模拟业务调用。HTTP 错误、跨域失败、限流和混合错误均不能据此放行。原子 Max 还款仍要求整批模拟成功。
 
 ## 浏览器与首屏
 
@@ -89,9 +106,11 @@ Markets 总行数从 1925 到 2151，Vaults 从 895 到 1081。Morpho 金库 APY
 
 第二阶段保留基线[协议和网络范围](../app/lib/protocols/verified.ts)。详情页按协议、链和产品标识匹配目录，操作面板继续执行原有链上核验和风险限制。[2A 分叉记录](MULTI_PROTOCOL_2A_FORK.md) 和 [2B 分叉记录](MULTI_PROTOCOL_2B_FORK.md) 记录抽测样本。新增的 Euler HyperEVM、Spark Vault V2 仍只读。第三阶段继续限定已验证的 Ethereum 路径。
 
-撤销已有 ERC-20 授权独立于交易范围。只读网络在执行层只允许单独的 `approve(spender, 0)`。发送前重新读取当前账户对该 spender 的链上额度，只有额度大于零才发送，确认后再核对归零结果。
+撤销已有 ERC-20 授权独立于交易范围。只读网络在执行层只允许单独的 `approve(spender, 0)`。[归属检查](../app/lib/tx/spender.ts) 对照链上的协议工厂、池 Provider、固定部署地址或已解析的协议目录记录。目录故障且没有可信记录时隐藏撤销按钮并说明原因。自定义 ERC-4626 的 `asset()` 和正额度不能证明协议归属。发送前重新核对目录或注册表，复读账户对该 spender 的链上额度，只有正额度才发送独立撤销，确认后再核对归零结果。
 
-本次在 Ethereum 区块 26717329 的本地 Osaka Anvil 分叉执行 10 项测试。第二阶段覆盖 Aave、Spark、Lista、Euler、Euler 尾差、Fluid、Morpho 的 Max 还款。第三阶段覆盖 Euler、Aave / Spark 和 Fluid。仅向本地分叉发送交易。
+第三轮生产构建回放中，Plasma 和 Ethereum 上未收录的 Fluid 金库在空目录和 HTTP 503 下均无撤销按钮。同一地址补入 Plasma 测试目录且资产匹配后可见撤销。Gnosis Aave USDC 在点击时额度已归零的情况下没有发送请求，正额度时仅向测试钱包请求一次对目录 Pool 的零额度授权。13 条新增链逐一验证了只读入口。
+
+本次在 Ethereum 区块 26717329 的本地 Osaka Anvil 分叉上通过 10 项测试。第二阶段覆盖 Aave、Spark、Lista、Euler、Euler 尾差、Fluid、Morpho 的 Max 还款。第三阶段覆盖 Euler、Aave / Spark 和 Fluid。归档节点直连出现 TLS 中断，完整通过的一轮经本地只读转发器重试同一 dRPC 端点。另在区块 26716021 通过 Morpho DAI / sDAI 开仓和完全退出测试。仅向本地分叉发送交易。
 
 固定时间和持仓响应回放 Dashboard 的 26 个用例，对比 Morpho 汇总区、表格行和告警。屏蔽外部图片，Merkl 使用空响应，其他协议的实时发现不在该基线内。以下列出原始文本差异，统一品牌名和空白后，所有用例的金额、健康因子、行顺序和告警均一致。
 

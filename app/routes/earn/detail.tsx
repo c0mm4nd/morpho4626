@@ -1,8 +1,6 @@
 import { ChainBadge } from '@/components/filters/NetworkSelect'
 import { vaultActionsEnabled } from '@/lib/protocols/verified'
-import { isAddress } from 'viem'
 import { VaultAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
-import { isSupportedChain } from '@/lib/wagmi'
 import { EarnActionPanel } from '@/components/protocols/EarnActionPanel'
 import { EulerParams, ReadFailure } from '@/components/protocols/Parameters'
 import { ExternalLink } from 'lucide-react'
@@ -46,8 +44,7 @@ export function EarnDetail() {
   if (!row) {
     if (unavailable) return <>
       {failure}
-      {params.address && isAddress(params.address) && isSupportedChain(chainId) &&
-        <VaultAllowanceRecovery chainId={chainId} vault={params.address} />}
+      <p>Allowance recovery is unavailable because the directory could not verify this vault.</p>
     </>
     if (loadingProtocols.includes(protocol)) return <Skeleton className="h-64 w-full" />
     return <Alert><AlertDescription>This {protocols[protocol].name} vault is not listed on {chainName(chainId)}.</AlertDescription></Alert>
@@ -84,7 +81,7 @@ export function EarnDetail() {
         {bridged ? <Alert><AlertDescription>Bridged sUSDS is an ERC-20. Deposits and withdrawals via PSM3 are unsupported here.</AlertDescription></Alert>
           : !vaultActionsEnabled(protocol, chainId, row.address) ? <div className="space-y-2">
             <Alert><AlertDescription>Read-only · Transactions have not been verified for this vault. Existing allowances can be revoked.</AlertDescription></Alert>
-            <VaultAllowanceRecovery key={row.key} chainId={chainId} vault={row.address} />
+            <VaultAllowanceRecovery key={row.key} row={row} />
           </div>
           : <EarnActionPanel key={row.key} row={row} />}
       </div>

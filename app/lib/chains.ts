@@ -38,13 +38,18 @@ const hyperEvmChain: Chain = { ...hyperEvm, contracts: { ...hyperEvm.contracts, 
 const katanaChain: Chain = { ...katana, contracts: { ...katana.contracts, multicall3 } }
 
 // Morpho Read API /v0/chains with indexed Blue markets. SDK support alone is insufficient.
-const morphoChains = [
+const indexedMorphoChains = [
   mainnet, base, arbitrum, katanaChain, hyperEvmChain, monad, polygon, unichain, optimism, worldchain,
   arc, robinhood, xLayer, stable, tempoChain,
 ] as const
 
+export const isMorphoIndexed = (id: number) => indexedMorphoChains.some(chain => chain.id === id)
+
+// BNB has Blue, Bundler3 and GA1 deployments even though the Read API does not index it.
+const morphoChains = [...indexedMorphoChains, bsc] as const
+
 export const chains = [
-  ...morphoChains, bsc,
+  ...morphoChains,
   gnosis, sonic, zksync, metis, soneium, megaeth, mantle, plasma, celo, avalanche, ink, linea, scroll,
 ] as const
 

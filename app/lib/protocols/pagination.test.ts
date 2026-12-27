@@ -107,3 +107,14 @@ it('rejects a promised Euler continuation that is empty even without total', asy
   )
   expect((await discover(zeroAddress, signal)).partial).toBe(true)
 })
+
+it('queries Unichain Euler Earn even when empty and discovers newly visible vaults', async () => {
+  const empty = { data: [], meta: { total: 0, limit: 100, offset: 0 } }
+  const fetch = mockPages(empty, empty)
+  expect(await loadEuler(130, signal)).toEqual({ rows: [], partial: false })
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/earn/vaults?chainId=130&'), expect.anything())
+  mockPages(empty, { data: [{ ...evk, chainId: 130, vaultType: 'earn' }], meta: { total: 1 } })
+  expect(await loadEuler(130, signal)).toMatchObject({
+    rows: [{ kind: 'Euler Earn', href: '/earn/euler/130/' + evk.address }], partial: false,
+  })
+})

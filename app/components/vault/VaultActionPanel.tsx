@@ -21,8 +21,8 @@ type Detail = Pick<ReturnType<typeof useVaultDetail>, 'user' | 'vault' | 'asset'
   Partial<Pick<ReturnType<typeof useVaultDetail>, 'assetPrice' | 'version' | 'liquidity'>> &
   { apy?: { one_day?: number | null } }
 
-export function VaultActionPanel({ detail, chainId, kind, subId = 0, accountPicker }: {
-  detail: Detail; chainId: number; kind?: string; subId?: number; accountPicker?: (running: boolean) => ReactNode
+export function VaultActionPanel({ detail, chainId, verified, kind, subId = 0, accountPicker }: {
+  detail: Detail; chainId: number; verified: boolean; kind?: string; subId?: number; accountPicker?: (running: boolean) => ReactNode
 }) {
   const [action, setAction] = useState<VaultAction>('deposit')
   const [value, setValue] = useState('')
@@ -127,14 +127,16 @@ export function VaultActionPanel({ detail, chainId, kind, subId = 0, accountPick
             {flow.running ? 'Confirm in wallet…' : action === 'deposit' ? 'Deposit' : 'Withdraw'}
           </Button>
         ) : <div className="[&>button]:h-9 [&>button]:w-full"><WalletButton /></div>}
-        <RevokeAllowance chainId={chainId} flow={flow} token={detail.asset} spender={detail.vault}
-          decimals={assetToken?.decimals} label={`${assetToken?.symbol ?? 'Asset'} → vault`} />
-        {adapter && <>
-          <RevokeAllowance chainId={chainId} flow={flow} token={detail.asset} spender={adapter}
-            decimals={assetToken?.decimals} label={`${assetToken?.symbol ?? 'Asset'} → GeneralAdapter1`} />
-          <RevokeAllowance chainId={chainId} flow={flow} token={detail.vault} spender={adapter}
-            decimals={state?.shareDecimals} label="Shares → GeneralAdapter1" />
-        </>}
+        {verified ? <>
+          <RevokeAllowance chainId={chainId} flow={flow} token={detail.asset} spender={detail.vault}
+            decimals={assetToken?.decimals} label={`${assetToken?.symbol ?? 'Asset'} → vault`} />
+          {adapter && <>
+            <RevokeAllowance chainId={chainId} flow={flow} token={detail.asset} spender={adapter}
+              decimals={assetToken?.decimals} label={`${assetToken?.symbol ?? 'Asset'} → GeneralAdapter1`} />
+            <RevokeAllowance chainId={chainId} flow={flow} token={detail.vault} spender={adapter}
+              decimals={state?.shareDecimals} label="Shares → GeneralAdapter1" />
+          </>}
+        </> : <p className="text-xs text-muted-foreground">Custom vault · Protocol membership unverified. Allowance recovery is unavailable.</p>}
         <p className="text-[11px] leading-relaxed text-muted-foreground">
           Exact approvals. Every call is simulated before signing. Redeemable values are quotes subject to liquidity limits.
         </p>

@@ -1,4 +1,4 @@
-import { encodeFunctionData, erc20Abi, hexToBigInt, type Address, type Hex, type PublicClient } from 'viem'
+import { createPublicClient, type FallbackTransport, encodeFunctionData, erc20Abi, hexToBigInt, type Address, type Hex, type PublicClient } from 'viem'
 import type { TxStep } from './useTxFlow'
 
 type Approval = Extract<TxStep, { kind: 'approve' }>
@@ -39,16 +39,30 @@ export async function preflight(client: PublicClient, account: Address, approval
   const operation = next.kind === 'call'
     ? { to: next.call.address, data: encodeFunctionData(next.call), value: next.call.value }
     : { to: next.to, data: next.data, value: next.value }
+  // viem's fallback throws only the last error. Use its individual transports
+  // (configured with zero retries) so a later -32601 cannot mask an outage.
+  const clients = client.transport?.type === 'fallback'
+    ? (client.transport as PublicClient<FallbackTransport>['transport']).transports.map(endpoint =>
+      createPublicClient({ chain: client.chain, transport: () => endpoint }))
+    : [client]
+  const errors: unknown[] = []
   let simulation
-  try {
-    simulation = await client.simulateCalls({
-      account, calls: [{ to: approval.token, data: approveData(approval) }, operation],
-    })
-  } catch (error) {
-    // The ordinary simulation after approval remains mandatory on this path.
-    if (methodNotFound(error)) return
-    throw new Error('Preflight failed. No approval was sent. Please retry later.', { cause: error })
+  for (const node of clients) {
+    try {
+      simulation = await node.simulateCalls({
+        account, calls: [{ to: approval.token, data: approveData(approval) }, operation],
+      })
+      break
+    } catch (error) {
+      errors.push(error)
+    }
   }
+  if (!simulation) {
+    // The ordinary simulation after approval remains mandatory on this path.
+    if (errors.length && errors.length === clients.length && errors.every(methodNotFound)) return
+    throw new Error('Preflight failed. No approval was sent. Please retry later.', { cause: new AggregateError(errors) })
+  }
+  // A completed simulation is authoritative, including an on-chain revert.
   const [grant, result] = simulation.results
   if (grant.status !== 'success') throw new Error('Approval simulation failed.')
   checkApproval(grant.data)

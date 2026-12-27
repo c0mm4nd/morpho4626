@@ -1,0 +1,18 @@
+[
+  {"id": 1, "market": ["aave", "lista", "euler", "fluid", "spark"], "vault": ["lista", "euler", "fluid"], "spark": ["0xBc65ad17c5C0a2A4D159fa5a503f4992c7B545FE", "0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD"], "leverage": true, "swap": true, "morpho": "0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb", "ga1": "0x4A6c312ec70E8747a587EE860a0353cd42Be0aE0"},
+  {"id": 10, "market": ["aave"], "vault": [], "spark": ["0xCF9326e24EBfFBEF22ce1050007A43A3c0B6DB55"], "leverage": true, "swap": true, "morpho": "0xce95AfbB8EA029495c66020883F87aaE8864AF92", "ga1": "0x79481C87f24A3C4332442A2E9faaf675e5F141f0"},
+  {"id": 56, "market": ["aave", "lista", "euler", "fluid"], "vault": ["lista", "euler", "fluid"], "spark": [], "leverage": true, "swap": false, "morpho": "0x01b0Bd309AA75547f7a37Ad7B1219A898E67a83a", "ga1": "0x87c93660ECe6E68C6492EabBbBdbaafA102ae3a3"},
+  {"id": 130, "market": ["euler"], "vault": ["euler"], "spark": ["0x14d9143BEcC348920b68D123687045db49a016C6"], "leverage": true, "swap": true, "morpho": "0x8f5ae9CddB9f68de460C77730b018Ae7E04a140A", "ga1": "0xC11329d19C2275c9E759867e879ECFcEeD7e30A0"},
+  {"id": 137, "market": ["aave", "fluid"], "vault": ["fluid"], "spark": [], "leverage": true, "swap": true, "morpho": "0x1bF0c2541F820E775182832f06c0B7Fc27A25f67", "ga1": "0xB261B51938A9767406ef83bbFbaAFE16691b7047"},
+  {"id": 143, "market": ["aave", "euler"], "vault": ["euler"], "spark": [], "leverage": true, "swap": false, "morpho": "0xD5D960E8C380B724a48AC59E2DfF1b2CB4a1eAee", "ga1": "0x725AB8CAd931BCb80Fdbf10955a806765cCe00e5"},
+  {"id": 196, "market": ["aave"], "vault": [], "spark": [], "leverage": false, "swap": false, "morpho": "0xeb00C490E888286357dC5B0a35D37D9260D11Ab5", "ga1": "0x0000000000000000000000000000000000000000"},
+  {"id": 480, "market": [], "vault": [], "spark": [], "leverage": true, "swap": false, "morpho": "0xE741BC7c34758b4caE05062794E8Ae24978AF432", "ga1": "0x30fa9A3cF56931ACEea42E28D35519a97D90aA67"},
+  {"id": 988, "market": [], "vault": [], "spark": [], "leverage": true, "swap": false, "morpho": "0xa40103088A899514E3fe474cD3cc5bf811b1102e", "ga1": "0x59b1F4376a81e39c466A0A218447E4D36f39A96b"},
+  {"id": 999, "market": [], "vault": [], "spark": [], "leverage": true, "swap": false, "morpho": "0x68e37dE8d93d3496ae143F2E900490f6280C57cD", "ga1": "0xD7F48aDE56613E8605863832B7B8A1985B934aE4"},
+  {"id": 4217, "market": [], "vault": [], "spark": [], "leverage": true, "swap": false, "morpho": "0x10EE9AAC980A180dd4DcFc96C746d60B0EA88f97", "ga1": "0x3a2A86bD16629B054f7f3d87F0a7570F3881a43c"},
+  {"id": 4663, "market": ["lista"], "vault": ["lista"], "spark": [], "leverage": false, "swap": false, "morpho": "0x9D53d5E3bd5E8d4Cbfa6DB1ca238AEA02E651010", "ga1": "0x0000000000000000000000000000000000000000"},
+  {"id": 5042, "market": [], "vault": [], "spark": [], "leverage": false, "swap": false, "morpho": "0x34CD04070dD72b14E241112F6d83812Df5Af7fCD", "ga1": "0x0000000000000000000000000000000000000000"},
+  {"id": 8453, "market": ["aave", "euler", "fluid"], "vault": ["euler", "fluid"], "spark": ["0x3128a0F7f0ea68E7B7c9B00AFa7E41045828e858"], "leverage": true, "swap": true, "morpho": "0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb", "ga1": "0xb98c948CFA24072e58935BC004a8A7b376AE746A"},
+  {"id": 42161, "market": ["aave", "euler", "fluid"], "vault": ["euler", "fluid"], "spark": ["0x940098b108fB7D0a7E374f6eDED7760787464609"], "leverage": true, "swap": true, "morpho": "0x6c247b1F6182318877311737BaC0844bAa518F5e", "ga1": "0x9954aFB60BB5A222714c478ac86990F221788B88"},
+  {"id": 747474, "market": [], "vault": [], "spark": [], "leverage": true, "swap": false, "morpho": "0xD50F2DffFd62f94Ee4AEd9ca05C61d0753268aBc", "ga1": "0x916Aa175C36E845db45fF6DDB886AE437d403B61"}
+]

@@ -8,6 +8,7 @@ import {
   call, getAccount, getPublicClient, readContract, sendTransaction, simulateContract, switchChain, writeContract,
 } from 'wagmi/actions'
 import { explorerUrl } from '@/components/data/display'
+import { canRevoke, checkRegistry, knownSpender, registryFor } from './spender'
 import { approveData, checkApproval, preflight } from './preflight'
 import { batchWarning, disableAtomic, outstanding, repaymentVerifier, sendRepayment, UnverifiedBatch, type Provider } from './atomic'
 import type { Permission } from '../leverage/execution'
@@ -75,6 +76,14 @@ export function useTxFlow(chainId: number) {
       toast.error('Connect a wallet first.')
       return false
     }
+    const first = queue[0]
+    if (first?.kind === 'approve' && first.standalone) {
+      const target = { chainId, token: first.token, spender: first.spender }
+      if (!canRevoke(queryClient, target)) {
+        toast.error('Cannot verify the spender for this token on this network.')
+        return false
+      }
+    }
     // Never start a wallet flow on data that cannot be refreshed.
     if (!onlineManager.isOnline()) {
       toast.error('You are offline. Reconnect and retry.')
@@ -95,6 +104,14 @@ export function useTxFlow(chainId: number) {
       pendingGrants.delete(key)
       recoverable.delete(key)
       setRecovery(current => current.filter(a => approvalKey(a) !== key))
+    }
+    const verifySpender = async ({ token, spender }: Pick<Approval, 'token' | 'spender'>) => {
+      const target = { chainId, token, spender }
+      const registry = registryFor(queryClient, target)
+      const verified = registry
+        ? await checkRegistry(getPublicClient(config, { chainId })!, registry, target, account)
+        : knownSpender(queryClient, target)
+      if (!verified) throw Error('Cannot verify the spender for this token on this network.')
     }
     const allowanceOf = (a: Approval) => readContract(config, {
       chainId: a.chainId, account: a.account, address: a.token, abi: erc20Abi, functionName: 'allowance', args: [a.account, a.spender],
@@ -164,6 +181,7 @@ export function useTxFlow(chainId: number) {
           const result = await call(config, { chainId, account, to: step.token, data })
           checkApproval(result.data)
           await step.beforeSign?.(allowance)
+          if (step.amount === 0n) await verifySpender(approval)
           checkWallet()
           hash = await sendTransaction(config, { chainId, account, to: step.token, data })
         } else if (step.kind === 'call') {
@@ -185,6 +203,9 @@ export function useTxFlow(chainId: number) {
           }
           hash = await writeContract(config, request as Parameters<typeof writeContract>[1])
         } else if (step.kind === 'atomic' || step.kind === 'repayAll') {
+          // Atomic plans can reset and clear ERC-20 allowances inside the batch.
+          const grants = step.kind === 'repayAll' ? [step] : step.permissions.filter(p => p.kind === 'allowance')
+          await Promise.all(grants.map(verifySpender))
           checkWallet()
           const report = (hash: Hex) => update(index, { hash })
           const result = step.kind === 'atomic' ? await step.send(checkWallet, report)
@@ -326,10 +347,15 @@ export function useTxFlow(chainId: number) {
 
   const cleanup: StepState[] = running ? [] : recovery
     .filter(a => a.account === account && a.chainId === chainId)
-    .map(({ token, spender, remaining }) => ({
-      status: 'error',
-      label: `${remaining == null ? 'Approval may remain after failure.' : 'Outstanding approval (' + remaining + ' base units).'} Token ${token} → spender ${spender}`,
-      revoke: () => run([{ kind: 'approve', label: 'Clear approval', token, spender, amount: 0n, standalone: true }]),
-    }))
+    .map(approval => {
+      const { token, spender, remaining } = approval
+      const verified = canRevoke(queryClient, approval)
+      const balance = remaining == null ? 'Approval may remain after failure.' : `Outstanding approval (${remaining} base units).`
+      return {
+        status: 'error',
+        label: `${balance} Token ${token} → spender ${spender}` + (verified ? '' : ' · Cannot verify spender.'),
+        revoke: verified ? () => run([{ kind: 'approve', label: 'Clear approval', token, spender, amount: 0n, standalone: true }]) : undefined,
+      }
+    })
   return { run, steps: [...steps, ...cleanup], running, reset: () => setSteps([]) }
 }

@@ -26,10 +26,10 @@ it('falls back to default endpoints when local storage is unavailable or corrupt
   expect(readRpcUrls()).toEqual({})
 })
 
-it('enables Morpho on exactly the 15 indexed networks', async () => {
-  const { chains, hasMorpho } = await import('./chains')
+it('queries the Morpho directory on exactly the 15 indexed networks', async () => {
+  const { chains, isMorphoIndexed } = await import('./chains')
   const expected = new Set([1, 10, 130, 137, 143, 196, 480, 988, 999, 4217, 4663, 5042, 8453, 42161, 747474])
-  expect(new Set(chains.map(chain => chain.id).filter(hasMorpho))).toEqual(expected)
+  expect(new Set(chains.map(chain => chain.id).filter(isMorphoIndexed))).toEqual(expected)
 })
 
 it('configures fallback transports (custom > public > default) for Blue markets and keeps injected wallets available without a project ID', async () => {
@@ -70,5 +70,14 @@ it('refuses to encode a Bundler3 transaction where Bundler3 is not deployed', as
   for (const chainId of [5042, 4663, 196]) {
     expect(() => encodeBundlerExecutionRequest({ chainId, from: '0x2222222222222222222222222222222222222222', actions })).toThrow(/not deployed/)
     expect(() => encodeMorphoBundlerTransactionRequest({ chainId, from: '0x2222222222222222222222222222222222222222', actions })).toThrow(/not deployed/)
+  }
+})
+
+it('tries browser-tested simulation endpoints before the restrictive chain defaults', async () => {
+  const { config } = await import('./wagmi')
+  for (const [chainId, url] of [[480, 'https://480.rpc.thirdweb.com'], [196, 'https://xlayer.drpc.org']] as const) {
+    const urls = config.getClient({ chainId }).transport.transports.map(t => t.value?.url)
+    expect(urls[0]).toBe(url)
+    expect(urls).toHaveLength(2)
   }
 })

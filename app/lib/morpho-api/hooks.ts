@@ -1,4 +1,4 @@
-import { hasMorpho } from '@/lib/chains'
+import { isMorphoIndexed } from '@/lib/chains'
 import { Market, MarketParams, type MarketId } from '@morpho-org/blue-sdk'
 import { isFirstLoad } from '@/lib/query'
 import { useQueries, useQueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
@@ -42,7 +42,7 @@ export function toMarket(market: ApiMarket, state: ApiMarketState) {
  * cached query serves any chain selection (switching networks does not refetch).
  */
 export function useListedMarketsMulti(chainIds: number[]) {
-  const enabled = chainIds.some(hasMorpho)
+  const enabled = chainIds.some(isMorphoIndexed)
   const query = useQuery({
     enabled,
     queryKey: ['morpho-api', 'markets', 'all'],
@@ -51,7 +51,7 @@ export function useListedMarketsMulti(chainIds: number[]) {
   })
   const wanted = chainIds.join()
   const data = useMemo(() => {
-    const set = new Set(chainIds.filter(hasMorpho))
+    const set = new Set(chainIds.filter(isMorphoIndexed))
     return query.data?.rows.filter((m) => set.has(m.chain_id))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query.data, wanted])
@@ -167,7 +167,7 @@ export const lookupOn = <T,>(map: Map<string, T>, chainId: number, address: stri
  * other loaded, so callers can say the list is incomplete instead of silently dropping vaults.
  */
 export function useListedVaultsMulti(chainIds: number[]) {
-  const enabled = chainIds.some(hasMorpho)
+  const enabled = chainIds.some(isMorphoIndexed)
   // One request per version covers every chain; filter to the selection client-side.
   const v1 = useQuery({
     enabled,
@@ -184,7 +184,7 @@ export function useListedVaultsMulti(chainIds: number[]) {
   const wanted = chainIds.join()
   const data = useMemo(() => {
     if (!v1.data && !v2.data) return undefined
-    const set = new Set(chainIds.filter(hasMorpho))
+    const set = new Set(chainIds.filter(isMorphoIndexed))
     return [...(v1.data?.rows ?? []), ...(v2.data?.rows ?? [])].filter((v) => set.has(v.chainId))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v1.data, v2.data, wanted])
@@ -265,7 +265,7 @@ export function useCurators(enabled = true) {
 }
 
 export function useUserPositions(user: Address | undefined, scope?: number[], kind?: 'markets' | 'deposits') {
-  const enabled = !scope || scope.some(hasMorpho)
+  const enabled = !scope || scope.some(isMorphoIndexed)
   const blue = useQuery({
     queryKey: ['morpho-api', 'user-blue', user],
     queryFn: ({ signal }) => fetchUserBluePositions(user!, signal),

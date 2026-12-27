@@ -1,13 +1,14 @@
 import { toast } from 'sonner'
-import { RpcRequestError, encodeEventTopics, toHex, encodeFunctionData, erc20Abi, parseAbi, type Address } from 'viem'
+import { createPublicClient, fallback, http, RpcRequestError, encodeEventTopics, toHex, encodeFunctionData, erc20Abi, parseAbi, type Address } from 'viem'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { guardedSteps } from './guarded'
 import { useTxFlow, type TxStep } from './useTxFlow'
 
-const { wallet, actions, state } = vi.hoisted(() => ({
+const { wallet, actions, state, getQueryData } = vi.hoisted(() => ({
+  getQueryData: vi.fn(),
   wallet: { address: '0x1111111111111111111111111111111111111111', chainId: 1, connector: { id: 'test', uid: 'test', getProvider: vi.fn() } },
   actions: {
-    switchChain: vi.fn(), getCode: vi.fn(), simulateCalls: vi.fn(), call: vi.fn(), readContract: vi.fn(), sendTransaction: vi.fn(), simulateContract: vi.fn(),
+    transport: undefined as unknown, switchChain: vi.fn(), getCode: vi.fn(), simulateCalls: vi.fn(), call: vi.fn(), readContract: vi.fn(), sendTransaction: vi.fn(), simulateContract: vi.fn(),
     waitForTransactionReceipt: vi.fn(), writeContract: vi.fn(),
   },
   state: { values: [] as unknown[], index: 0 },
@@ -32,7 +33,7 @@ vi.mock('wagmi/actions', () => ({
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/data/display', () => ({ explorerUrl: () => undefined }))
 vi.mock('@tanstack/react-query', () => ({
-  onlineManager: { isOnline: () => true }, useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  onlineManager: { isOnline: () => true }, useQueryClient: () => ({ getQueryData, invalidateQueries: vi.fn() }),
 }))
 
 function render(chainId = 1) {
@@ -49,6 +50,14 @@ beforeEach(() => {
   vi.resetAllMocks()
   wallet.connector.getProvider.mockResolvedValue({ request: async () => ({}) })
   wallet.chainId = 1
+  actions.transport = undefined
+  getQueryData.mockImplementation(([protocol, key, chainId]) => {
+    if (protocol === 'aave' && key === 'markets') {
+      return { markets: [spender, token, wallet.address].map(address => ({
+        chain: { chainId }, address, supplyReserves: [token, spender].map(address => ({ underlyingToken: { address } })),
+      })) }
+    }
+  })
   state.values = []
   actions.simulateCalls.mockResolvedValue({ results: [{ status: 'success', data: '0x' }, { status: 'success' }] })
   actions.call.mockResolvedValue({ data: '0x' })
@@ -512,4 +521,80 @@ it.each([1, 100])('never revokes zero or unreadable allowances on chain %i', asy
   expect(render(chainId).steps[0]?.status).toBe('skipped')
   expect(actions.call).not.toHaveBeenCalled()
   expect(actions.sendTransaction).not.toHaveBeenCalled()
+})
+
+// Adapted from the rpcimpact replay. Pass the transport too, since copying
+// simulateCalls alone hides the individual endpoints from the flow.
+it.each([
+  [-32603, -32601, false],
+  [-32004, -32601, false],
+  [429, -32601, false],
+  [-32601, -32603, false],
+  [-32601, -32601, true],
+  [-32603, 'success', true],
+  [-32601, 'revert', false],
+] as const)('checks each RPC before approving (%s then %s)', async (first, second, expected) => {
+  const attempts: (number | string)[] = []
+  const endpoint = (url: string, response: number | string) => http(url, {
+    fetchFn: async (_, init) => {
+      const { id, method } = JSON.parse(String(init?.body))
+      expect(method).toBe('eth_simulateV1')
+      attempts.push(response)
+      const payload = typeof response === 'number'
+        ? { error: { code: response, message: 'Method not found' } }
+        : { result: [{ calls: [0, 1, 2].map(i => ({
+          status: response === 'revert' && i === 1 ? '0x0' : '0x1', returnData: '0x', gasUsed: '0x5208', logs: [],
+        })) }] }
+      return Response.json({ jsonrpc: '2.0', id, ...payload })
+    },
+  })
+  const client = createPublicClient({ transport: fallback([
+    endpoint('https://custom.example.test', first), endpoint('https://rpc.hyperliquid.xyz/evm', second),
+  ]) })
+  actions.transport = client.transport
+  actions.simulateCalls.mockImplementation(client.simulateCalls)
+  actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+  wallet.chainId = 999
+  expect(await render(999).run([approval, operation])).toBe(expected)
+  expect(attempts).toEqual([first, second])
+  expect(actions.sendTransaction).toHaveBeenCalledTimes(expected ? 1 : 0)
+  expect(actions.simulateContract).toHaveBeenCalledTimes(expected ? 1 : 0)
+  expect(actions.writeContract).toHaveBeenCalledTimes(expected ? 1 : 0)
+})
+
+it.each([1, 9745])('blocks an unlisted spender even with a positive allowance on chain %i', async chainId => {
+  wallet.chainId = chainId
+  getQueryData.mockReturnValue(undefined)
+  actions.readContract.mockResolvedValue(12n)
+  expect(await render(chainId).run([revoke])).toBe(false)
+  expect(actions.sendTransaction).not.toHaveBeenCalled()
+  expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/verify the spender/))
+})
+
+it('checks the directory again after simulation and blocks a removed spender', async () => {
+  actions.readContract.mockResolvedValue(12n)
+  actions.call.mockImplementationOnce(async () => {
+    getQueryData.mockReturnValue(undefined)
+    return { data: '0x' }
+  })
+  expect(await render().run([revoke])).toBe(false)
+  expect(actions.call).toHaveBeenCalledOnce()
+  expect(actions.sendTransaction).not.toHaveBeenCalled()
+})
+
+it('rechecks an earlier factory result before sending a standalone revoke', async () => {
+  getQueryData.mockImplementation(([key, , , , registry]) => key === 'spender-registry' && registry === 'euler' || undefined)
+  actions.readContract.mockResolvedValueOnce(12n).mockResolvedValueOnce(false)
+  expect(await render().run([revoke])).toBe(false)
+  expect(actions.readContract).toHaveBeenLastCalledWith(expect.objectContaining({ functionName: 'isProxy', args: [spender] }))
+  expect(actions.sendTransaction).not.toHaveBeenCalled()
+})
+
+it('warns about a failed custom grant without offering an unverified cleanup button', async () => {
+  getQueryData.mockReturnValue(undefined)
+  actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+  actions.writeContract.mockRejectedValueOnce(Error('Declined'))
+  expect(await render().run([approval, operation])).toBe(false)
+  expect(render().steps.some(step => step.revoke)).toBe(false)
+  expect(render().steps.at(-1)?.label).toContain('Cannot verify spender')
 })

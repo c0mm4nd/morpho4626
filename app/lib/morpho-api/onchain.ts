@@ -1,4 +1,4 @@
-import { morphoAddresses } from '@/lib/chains'
+import { isMorphoIndexed, morphoAddresses } from '@/lib/chains'
 import { Market, type MarketId } from '@morpho-org/blue-sdk'
 import { adaptiveCurveIrmAbi, blueAbi } from '@morpho-org/blue-sdk-viem'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
@@ -204,7 +204,7 @@ export function useOnchainTokensMulti(tokens: (ChainToken | undefined)[]) {
 /** Use the API logo on detail pages, keeping symbol and precision from the contract.
  * Large allocation tables fall back to the shared resolver without per-asset API requests. */
 export function useOnchainTokens(chainId: number, tokens: (Address | undefined)[]) {
-  const logos = useTokens(chainId, tokens.length <= 2 && morphoAddresses(chainId) ? tokens : [])
+  const logos = useTokens(chainId, tokens.length <= 2 && isMorphoIndexed(chainId) ? tokens : [])
   const multi = useOnchainTokensMulti(tokens.map((address) => (address ? { chainId, address } : undefined)))
   return useMemo(() => {
     const strip = (key: string) => key.slice(key.indexOf(':') + 1)

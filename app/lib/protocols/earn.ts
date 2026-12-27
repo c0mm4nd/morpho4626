@@ -173,9 +173,8 @@ const eulerEarn = z.object({
   visibility: z.object({ explorableLend: z.boolean().optional() }).optional(),
 })
 export async function loadEuler(chainId: number, signal: AbortSignal): Promise<EarnList> {
-  // The V3 Earn endpoint returns zero vaults on Unichain. EVK still provides deposits there.
   const paths = ['evk/vaults', 'earn/vaults'] as const
-  const lists = await Promise.allSettled(paths.filter((path) => path !== 'earn/vaults' || chainId !== 130).map((path) =>
+  const lists = await Promise.allSettled(paths.map((path) =>
     eulerVaultPages(chainId, path, eulerEarn, signal)))
   const vaults = lists.flatMap((r) => r.status === 'fulfilled' ? r.value.rows : [])
   const result = uniqueRows(vaults, (v) => v.address)

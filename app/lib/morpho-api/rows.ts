@@ -1,4 +1,4 @@
-import { hasMorpho } from '@/lib/chains'
+import { isMorphoIndexed } from '@/lib/chains'
 import type { Market } from '@morpho-org/blue-sdk'
 import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { useCallback, useMemo, useRef } from 'react'
@@ -93,7 +93,7 @@ export function useMarketRows(chains: number | number[]) {
   const tokens = useOnchainTokensMulti(markets?.flatMap((m) => [{ chainId: m.chain_id, address: m.loan_token }, { chainId: m.chain_id, address: m.collateral_token }]) ?? [])
   // Only loan-token prices are needed for list sizing; collateral prices are fetched on detail pages.
   const prices = useTokenPricesMulti(markets?.map((m) => ({ chainId: m.chain_id, address: m.loan_token })) ?? [])
-  const merkl = useMerklRewards(chainIds.some(hasMorpho))
+  const merkl = useMerklRewards(chainIds.some(isMorphoIndexed))
   const rows = useMemo(() => {
     const pending = new Set([...states.pendingChains, ...tokens.pendingChains])
     const loading = (api: ApiMarket) => pending.has(api.chain_id) || prices.pending.has(chainKey(api.chain_id, api.loan_token))
@@ -183,8 +183,8 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { key: s
     })
   }, [listed.data, vaultLoading, prices, totals.byKey, tokens, apyFor])
   const apys = useVaultApys(apyVaults)
-  const curators = useCurators(chainIds.some(hasMorpho))
-  const merkl = useMerklRewards(chainIds.some(hasMorpho))
+  const curators = useCurators(chainIds.some(isMorphoIndexed))
+  const merkl = useMerklRewards(chainIds.some(isMorphoIndexed))
   const rows = useMemo<VaultRow[]>(() => (listed.data ?? []).map((vault) => {
     const totalAssets = totals.byKey.get(chainKey(vault.chainId, vault.address))
     const assetToken = lookupOn(tokens, vault.chainId, vault.asset)

@@ -148,7 +148,7 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
     <RevokeAllowance chainId={chainId} flow={flow} spender={spender}
       token={state?.loan.address ?? asMeta(row.loan, row.chainId)?.address} decimals={state?.loan.decimals ?? row.loan?.decimals}
       label={`${state?.loan.symbol ?? row.loan?.symbol ?? 'Loan'} → ${spender.slice(0, 10)}`} />
-    <RevokeAllowance chainId={chainId} flow={flow} spender={euler ? col : spender}
+    <RevokeAllowance chainId={chainId} flow={flow} spender={euler ? col : spender} registry={euler ? 'euler' : undefined}
       token={state?.collateral.address ?? colAsset.data ?? asMeta(row.collateral, row.chainId)?.address}
       decimals={state?.collateral.decimals ?? row.collateral?.decimals}
       label={`${state?.collateral.symbol ?? row.collateral?.symbol ?? 'Collateral'} → ${(col ?? spender).slice(0, 10)}`} />
