@@ -118,15 +118,14 @@ export function repaymentVerifier(client: PublicClient, { checkDebt, settle }: R
 function eoaRepayment(client: PublicClient, user: Address, step: Repayment): TxStep[] {
   const { token, spender, amount, beforeSign, call, label, settle } = step
   if (!beforeSign || amount <= 0n || amount >= maxUint256) throw Error('Missing position check or finite repayment budget.')
-  const checkPosition = () => beforeSign('eoa')
   const grant = { kind: 'approve' as const, token, spender }
   return [
-    { ...grant, amount: 0n, label: 'Reset repayment allowance', fresh: true, beforeSign: checkPosition },
-    { ...grant, amount, label: 'Approve exact repayment budget', fresh: true, beforeSign: checkPosition },
+    { ...grant, amount: 0n, label: 'Reset repayment allowance', fresh: true, beforeSign },
+    { ...grant, amount, label: 'Approve exact repayment budget', fresh: true, beforeSign },
     { kind: 'call', label, call, settle,
       beforeSign: async () => {
         // Read again after simulation and the position refresh, just before the wallet prompt.
-        await checkPosition()
+        await beforeSign()
         const current = await client.readContract({ address: token, abi: erc20Abi, functionName: 'allowance',
           args: [user, spender], account: user, blockTag: 'latest' })
         if (current !== amount) throw Error('Repayment allowance changed. Review the approval before retrying.')

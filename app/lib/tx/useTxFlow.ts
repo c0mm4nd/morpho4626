@@ -23,7 +23,7 @@ export type ContractCall = {
 export type TxStep =
   | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; fresh?: boolean; standalone?: boolean; recoverReused?: boolean; beforeSign?: (current?: bigint) => Promise<void> }
   | { kind: 'call'; label: string; call: ContractCall; settle?: Settlement; verify?: (receipt: TransactionReceipt) => Promise<string>; expectedResult?: bigint; maximumResult?: bigint; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
-  | { kind: 'repayAll'; label: string; token: Address; spender: Address; amount: bigint; call: ContractCall; settle?: Settlement; beforeSign?: (mode?: 'eoa') => Promise<void>; checkDebt?: (client: PublicClient, block: bigint) => Promise<void> }
+  | { kind: 'repayAll'; label: string; token: Address; spender: Address; amount: bigint; call: ContractCall; settle?: Settlement; beforeSign?: () => Promise<void>; checkDebt?: (client: PublicClient, block: bigint) => Promise<void> }
   | { kind: 'atomic'; permissions: Permission[]; label: string; send: (checkWallet: () => void, report: (hash: Hex) => void) => Promise<Hex>; verify: (receipt: TransactionReceipt) => Promise<string> }
   | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint; beforeSign?: () => Promise<void> }
   /** Runs arbitrary async work (e.g. typed-data signatures) and may return extra steps to append. */

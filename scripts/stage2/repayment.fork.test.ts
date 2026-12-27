@@ -30,8 +30,9 @@ const evk = '0x797dd80692c3b2dadabce8e30c07fde5307d48a9'
 const collateral = '0xD8b27CF359b7D15710a5BE299AF6e7Bf904984C2'
 const gas = { gas: 10000000n, maxFeePerGas: 50000000000n, maxPriorityFeePerGas: 1000000000n }
 
-it.skipIf(process.env.OSAKA_REPAY !== '1').each(['aave', 'spark', 'lista', 'euler', 'fluid', 'morpho'] as const)(
-  'settles %s Max from an EOA and reverts the signed payment above budget', async protocol => {
+it.skipIf(process.env.OSAKA_REPAY !== '1').each(['aave', 'spark', 'lista', 'euler', 'eulerDust', 'fluid', 'morpho'] as const)(
+  'settles %s Max from an EOA and reverts the signed payment above budget', async scenario => {
+    const protocol = scenario === 'eulerDust' ? 'euler' : scenario
     const transport = http('http://127.0.0.1:19963', { retryCount: 0, timeout: 180000 })
     const client = createPublicClient({ chain: mainnet, transport, cacheTime: 0 })
     const rpc = (method: string, ...params: unknown[]) => client.transport.request({ method, params })
@@ -73,7 +74,7 @@ it.skipIf(process.env.OSAKA_REPAY !== '1').each(['aave', 'spark', 'lista', 'eule
     }
     const pool = protocol === 'aave' || protocol === 'spark'
     const byShares = protocol === 'lista' || protocol === 'morpho'
-    const amount = byShares ? 5n * 10n ** 16n : 40000000n
+    const amount = byShares ? 5n * 10n ** 16n : scenario === 'eulerDust' ? 2000n : 40000000n
     const market = protocol === 'lista' ? lista : protocol === 'fluid' ? fluid : evk
     const row = { chainId: 1, protocol, key: [protocol, 1, market].join(':'),
       fluid: protocol === 'fluid' ? { type: '1', id: '14', address: fluid } : undefined } as LendingRow
@@ -135,6 +136,14 @@ it.skipIf(process.env.OSAKA_REPAY !== '1').each(['aave', 'spark', 'lista', 'eule
       const { token, spender, amount: cap } = step
       const allowance = () => client.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [user, spender] })
       const approve = (amount: bigint) => send(token, encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, amount] }))
+      if (pool) await branch(async () => {
+        // Leave enough to repay but one unit less than the original approval.
+        const amount = await balance(token) - cap + 1n
+        await send(token, encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [weth, amount] }))
+        const [task] = guardedSteps(preview, async () => (await read()).quote(input, preview))
+        if (task.kind !== 'task') throw Error('Missing initial refresh')
+        await expect(task.run()).rejects.toThrow(/budget changed/)
+      })
       if (byShares) await branch(async () => {
         await next()
         await mined(await wallet.sendTransaction({ to: user, data: batchData([]), ...gas,
@@ -200,7 +209,7 @@ it.skipIf(process.env.OSAKA_REPAY !== '1').each(['aave', 'spark', 'lista', 'eule
           time += (protocol === 'lista' ? 10n : 90n) * 86400n
           await rpc('evm_mine', Number(time))
         } else {
-          await setup('borrow', 1000000n)
+          await setup('borrow', scenario === 'eulerDust' ? 1000n : 1000000n)
           await expect(pay.beforeSign!()).rejects.toThrow()
         }
         const before = await balance(token)
