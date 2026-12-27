@@ -1,4 +1,5 @@
 import { createPublicClient, type FallbackTransport, encodeFunctionData, erc20Abi, hexToBigInt, type Address, type Hex, type PublicClient } from 'viem'
+import { rpcTimeout } from '../rpcTransport'
 import type { TxStep } from './useTxFlow'
 
 type Approval = Extract<TxStep, { kind: 'approve' }>
@@ -51,18 +52,25 @@ export async function simulateFresh(client: PublicClient, account: Address, call
   const maxAge = Math.max(10_000, 3 * interval)
   // viem's fallback throws only the last error. Use its individual transports
   // (configured with zero retries) so a later -32601 cannot mask an outage.
-  const clients = client.transport?.type === 'fallback'
-    ? (client.transport as PublicClient<FallbackTransport>['transport']).transports.map(endpoint =>
-      createPublicClient({ chain: client.chain, transport: () => endpoint }))
-    : [client]
+  const endpoints = client.transport?.type === 'fallback'
+    ? (client.transport as PublicClient<FallbackTransport>['transport']).transports
+    : [undefined]
   const errors: unknown[] = []
   let latest = 0n
-  for (const node of clients) {
+  for (const endpoint of endpoints) {
+    const node = endpoint ? createPublicClient({ chain: client.chain, transport: () => endpoint }) : client
     // Follow the read transport's priority. Retain the highest fresh head
     // even when that endpoint cannot simulate, without another round trip.
+    // HTTP timeouts can end at the response headers. Bound stalled bodies too,
+    // keeping a completed head even when only the simulation times out.
+    let timer: ReturnType<typeof setTimeout>
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('RPC preflight timed out.')), rpcTimeout)
+    })
     const [head, simulation] = await Promise.allSettled([
-      node.getBlock({ blockTag: 'latest' }), node.simulateCalls({ account, calls }),
-    ])
+      Promise.race([node.getBlock({ blockTag: 'latest' }), deadline]),
+      Promise.race([node.simulateCalls({ account, calls }), deadline]),
+    ]).finally(() => clearTimeout(timer))
     if (head.status === 'rejected' || typeof head.value.number !== 'bigint' || typeof head.value.timestamp !== 'bigint' ||
         Math.abs(Date.now() - Number(head.value.timestamp) * 1000) > maxAge) {
       errors.push(new Error('Missing or stale RPC head.'))

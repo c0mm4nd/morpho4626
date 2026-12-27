@@ -42,7 +42,7 @@ function RpcSettings() {
     <Card className="gap-3 py-4">
       <CardHeader className="px-4">
         <CardTitle className="text-sm">Network RPCs</CardTitle>
-        <CardDescription className="text-xs">Tried first, then a public CORS-enabled endpoint, then the chain default. Stored in this browser.</CardDescription>
+        <CardDescription className="text-xs">Your RPC is tried first, followed by the public endpoints in the order shown. Overrides are stored in this browser.</CardDescription>
       </CardHeader>
       <CardContent className="px-4">
         <Form {...form}>
@@ -53,13 +53,16 @@ function RpcSettings() {
                 control={form.control}
                 name={`urls.chain-${chain.id}`}
                 render={({ field }) => (
-                  <FormItem className="grid-cols-[7rem_1fr] items-center gap-x-3 gap-y-1">
+                  <FormItem className="grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1">
                     <FormLabel className="text-xs">{chain.name}</FormLabel>
                     <FormControl>
-                      <Input {...field} value={field.value ?? ''} placeholder={publicRpcUrls[chain.id] ?? chain.rpcUrls.default.http[0]}
+                      <Input {...field} value={field.value ?? ''} placeholder="Custom RPC (optional)"
                         className="h-8 font-mono md:text-xs" autoComplete="off" spellCheck={false} />
                     </FormControl>
                     <FormMessage className="col-start-2" />
+                    <ol className="col-start-2 min-w-0 list-inside list-decimal font-mono text-[11px] text-muted-foreground">
+                      {publicRpcUrls[chain.id].map(url => <li key={url} className="break-all">{url}</li>)}
+                    </ol>
                   </FormItem>
                 )}
               />
