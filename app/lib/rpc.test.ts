@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createPublicClient, toHex, zeroAddress } from 'viem'
 import { rpcTransport, publicRpcUrls } from './rpcTransport'
 import { simulateFresh, preflightTimeout } from './tx/preflight'
-import { readRpcUrls, saveRpcUrls } from './rpc'
+import { readRpcSettings, readRpcUrls, saveRpcUrls } from './rpc'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -29,7 +29,30 @@ it('persists trimmed HTTPS endpoints, clears blank overrides and rejects invalid
   stored = JSON.stringify({ ...local, 'chain-1': 'http://rpc.test' })
   expect(readRpcUrls()).toEqual({ 'chain-10': local['chain-10'] })
   saveRpcUrls({ urls: { 'chain-1': '' } })
-  expect(readRpcUrls()).toEqual({})
+  expect(readRpcSettings()).toEqual({ active: {}, disabled: {} })
+})
+
+it('keeps legacy HTTP overrides editable but inactive until explicitly changed or cleared', () => {
+  const old = 'http://old.example.test'
+  let stored = JSON.stringify({ 'chain-1': old, 'chain-10': 'https://keep.example.test' })
+  vi.stubGlobal('localStorage', {
+    getItem: () => stored,
+    setItem: (_key: string, value: string) => { stored = value },
+  })
+  const { active, disabled } = readRpcSettings()
+  expect(active).toEqual({ 'chain-10': 'https://keep.example.test' })
+  expect(disabled).toEqual({ 'chain-1': old })
+  saveRpcUrls({ urls: { ...active, ...disabled } })
+  expect(readRpcSettings()).toEqual({ active, disabled })
+  saveRpcUrls({ urls: { 'chain-10': 'https://updated.example.test' } })
+  expect(readRpcSettings().disabled).toEqual(disabled)
+  expect(readRpcUrls()).toEqual({ 'chain-10': 'https://updated.example.test' })
+  expect(() => saveRpcUrls({ urls: { 'chain-10': old } })).toThrow()
+  expect(() => saveRpcUrls({ urls: { 'chain-1': old + '/new' } })).toThrow()
+  saveRpcUrls({ urls: { ...active, 'chain-1': 'https://old.example.test' } })
+  expect(readRpcUrls()['chain-1']).toBe('https://old.example.test')
+  expect(readRpcSettings().disabled).toEqual({})
+  expect(() => saveRpcUrls({ urls: { 'chain-1': old } })).toThrow()
 })
 
 it('falls back to default endpoints when local storage is unavailable or corrupted', () => {
@@ -53,7 +76,8 @@ it('documents a source for every public endpoint in the configured order', () =>
     expect(Array.from(links ?? [], match => match[1]), chain).toEqual(urls)
   }
   expect(publicRpcUrls[56][0]).toBe('https://bsc-rpc.publicnode.com')
-  expect(publicRpcUrls[1088].at(-1)).toBe('https://andromeda.metis.io/?owner=1088')
+  expect(publicRpcUrls[1088][1]).toBe('https://andromeda.metis.io/?owner=1088')
+  expect(publicRpcUrls[196][1]).toBe('https://rpc.nodeflare.app/xlayer/public')
   expect(publicRpcUrls[9745].at(-1)).toBe('https://rpc.plasma.to')
 })
 
@@ -68,6 +92,7 @@ it('configures ordered public providers per chain after any custom RPC and keeps
     if (hasMorpho(chain.id)) expect(morphoAddresses(chain.id)?.morpho).toMatch(/^0x[0-9a-fA-F]{40}$/)
     else expect(morphoAddresses(chain.id)).toBeUndefined()
     const endpoints = publicRpcUrls[chain.id]
+    expect(endpoints.slice(0, -1).some(url => url.includes('.drpc.org'))).toBe(false)
     expect(endpoints.length).toBeGreaterThanOrEqual(2)
     expect(endpoints.length).toBeLessThanOrEqual(3)
     expect(new Set(endpoints.map(url => new URL(url).hostname)).size).toBe(endpoints.length)
@@ -79,7 +104,7 @@ it('configures ordered public providers per chain after any custom RPC and keeps
     const urls = client.transport.transports.map((t) => t.value?.url)
     expect(urls).toEqual(chain.id === 1 ? ['https://rpc.example.test', ...endpoints] : endpoints)
     expect(client.transport.retryCount).toBe(0)
-    const budgets = urls.length === 4 ? [4000, 6000, 8000, 10000] : urls.length === 3 ? [4000, 6000, 10000] : [4000, 10000]
+    const budgets = urls.length === 4 ? [9000, 9500, 9500, 10000] : urls.length === 3 ? [9000, 9500, 10000] : [9000, 10000]
     expect(client.transport.transports.map(t => t.config.timeout)).toEqual(budgets)
     for (const { config } of client.transport.transports) {
       expect(config.retryCount).toBe(0)
@@ -111,6 +136,15 @@ it('promotes a custom RPC once even with a trailing slash', () => {
   const [a, b, c] = publicRpcUrls[1]
   const client = createPublicClient({ transport: rpcTransport(1, b + '/') })
   expect(client.transport.transports.map(t => t.value?.url)).toEqual([b + '/', a, c])
+})
+
+it('keeps dRPC last even when entered as a custom URL and excludes MegaETH simulation', () => {
+  for (const url of ['https://eth.drpc.org/', 'https://eth.drpc.org/custom']) {
+    const client = createPublicClient({ transport: rpcTransport(1, url) })
+    expect(client.transport.transports.map(t => t.value?.url)).toEqual([...publicRpcUrls[1].slice(0, 2), url])
+  }
+  const mega = createPublicClient({ transport: rpcTransport(4326) })
+  expect(mega.transport.transports.at(-1)?.config.methods?.exclude).toContain('eth_simulateV1')
 })
 
 it('splits batches at the provider limit and retries only on the next endpoint', async () => {
@@ -169,9 +203,10 @@ it('bounds the full preflight when every response body stalls, including a custo
   const client = createPublicClient({ transport: rpcTransport(1, 'https://custom.test') })
   const result = simulateFresh(client, zeroAddress, [{ to: zeroAddress, data: '0x' }])
   const failed = expect(result).rejects.toThrow('Preflight failed')
-  await vi.advanceTimersByTimeAsync(4 * preflightTimeout)
-  await failed
+  await vi.advanceTimersByTimeAsync(preflightTimeout - 1)
   expect(visited.size).toBe(4)
+  await vi.advanceTimersByTimeAsync(1)
+  await failed
   // The independent transport deadline cleans up streams still in flight.
   await vi.advanceTimersByTimeAsync(10_000)
   expect(vi.getTimerCount()).toBe(0)
@@ -195,6 +230,21 @@ it('reaches a second public provider on every chain without polling or retrying 
   }
 })
 
+it('keeps concurrent BNB reads separate on PublicNode', async () => {
+  const fetch = vi.fn(async (_: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    expect(Array.isArray(body)).toBe(false)
+    return Response.json({ id: body.id, jsonrpc: '2.0', result: '0x38' })
+  })
+  vi.stubGlobal('fetch', fetch)
+  const client = createPublicClient({ transport: rpcTransport(56) })
+  const calls = Array.from({ length: 5 }, (_, i) => client.request({
+    method: 'eth_call', params: [{ to: zeroAddress, data: toHex(i) }, 'latest'],
+  }))
+  expect(await Promise.all(calls)).toEqual(Array(5).fill('0x38'))
+  expect(fetch).toHaveBeenCalledTimes(5)
+})
+
 it('sends single requests to custom RPCs and SwiftNodes', async () => {
   const custom = 'https://custom.test/'
   const singles: string[] = []
@@ -213,8 +263,8 @@ it('sends single requests to custom RPCs and SwiftNodes', async () => {
 })
 
 it.each([
-  [undefined, 20_000],
-  ['https://custom.test', 28_000],
+  [undefined, 28_500],
+  ['https://custom.test', 38_000],
 ] as const)('bounds stalled response bodies across the full read with custom %s', async (custom, budget) => {
   vi.useFakeTimers()
   const signals: AbortSignal[] = []
@@ -233,25 +283,61 @@ it.each([
   expect(vi.getTimerCount()).toBe(0)
 })
 
-it('accepts a 4.65 s response body from the second endpoint', async () => {
+it.each([[1, 7800], [2, 4650]])('accepts a slow response body from endpoint %i after %i ms', async (index, delay) => {
   vi.useFakeTimers()
   const visited: string[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     visited.push(url)
-    if (visited.length === 1) throw Error('blocked')
+    if (visited.length < index) throw Error('blocked')
     const [{ id }] = JSON.parse(String(init.body))
     return new Response(new ReadableStream({
       start(controller) {
         setTimeout(() => {
           controller.enqueue(new TextEncoder().encode(JSON.stringify([{ id, result: '0x1' }])))
           controller.close()
-        }, 4650)
+        }, delay)
       },
     }))
   })
   const client = createPublicClient({ transport: rpcTransport(1) })
   const result = client.getChainId()
-  await vi.advanceTimersByTimeAsync(4700)
+  await vi.advanceTimersByTimeAsync(delay + 100)
   expect(await result).toBe(1)
-  expect(visited).toHaveLength(2)
+  expect(visited).toHaveLength(index)
+})
+
+it.each([
+  [1, 4650], [1, 7800], [3, 7800], [1, 12_000],
+])('waits for the sole simulator at position %i for %i ms or fails closed on timeout', async (position, delay) => {
+  vi.useFakeTimers()
+  const progress = vi.fn()
+  const visited: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    visited.push(url)
+    const supported = visited.length === position
+    const timestamp = toHex(Math.floor(Date.now() / 1000))
+    if (supported) await new Promise(resolve => setTimeout(resolve, delay))
+    return Response.json(JSON.parse(String(init.body)).map(({ id, method }: { id: number; method: string }) => {
+      const response = method === 'eth_getBlockByNumber'
+        ? { result: { number: '0x64', timestamp } }
+        : supported
+          ? { result: [{ number: '0x65', calls: [1, 7, 0].map(n => ({ status: '0x1', returnData: toHex(n), logs: [], gasUsed: '0x0' })) }] }
+          : { error: { code: -32601, message: 'Method not found' } }
+      return { jsonrpc: '2.0', id, ...response }
+    }))
+  })
+  const client = createPublicClient({ transport: rpcTransport(1) })
+  const result = simulateFresh(client, zeroAddress, Array(2).fill({ to: zeroAddress, data: '0x' }), progress)
+  const timedOut = delay > 9000
+  const check = timedOut ? expect(result).rejects.toThrow('Preflight failed') : expect(result).resolves.toMatchObject({
+    results: [{ status: 'success', data: '0x1' }, { status: 'success', data: '0x7' }],
+  })
+  await vi.advanceTimersByTimeAsync(delay + 100)
+  await check
+  expect(visited).toHaveLength(timedOut ? 3 : position)
+  const events = progress.mock.calls.map(([event]) => event)
+  if (delay < 5000) expect(events).toEqual([])
+  else if (timedOut) expect(events).toEqual(['slow', 'switching', 'done'])
+  else expect(events).toEqual(position === 1 ? ['slow', 'done'] : ['switching', 'slow', 'done'])
+  expect(vi.getTimerCount()).toBe(0)
 })

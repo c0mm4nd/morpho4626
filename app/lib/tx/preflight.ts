@@ -1,7 +1,9 @@
 import { createPublicClient, type FallbackTransport, encodeFunctionData, erc20Abi, hexToBigInt, type Address, type Hex, type PublicClient } from 'viem'
+import { rpcTimeout } from '../rpcTransport'
 import type { TxStep } from './useTxFlow'
 
-export const preflightTimeout = 4_000
+export const preflightTimeout = 25_000
+export type PreflightProgress = (state: 'switching' | 'slow' | 'done') => void
 
 type Approval = Extract<TxStep, { kind: 'approve' }>
 
@@ -45,15 +47,20 @@ const blockTimes: Record<number, number> = {
 }
 
 export async function simulateFresh(client: PublicClient, account: Address, calls: { to: Address; data: Hex; value?: bigint }[],
-  onSwitch?: (switching: boolean) => void) {
-  let switching = false
+  onProgress?: PreflightProgress) {
+  let notified = false
+  const slow = setTimeout(() => {
+    notified = true
+    onProgress?.('slow')
+  }, 5_000)
   try {
     return await checkEndpoints(client, account, calls, () => {
-      switching = true
-      onSwitch?.(true)
+      notified = true
+      onProgress?.('switching')
     })
   } finally {
-    if (switching) onSwitch?.(false)
+    clearTimeout(slow)
+    if (notified) onProgress?.('done')
   }
 }
 
@@ -72,7 +79,17 @@ async function checkEndpoints(client: PublicClient, account: Address, calls: { t
     : [undefined]
   const errors: unknown[] = []
   let latest = 0n
-  for (const endpoint of endpoints) {
+  const end = performance.now() + preflightTimeout
+  for (const [index, endpoint] of endpoints.entries()) {
+    // Reserve a chance for the last provider even with a custom RPC and
+    // three stalled predecessors. Fast failures leave the full next tier.
+    const remaining = end - performance.now()
+    if (remaining <= 0) {
+      errors.push(new Error('RPC preflight timed out.'))
+      break
+    }
+    const reserve = 3_000 * (endpoints.length - index - 1)
+    const timeout = Math.min(rpcTimeout(index, endpoints.length), Math.max(1, remaining - reserve))
     if (errors.length === 1) onFirstSwitch()
     const node = endpoint ? createPublicClient({ chain: client.chain, transport: () => endpoint }) : client
     // Follow the read transport's priority. Retain the highest fresh head
@@ -81,7 +98,7 @@ async function checkEndpoints(client: PublicClient, account: Address, calls: { t
     // keeping a completed head even when only the simulation times out.
     let timer: ReturnType<typeof setTimeout>
     const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('RPC preflight timed out.')), preflightTimeout)
+      timer = setTimeout(() => reject(new Error('RPC preflight timed out.')), timeout)
     })
     const [head, simulation] = await Promise.allSettled([
       Promise.race([node.getBlock({ blockTag: 'latest' }), deadline]),
@@ -119,11 +136,11 @@ async function checkEndpoints(client: PublicClient, account: Address, calls: { t
 // eth_simulateV1 runs consecutive calls against one ephemeral state, so the
 // transfer sees the approval without guessing an ERC-20's storage layout.
 export async function preflight(client: PublicClient, account: Address, approval: Approval,
-  next: Extract<TxStep, { kind: 'call' | 'raw' }>, onSwitch?: (switching: boolean) => void) {
+  next: Extract<TxStep, { kind: 'call' | 'raw' }>, onProgress?: PreflightProgress) {
   const operation = next.kind === 'call'
     ? { to: next.call.address, data: encodeFunctionData(next.call), value: next.call.value }
     : { to: next.to, data: next.data, value: next.value }
-  const simulation = await simulateFresh(client, account, [{ to: approval.token, data: approveData(approval) }, operation], onSwitch)
+  const simulation = await simulateFresh(client, account, [{ to: approval.token, data: approveData(approval) }, operation], onProgress)
   // Only unanimous -32601 permits relying on the ordinary post-approval simulation.
   if (!simulation) return
   // A completed simulation is authoritative, including an on-chain revert.

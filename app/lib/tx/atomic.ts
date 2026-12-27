@@ -1,6 +1,6 @@
 import { encodeFunctionData, erc20Abi, isHash, maxUint256, toHex, type Address, type Hex, type PublicClient } from 'viem'
 import { permissionRead, withPermission } from '../leverage/permissions'
-import { checkApproval, simulateFresh } from './preflight'
+import { checkApproval, simulateFresh, type PreflightProgress } from './preflight'
 import type { ContractCall, TxStep } from './useTxFlow'
 
 const providers = new WeakSet<object>()
@@ -137,7 +137,7 @@ function eoaRepayment(client: PublicClient, user: Address, step: Repayment): TxS
 }
 
 export async function sendRepayment(client: PublicClient, provider: Provider, walletId: string, user: Address, chainId: number,
-  step: Repayment, checkWallet: () => void, report: (hash: Hex) => void, onSwitch?: (switching: boolean) => void) {
+  step: Repayment, checkWallet: () => void, report: (hash: Hex) => void, onProgress?: PreflightProgress) {
   if (!await atomicWallet(provider, user, chainId, walletId)) {
     if (await client.getCode({ address: user })) throw Error('Contract wallets need atomic calls for Max repayment.')
     return eoaRepayment(client, user, step)
@@ -149,7 +149,7 @@ export async function sendRepayment(client: PublicClient, provider: Provider, wa
   const simulation = await simulateFresh(client, user, [
     ...request.params[0].calls.map(({ to, data }) => ({ to, data })),
     { to: grant.token, data: encodeFunctionData(read) },
-  ], onSwitch)
+  ], onProgress)
   if (!simulation) throw Error('Atomic repayment requires eth_simulateV1.')
   const { results } = simulation
   if (results.length !== calls.length + 1 || results.some(r => r.status !== 'success') || BigInt(results.at(-1)!.data!) !== 0n) {

@@ -60,23 +60,23 @@ BNB Smart Chain 的 Morpho 直达入口沿用 `96a5b2f`。目录查询限于 15 
 
 | 网络和链 ID | 首选及依据 | 第二项及依据 | 第三项及依据 |
 |---|---|---|---|
-| Ethereum 1 | [`https://ethereum-rpc.publicnode.com`](https://ethereum.publicnode.com/) | [`https://eth.drpc.org`](https://drpc.org/chainlist) | [`https://rpc-eth.blockmachine.io`](https://blockmachine.io/docs/ethereum-rpc) |
+| Ethereum 1 | [`https://ethereum-rpc.publicnode.com`](https://ethereum.publicnode.com/) | [`https://rpc-eth.blockmachine.io`](https://blockmachine.io/docs/ethereum-rpc) | [`https://eth.drpc.org`](https://drpc.org/chainlist) |
 | OP Mainnet 10 | [`https://mainnet.optimism.io`](https://docs.optimism.io/op-mainnet/network-information/connecting-to-op) | [`https://optimism-rpc.publicnode.com`](https://optimism.publicnode.com/) | [`https://rpc-optimism.blockmachine.io`](https://blockmachine.io/docs/optimism-rpc) |
 | BNB Smart Chain 56 | [`https://bsc-rpc.publicnode.com`](https://bsc.publicnode.com/) | [`https://bsc-dataseed.bnbchain.org`](https://docs.bnbchain.org/bnb-smart-chain/developers/json_rpc/json-rpc-endpoint/) | [`https://rpc-bsc.blockmachine.io`](https://blockmachine.io/docs/bnb-chain-rpc) |
 | Gnosis 100 | [`https://rpc.gnosischain.com`](https://docs.gnosischain.com/tools/wallets/metamask/) | [`https://gnosis-rpc.publicnode.com`](https://gnosis.publicnode.com/) | [`https://gnosis.drpc.org`](https://drpc.org/chainlist) |
-| Unichain 130 | [`https://unichain-rpc.publicnode.com`](https://unichain.publicnode.com/) | [`https://unichain.drpc.org`](https://drpc.org/chainlist) | [`https://mainnet.unichain.org`](https://docs.unichain.org/docs/technical-information/network-information) |
+| Unichain 130 | [`https://unichain-rpc.publicnode.com`](https://unichain.publicnode.com/) | [`https://mainnet.unichain.org`](https://docs.unichain.org/docs/technical-information/network-information) | [`https://unichain.drpc.org`](https://drpc.org/chainlist) |
 | Polygon 137 | [`https://polygon-bor-rpc.publicnode.com`](https://polygon.publicnode.com/) | [`https://rpc-polygon.blockmachine.io`](https://blockmachine.io/docs/polygon-rpc) | [`https://public.1rpc.io/matic`](https://www.1rpc.io/ecosystem/polygon) |
 | Monad 143 | [`https://rpc3.monad.xyz`](https://docs.monad.xyz/developer-essentials/network-information) | [`https://rpc2.monad.xyz`](https://docs.monad.xyz/developer-essentials/network-information) | [`https://rpc.monad.xyz`](https://docs.monad.xyz/developer-essentials/network-information) |
 | Sonic 146 | [`https://rpc.soniclabs.com`](https://docs.soniclabs.com/sonic/build-on-sonic/getting-started) | [`https://sonic-rpc.publicnode.com`](https://sonic.publicnode.com/) | [`https://sonic-json-rpc.stakely.io`](https://docs.stakely.io/public-nodes/public-endpoints) |
-| X Layer 196 | [`https://rpc.xlayer.tech`](https://web3.okx.com/onchainos/dev-docs/xlayer/developer/rpc-endpoints/rpc-endpoints) | [`https://xlayer.drpc.org`](https://drpc.org/chainlist) | [`https://rpc.nodeflare.app/xlayer/public`](https://nodeflare.app/chains/xlayer) |
+| X Layer 196 | [`https://rpc.xlayer.tech`](https://web3.okx.com/onchainos/dev-docs/xlayer/developer/rpc-endpoints/rpc-endpoints) | [`https://rpc.nodeflare.app/xlayer/public`](https://nodeflare.app/chains/xlayer) | [`https://xlayer.drpc.org`](https://drpc.org/chainlist) |
 | ZKsync Era 324 | [`https://mainnet.era.zksync.io`](https://docs.zksync.io/zksync-network/zksync-era/network-details) | [`https://public.1rpc.io/zksync2-era`](https://www.1rpc.io/ecosystem/zksync) | [`https://zksync.drpc.org`](https://drpc.org/chainlist) |
 | World Chain 480 | [`https://worldchain-mainnet.g.alchemy.com/public`](https://docs.world.org/world-chain/quick-start/info) | [`https://rpc.swiftnodes.io/rpc/worldchain`](https://swiftnodes.io/public-rpc/world-chain) | — |
 | Stable 988 | [`https://rpc.stable.xyz`](https://www.stable.xyz/docs/en/reference/mainnet-information) | [`https://stable-evm-rpc.publicnode.com`](https://stable.publicnode.com/) | — |
-| HyperEVM 999 | [`https://hyperliquid-rpc.publicnode.com`](https://hyperliquid.publicnode.com/) | [`https://hyperliquid.drpc.org`](https://drpc.org/chainlist) | [`https://rpc.hyperliquid.xyz/evm`](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm) |
-| Metis 1088 | [`https://metis-rpc.publicnode.com`](https://metis.publicnode.com/) | [`https://metis.drpc.org`](https://drpc.org/chainlist) | [`https://andromeda.metis.io/?owner=1088`](https://docs.metis.io/andromeda/dapp/infra/rpcs) |
-| Soneium 1868 | [`https://soneium-rpc.publicnode.com`](https://soneium.publicnode.com/) | [`https://soneium.drpc.org`](https://drpc.org/chainlist) | [`https://rpc.soneium.org`](https://docs.soneium.org/docs/builders/overview) |
-| Tempo 4217 | [`https://tempo-rpc.publicnode.com`](https://tempo.publicnode.com/) | [`https://tempo-mainnet.drpc.org`](https://drpc.org/chainlist) | [`https://rpc.tempo.xyz`](https://tempo.com/docs/get-started/connect-to-tempo) |
-| MegaETH 4326 | [`https://mainnet.megaeth.com/rpc`](https://docs.megaeth.com/user-guide/connect) | [`https://megaeth.drpc.org`](https://drpc.org/chainlist) | — |
+| HyperEVM 999 | [`https://hyperliquid-rpc.publicnode.com`](https://hyperliquid.publicnode.com/) | [`https://rpc.hyperliquid.xyz/evm`](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm) | [`https://hyperliquid.drpc.org`](https://drpc.org/chainlist) |
+| Metis 1088 | [`https://metis-rpc.publicnode.com`](https://metis.publicnode.com/) | [`https://andromeda.metis.io/?owner=1088`](https://docs.metis.io/andromeda/dapp/infra/rpcs) | [`https://metis.drpc.org`](https://drpc.org/chainlist) |
+| Soneium 1868 | [`https://soneium-rpc.publicnode.com`](https://soneium.publicnode.com/) | [`https://rpc.soneium.org`](https://docs.soneium.org/docs/builders/overview) | [`https://soneium.drpc.org`](https://drpc.org/chainlist) |
+| Tempo 4217 | [`https://tempo-rpc.publicnode.com`](https://tempo.publicnode.com/) | [`https://rpc.tempo.xyz`](https://tempo.com/docs/get-started/connect-to-tempo) | [`https://tempo-mainnet.drpc.org`](https://drpc.org/chainlist) |
+| MegaETH 4326 | [`https://mainnet.megaeth.com/rpc`](https://docs.megaeth.com/user-guide/connect) | — | [`https://megaeth.drpc.org`](https://drpc.org/chainlist) |
 | Robinhood Chain 4663 | [`https://robinhood-rpc.publicnode.com`](https://robinhood.publicnode.com/) | [`https://rpc-robinhood.blockmachine.io`](https://blockmachine.io/docs/robinhood-rpc) | [`https://robinhood.drpc.org`](https://drpc.org/chainlist) |
 | Mantle 5000 | [`https://rpc.mantle.xyz`](https://docs.mantle.xyz/network/for-users/how-to-guides/connecting-wallet-to-mantle-network) | [`https://mantle-rpc.publicnode.com`](https://mantle.publicnode.com/) | [`https://rpc-mantle.blockmachine.io`](https://blockmachine.io/docs/mantle-rpc) |
 | Arc 5042 | [`https://arc-rpc.publicnode.com`](https://arc.publicnode.com/) | [`https://rpc-arc.blockmachine.io`](https://blockmachine.io/docs/arc-rpc) | [`https://rpc.mainnet.arc.io`](https://docs.arc.io/arc/references/connect-to-arc) |
@@ -88,11 +88,11 @@ BNB Smart Chain 的 Morpho 直达入口沿用 `96a5b2f`。目录查询限于 15 
 | Ink 57073 | [`https://rpc-gel.inkonchain.com`](https://docs.inkonchain.com/general/network-information) | [`https://ink-rpc.publicnode.com`](https://ink.publicnode.com/) | [`https://rpc-qnd.inkonchain.com`](https://docs.inkonchain.com/general/network-information) |
 | Linea 59144 | [`https://linea-rpc.publicnode.com`](https://linea.publicnode.com/) | [`https://rpc.linea.build`](https://docs.linea.build/network/build/connect) | [`https://linea.drpc.org`](https://drpc.org/chainlist) |
 | Scroll 534352 | [`https://rpc.scroll.io`](https://docs.scroll.io/en/developers/) | [`https://scroll-rpc.publicnode.com`](https://scroll.publicnode.com/) | [`https://scroll.drpc.org`](https://drpc.org/chainlist) |
-| Katana 747474 | [`https://rpc.katana.network`](https://docs.katana.network/katana/technical-reference/network-information/) | [`https://katana.drpc.org`](https://drpc.org/chainlist) | [`https://rpc.katanarpc.com`](https://docs.katana.network/katana/technical-reference/network-information/) |
+| Katana 747474 | [`https://rpc.katana.network`](https://docs.katana.network/katana/technical-reference/network-information/) | [`https://rpc.katanarpc.com`](https://docs.katana.network/katana/technical-reference/network-information/) | [`https://katana.drpc.org`](https://drpc.org/chainlist) |
 
 ### 提供方覆盖与选择
 
-共 83 个地址。25 条链各有三项，4 条链各有两项。按对外服务名统计覆盖链数，同一链两个官方域名只计一条链。Ink、Katana 各有两个链方列出的入口，均用另一家服务隔开。Monad 按[官方表](https://docs.monad.xyz/developer-essentials/network-information)标注的运营方计数。未核定聚合服务的实际后端或不同域名间的故障隔离。
+共 83 个地址。25 条链各有三项，4 条链各有两项。按对外服务名统计覆盖链数，同一链两个官方域名只计一条链。Ink、Katana 各有两个链方列出的入口。Katana 的两个官方入口相邻，可能同时受影响。Monad 按[官方表](https://docs.monad.xyz/developer-essentials/network-information)标注的运营方计数。未核定聚合服务的实际后端或不同域名间的故障隔离。
 
 | 提供方 | 覆盖链数 | 首选链数 |
 |---|---:|---:|
@@ -109,17 +109,25 @@ BNB Smart Chain 的 Morpho 直达入口沿用 `96a5b2f`。目录查询限于 15 
 | Monad Foundation | 1 | 0 |
 | NodeFlare | 1 | 0 |
 
-- 优先采用链官方列表及 [PublicNode](https://publicnode.com/)。BNB 恢复 PublicNode 首选。没有找到覆盖原裸 URL 的明确公开说明，移除了 Sentio 和 thirdweb。dRPC 依据[服务商自己的公共地址列表](https://drpc.org/chainlist)，只作后备，不套用注册套餐的配额。Blockmachine 按各链文档的免密钥档使用。
-- Unichain、Monad Foundation、Metis、Soneium、Tempo、Plasma 的官方文档提示生产或高负载应另选服务，均只作末位。未选用 [Base 受限入口](https://docs.base.org/get-started/connect-to-base)。[SwiftNodes](https://swiftnodes.io/pricing) 的两个公共页明确标出自家免密钥 URL，共享限速 2 请求/秒，不支持批量，抽样日志请求返回 403。当前 Euler 历史日志查询只在 Ethereum 使用。
+- 优先采用链官方列表及 [PublicNode](https://publicnode.com/)。BNB 恢复 PublicNode 首选。没有找到覆盖原裸 URL 的明确公开说明，移除了 Sentio 和 thirdweb。Blockmachine 按各链文档的免密钥档使用。
+- Unichain、Monad Foundation、Metis、Soneium、Tempo、Plasma 的官方文档提示生产或高负载应另选服务，均只作后备。未选用 [Base 受限入口](https://docs.base.org/get-started/connect-to-base)。[SwiftNodes](https://swiftnodes.io/pricing) 的两个公共页明确标出自家免密钥 URL，共享限速 2 请求/秒，不支持批量，抽样日志请求返回 403。当前 Euler 历史日志查询只在 Ethereum 使用。
 - 复核及此前筛选中，World Chain 和 Stable 的 dRPC 曾返回错误码 19，World Chain 的 [1RPC](https://www.1rpc.io/ecosystem/world-chain) 需要开发者套餐。Plasma 另测的网关未得到可用的公开读取，MegaETH 未确认第三个符合依据且可用的独立服务。这四链各留两项。World Chain 的 Alchemy 是[官方公开服务](https://www.alchemy.com/rpc/worldchain)，单发模拟遇到过跨域错误，应用的读头与模拟合批成功。
-- X Layer 两个官方 URL 均曾返回模拟方法不可用。保留一个，第二项 dRPC 和末位 NodeFlare 都已实测组合模拟。按 [NodeFlare 公共限额](https://nodeflare.app/docs/rate-limits)，每 IP 10 秒内 50 次、每日 20000 次，批内逐项计数。Monad 首选 Ankr、末位 Monad Foundation 也均通过。任一节点超时或缺失合格链头都不能作为跳过预检的依据。服务抖动仍可能导致交易被拒绝。
+- X Layer 两个官方 URL 均曾返回模拟方法不可用。保留一个，第二项 NodeFlare 和末位 dRPC 都已实测组合模拟。按 [NodeFlare 公共限额](https://nodeflare.app/docs/rate-limits)，每 IP 10 秒内 50 次、每日 20000 次，批内逐项计数。Monad 首选 Ankr、末位 Monad Foundation 也均通过。任一节点超时或缺失合格链头都不能作为跳过预检的依据。服务抖动仍可能导致交易被拒绝。
+
+### dRPC 的授权风险与替换方案
+
+dRPC 的[公共地址列表](https://drpc.org/chainlist)列出了免密钥入口，但[使用条款第 1.3、2.2 节](https://drpc.org/terms-of-use)要求注册并提供注册资料。尚未确认浏览器匿名生产访问是否获豁免。保留这 17 个地址存在授权不确定性。每条链都先尝试其他服务。即使在 Settings 填入 dRPC 地址，也会将它放在末位并替代该链原有的公共 dRPC 地址。
+
+16 条可交易链均须有经组合预检验证的非 dRPC 入口。X Layer 的官方入口曾返回 −32601，优先监测 NodeFlare。只读链 MegaETH 的官方入口也曾返回 −32601，为避免仅依赖 dRPC 模拟，已对该链的 dRPC 禁用 `eth_simulateV1`。只读链的单独撤销仍使用普通调用检查。
+
+若条款、服务方通知、限流或跨域错误影响使用，从[公共配置](../app/lib/rpcTransport.ts)移除受影响的 dRPC 地址，并同步更新上表。除 MegaETH 外，受影响的 16 条链各有两个非 dRPC 入口可保留。MegaETH 仅剩官方入口，需用有明确授权的专用或自建 HTTPS 网关替换末位。不要把服务密钥写入前端。替换前从网页实际来源核对 CORS、链 ID、最新头、Multicall3 和所需日志方法。阻断首选重测回退，并在所有可交易链上排除 dRPC 重跑下述授权组合。若某链失去独立模拟入口，先停用该链的相关交易路径，补齐入口后再启用。
 
 ### 超时、重读与隐私
 
-- [Settings](../app/routes/settings.tsx) 的自定义 URL 仅存本机，置于公共表之前，按解析后的 URL 去重。只允许 HTTPS 和本机开发用的 HTTP localhost、127.0.0.1。更改或 Reset 后须点 Save and reload。公共后备可收到所查账户地址和调用数据，切换节点后也会传递模拟请求。
-- 两层 transport 均关闭自动重试和动态排名。普通请求依次使用 4 / 10 秒、4 / 6 / 10 秒或 4 / 6 / 8 / 10 秒，计入读取响应体，单次遍历预算分别为 14、20、28 秒。包括自定义节点在内最多四项。预算不含事件循环调度、浏览器后台节流或上层重读。保留 viem 对执行回滚等错误的终止规则。
-- HTTP 合批以 JSON-RPC 方法数计，等待 0 ms。自定义、1RPC、SwiftNodes 单发，Blockmachine 和 dRPC 每批最多 3 项，其他入口最多 5 项。这些是客户端上限。协议持仓仍按 4096 字节分组。对同链同批 `allowFailure` 缺失项，保留成功项和原区块参数，750 ms 后只补读缺失项一次，最多再等 12 秒。仍缺失时保留 Unknown 和 Retry。等待截止后，已发出的底层请求可能继续到自身超时。
-- [组合预检](../app/lib/tx/preflight.ts) 每节点并行读头和模拟，独立限时 4 秒。两至四项分别最多等待 8、12、16 秒。首次换节点时显示“正在切换节点复核交易，尚未发送授权”，结束恢复原步骤名。普通授权和原子还款都保留原有时效与失败关闭规则，见下文。
+- [Settings](../app/routes/settings.tsx) 自定义 URL 仅存在本机。除上述 dRPC 例外，优先使用自定义地址，按解析后的 URL 去重。仅接受 HTTPS 和本机开发用的 HTTP localhost、127.0.0.1。旧远程 HTTP 地址在设置页和对应链旁标明停用，保留原值供修改或清空，运行时使用公共节点。更改或 Reset 后须点 Save and reload。公共节点可收到所查账户地址、调用数据和模拟请求。
+- 两层 transport 均关闭自动重试和动态排名。普通请求的首项限时 9 秒，中间每项 9.5 秒，末项 10 秒，计入读取响应体。两至四项预算分别为 19、28.5、38 秒。预算不含事件循环调度、浏览器后台节流或上层重读。保留 viem 对执行回滚等错误的终止规则。
+- HTTP 合批以 JSON-RPC 方法数计，等待 0 ms。自定义、1RPC、SwiftNodes、BNB 的 PublicNode 单发，Blockmachine 和 dRPC 每批最多 3 项，其他入口最多 5 项。协议持仓仍按 4096 字节分组。对同链同批 `allowFailure` 缺失项，保留成功项和原区块参数，750 ms 后只补读缺失项一次，最多再等 12 秒。仍缺失时保留 Unknown 和 Retry。等待截止后，已发出的底层请求可能继续到自身超时。
+- [组合预检](../app/lib/tx/preflight.ts) 每节点并行读头和模拟，共用普通读取的分级时限。整次最多约 25 秒，给后续每个节点预留 3 秒，前项快速失败时下一项可用完整的分级时限。首次换节点时显示“正在切换节点复核交易，尚未发送授权”。等待满 5 秒显示“节点较慢，正在等待，尚未发送授权”。结束时恢复原步骤名。普通授权和原子还款保留原有时效与失败关闭规则，见下文。
 
 ### 读取路径核对
 
@@ -131,72 +139,80 @@ BNB Smart Chain 的 Morpho 直达入口沿用 `96a5b2f`。目录查询限于 15 
 | [交易流程](../app/lib/tx/useTxFlow.ts)、[原子还款](../app/lib/tx/atomic.ts) | 公共读取和回执来自同一配置，签名与钱包能力查询继续使用钱包。预检是应用中唯一直接创建公共客户端的地方，按需复用同一 fallback 内的子 transport，保留每一项错误 |
 | 本地测试 | 分叉脚本只连回环 Anvil，测试替身不走生产 RPC |
 
-### 修复验证
+### 真实公共 RPC 验证
 
-2026-12-27 在 Chromium 中从本机生产预览来源发起真实跨域请求，未关闭 CORS。使用复核脚本加载本次的 `rpcTransport` 和 `simulateFresh`，每组两链，无钱包签名或广播。
+2026-12-27 在 Chromium 中从本机生产预览来源发起真实跨域请求，未关闭 CORS。复核脚本加载本轮的 `rpcTransport` 和 `simulateFresh`，每组两链，无钱包签名或广播。
 
-- 阻断首选的 `eth_chainId`，其余发往公共节点。最终配置首轮 28/29 链返回对应链 ID，23 条从第二项恢复，5 条从第三项恢复。Plasma 仅有的后备在 10005 ms 超时，单链补测依次为 10008 ms 超时、1517 ms 成功、2617 ms 成功。该入口仅适合末位，时延风险仍在。此前仅 Monad、X Layer 末位不同的版本曾 29/29 通过，Plasma 当时耗时 3295 ms。
-- 对 16 条可交易链，用临时地址在同一模拟状态中执行 ERC-20 `approve(7)` 和 `allowance`。仅计返回 1 和 7 的有效组合，跳过不计成功。最终轮 16/16 通过，12 条用首选，4 条用第二项，0 条用第三项。
-- 在更换 X Layer、Monad 末位之前，四轮分别通过 15、15、13、14 条。X Layer 四次均未能在限时内从 dRPC 完成模拟，两项官方服务都返回方法不可用。Monad 有一次 Ankr 超时，两个后备均未给出合格模拟。Ethereum 和 Arc 也各出现一次失败。均按原规则停止。对新增的 NodeFlare 和 Monad Foundation 单独运行组合预检，分别在 1512 和 784 ms 返回 1 和 7。
+- 对照 [chains.ts](../app/lib/chains.ts) 的 16 条可交易链，使用临时地址在同一模拟状态中执行 ERC-20 `approve(7)` 和 `allowance`。仅计返回 1 和 7 的有效组合，跳过不计成功。实际配置 16/16 通过，15 条用首选，X Layer 用第二项 NodeFlare。没有用到 dRPC。OP Mainnet 和 Stable 首选分别耗时 5306 和 7750 ms，均超过上轮的 4 秒上限。
+- 从测试配置移除全部 dRPC 地址后独立重跑，首轮 15/16 通过。X Layer 官方节点明确不支持模拟，NodeFlare 等待约 10 秒仍无有效头，预检停止。该链单独补测在 3644 ms 通过。每条可交易链均有成功样本，公共节点的可用性仍会波动。
+- 阻断首选的 `eth_chainId`，其余发往公共节点。29/29 链返回对应链 ID，25 条从第二项恢复，4 条从第三项恢复。
 
-下表数值为成功端点位次 / 整次用时（毫秒），停止表示用尽候选，— 表示只读链。
+下表记录各组首轮成功端点位次 / 整次用时（毫秒）。停止表示用尽候选，— 表示只读链。
 
-| 链 ID | 阻断首选 | 组合预检 | 预检代币 |
-|---|---|---|---|
-| 1 | 3 / 7530 | 1 / 1110 | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` |
-| 10 | 3 / 8252 | 2 / 5069 | `0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85` |
-| 56 | 2 / 860 | 1 / 1320 | `0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c` |
-| 100 | 3 / 7366 | — | — |
-| 130 | 2 / 750 | 1 / 917 | `0x078D782b760474a361dDA0AF3839290b0EF57AD6` |
-| 137 | 3 / 12776 | 1 / 1176 | `0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174` |
-| 143 | 2 / 1038 | 1 / 2390 | `0x00000000eFE302BEAA2b3e6e1b18d08D69a9012a` |
-| 146 | 2 / 1717 | — | — |
-| 196 | 2 / 756 | 2 / 1897 | `0xB6CEceAB302E2E4948951eE7843FC24E92933061` |
-| 324 | 2 / 1452 | — | — |
-| 480 | 2 / 7381 | 1 / 1158 | `0x79A02482A880bCE3F13e09Da970dC34db4CD24d1` |
-| 988 | 2 / 1916 | 1 / 2443 | `0x779Ded0c9e1022225f8E0630b35a9b54bE713736` |
-| 999 | 2 / 793 | 1 / 989 | `0xB8CE59FC3717ada4C02eaDF9682A9e934F625ebb` |
-| 1088 | 2 / 876 | — | — |
-| 1868 | 2 / 1012 | — | — |
-| 4217 | 2 / 1363 | 1 / 834 | `0x20C0000000000000000000000000000000000000` |
-| 4326 | 2 / 1051 | — | — |
-| 4663 | 2 / 3055 | 2 / 6532 | `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` |
-| 5000 | 3 / 8159 | — | — |
-| 5042 | 2 / 2673 | 1 / 921 | `0x3600000000000000000000000000000000000000` |
-| 8453 | 2 / 3103 | 2 / 6084 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
-| 9745 | 停止 / 10005 | — | — |
-| 42161 | 2 / 963 | 1 / 1379 | `0xaf88d065e77c8cC2239327C5EDb3A432268e5831` |
-| 42220 | 2 / 4969 | — | — |
-| 43114 | 2 / 949 | — | — |
-| 57073 | 2 / 1052 | — | — |
-| 59144 | 2 / 1107 | — | — |
-| 534352 | 2 / 785 | — | — |
-| 747474 | 2 / 850 | 1 / 1000 | `0x203A662b0BD271A6ed5a60EdFbd04bFce608FD36` |
+| 链 ID | 阻断首选 | 组合预检 | 排除 dRPC 后预检 | 预检代币 |
+|---|---|---|---|---|
+| 1 | 2 / 1698 | 1 / 1343 | 1 / 1088 | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` |
+| 10 | 2 / 6378 | 1 / 5306 | 1 / 1330 | `0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85` |
+| 56 | 2 / 5847 | 1 / 1656 | 1 / 1961 | `0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c` |
+| 100 | 2 / 5173 | — | — | — |
+| 130 | 2 / 9200 | 1 / 829 | 1 / 765 | `0x078D782b760474a361dDA0AF3839290b0EF57AD6` |
+| 137 | 2 / 7295 | 1 / 1110 | 1 / 1328 | `0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174` |
+| 143 | 2 / 2764 | 1 / 3038 | 1 / 1081 | `0x00000000eFE302BEAA2b3e6e1b18d08D69a9012a` |
+| 146 | 2 / 1071 | — | — | — |
+| 196 | 3 / 16021 | 2 / 2856 | 停止 / 11009 | `0xB6CEceAB302E2E4948951eE7843FC24E92933061` |
+| 324 | 3 / 13408 | — | — | — |
+| 480 | 2 / 3044 | 1 / 2256 | 1 / 1301 | `0x79A02482A880bCE3F13e09Da970dC34db4CD24d1` |
+| 988 | 2 / 2956 | 1 / 7750 | 1 / 2629 | `0x779Ded0c9e1022225f8E0630b35a9b54bE713736` |
+| 999 | 2 / 4159 | 1 / 1214 | 1 / 982 | `0xB8CE59FC3717ada4C02eaDF9682A9e934F625ebb` |
+| 1088 | 2 / 6443 | — | — | — |
+| 1868 | 2 / 2182 | — | — | — |
+| 4217 | 2 / 6480 | 1 / 859 | 1 / 3947 | `0x20C0000000000000000000000000000000000000` |
+| 4326 | 2 / 801 | — | — | — |
+| 4663 | 3 / 10621 | 1 / 1744 | 1 / 2512 | `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` |
+| 5000 | 3 / 17937 | — | — | — |
+| 5042 | 2 / 2721 | 1 / 1990 | 1 / 1273 | `0x3600000000000000000000000000000000000000` |
+| 8453 | 2 / 2173 | 1 / 1662 | 1 / 2163 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
+| 9745 | 2 / 6814 | — | — | — |
+| 42161 | 2 / 6952 | 1 / 1453 | 1 / 1505 | `0xaf88d065e77c8cC2239327C5EDb3A432268e5831` |
+| 42220 | 2 / 4812 | — | — | — |
+| 43114 | 2 / 726 | — | — | — |
+| 57073 | 2 / 1154 | — | — | — |
+| 59144 | 2 / 2409 | — | — | — |
+| 534352 | 2 / 7193 | — | — | — |
+| 747474 | 2 / 2128 | 1 / 2057 | 1 / 1392 | `0x203A662b0BD271A6ed5a60EdFbd04bFce608FD36` |
 
-### 慢响应与失败状态
+### 慢响应与失败状态（本轮）
 
-- 对 Polygon、Monad、Metis 同时阻断第一项，给所有后备注入延迟 4.65 秒的正确链 ID。三链均在第二项恢复，分别用时 4662、4669、4659 ms。
-- Dashboard 只拦截 Avalanche spUSDC 的 `balanceOf`。首选阻断，第二项延迟 4.65 秒返回合法的 Multicall3 零余额，20 秒时无该笔 Unknown。首轮三项均失败、第二轮恢复时也能自动清除提示。持续失败时仅两轮共六次请求，20 秒时仍见 “Spark deposits on Avalanche · Unknown · some reads failed” 和 Retry。
-- [传输测试](../app/lib/rpc.test.ts) 模拟立即给响应头、正文停滞，验证普通三、四项预算和延迟 4.65 秒正文。预检正文全部停滞时，另用真实计时器测得 12011、16006 ms，均拒绝授权。[持仓测试](../app/lib/protocols/acceptance.test.ts) 覆盖仅补缺失项、有效零值、取消、失败和补读截止。[交易流程测试](../app/lib/tx/useTxFlow.test.ts) 核对切换提示的出现和恢复。
-- 375 × 800 预览中 Settings 有 29 个输入和 83 项列表，无水平溢出。外部 HTTP、错误格式和带凭据 URL 被拒绝。带查询参数的 HTTPS 可保存和重载，Reset 后存储不变，保存重载后清空。自定义值绑定 React 输入框的 value，列表用文本节点渲染。
+- 在 Ethereum 仅首项可模拟的对照中，注入 4650、7800 ms 的合法响应，基线 `c3e45ab` 分别在 4668、7806 ms 成功，本轮为 4656、7807 ms。仅末位可模拟时，本轮为 4794、7965 ms。自定义节点快速返回头、仅模拟延迟时，本轮为 4657、7806 ms。均返回 1 和 7。约 5000 ms 显示慢节点提示，成功和回滚均恢复原步骤名。
+- 上轮对 Polygon、Monad、Metis 同时阻断第一项，给所有后备注入延迟 4.65 秒的正确链 ID。三链均在第二项恢复，分别用时 4662、4669、4659 ms。
+- 上轮 Dashboard 只拦截 Avalanche spUSDC 的 `balanceOf`。首选阻断，第二项延迟 4.65 秒返回合法的 Multicall3 零余额，20 秒时无该笔 Unknown。首轮三项均失败、第二轮恢复时也能自动清除提示。持续失败时仅两轮共六次请求，20 秒时仍见 “Spark deposits on Avalanche · Unknown · some reads failed” 和 Retry。
+- [传输测试](../app/lib/rpc.test.ts) 模拟立即给响应头、正文停滞，验证普通三、四项预算和延迟 4.65 秒正文。预检正文全部停滞时，三项、四项真实计时分别为 25002、25000 ms，均拒绝授权。[持仓测试](../app/lib/protocols/acceptance.test.ts) 覆盖仅补缺失项、有效零值、取消、失败和补读截止。[交易流程测试](../app/lib/tx/useTxFlow.test.ts) 核对切换提示的出现和恢复。
+- 375 × 800 的 Settings 预览显示 83 个公共地址，无水平溢出。旧版 Ethereum 与 BNB 远程 HTTP 地址同时触发页头与各链警告。直接保存、仅更新 OP Mainnet 的 HTTPS 地址，两次重载均保留旧值。随后将 Ethereum 改为 HTTPS，清空 BNB，保存后两处警告消失。新填的远程 HTTP、错误格式和带凭据 URL 仍被拒绝。Reset 后存储不变，保存重载后清空。
 
 ### 浏览器性能对照 c3e45ab
 
 生产构建，Chromium 1440 × 920，每页使用新上下文冷启动，观察 20 秒。Markets、Vaults 使用 `?network=all`，Dashboard 观察 `0xd8da6bf26964af9d7eed9e03e53415d37aa96045`。首个金额按表格中首次出现美元数值计。方法数计入 HTTP 合批中的每一项，含失败与回退。
 
-| 页面 | 首个金额 ms 旧 → 新 | RPC HTTP 旧 → 新 | 方法数旧 → 新 | 20 秒时行数旧 → 新 |
-|---|---:|---:|---:|---:|
-| Markets | 1435 → 1796 | 60 → 31 | 60 → 70 | 838 → 838 |
-| Vaults | 1270 → 1156 | 65 → 41 | 65 → 67 | 567 → 567 |
-| Dashboard | 1446 → 935 | 42 → 31 | 42 → 42 | 5 → 5 |
+两组按基线 → 本轮、本轮 → 基线串行执行。下表箭头始终从基线指向本轮。两轮三页合计 HTTP 336 → 219（减少 34.8%），方法项 336 → 336，`ERR_ABORTED` 2 → 1。全部 12 次导航均无未捕获异常。本轮唯一中止是第一轮 Vaults 的 Unichain 首选，涉及两个方法项。
 
-最终配置三页合计 RPC HTTP 从 167 到 103（-38.3%），方法数从 167 到 179（+7.2%），浏览器记录的 RPC 中止从 1 到 6。两版均无未捕获的页面异常。基线 Dashboard 在 20 秒时仍有持仓在加载，最终版三页均无加载或读取失败提示。
+| 轮次 | 页面 | 首个金额 ms | RPC HTTP | 方法项 | 中止 |
+|---|---|---:|---:|---:|---:|
+| 1 | Markets | 1933 → 1646 | 61 → 34 | 61 → 60 | 1 → 0 |
+| 1 | Vaults | 1521 → 1444 | 66 → 41 | 66 → 67 | 1 → 1 |
+| 1 | Dashboard | 1324 → 1373 | 42 → 35 | 42 → 42 | 0 → 0 |
+| 2 | Markets | 1613 → 1559 | 60 → 34 | 60 → 60 | 0 → 0 |
+| 2 | Vaults | 1426 → 1371 | 65 → 40 | 65 → 65 | 0 → 0 |
+| 2 | Dashboard | 1261 → 1283 | 42 → 35 | 42 → 42 | 0 → 0 |
 
-在只差 Monad、X Layer 末位的前一版，两轮对照合计 HTTP 339 → 245，方法数 339 → 434，中止 5 → 51。第一轮新版 Vaults 有 24 次请求中止。新版有一轮 Markets 和一轮 Dashboard 在 20 秒时仍在加载，基线也有一次 Dashboard 显示 BNB Lista 未知。单独复测新版 Markets 和 Dashboard 时，加载提示分别在 16.1 和 18.0 秒消失。部分早期采样与其他测试同时进行，结果包含共享网络波动。行数不能证明逐字段完整，样本不足以推断长期速度。
+20 秒时本轮均无未完成 RPC。第二轮基线 Markets 仍有两个 RPC 在途。本轮第二次 Markets 出现 BNB Lista 不完整提示，总数 2147，较首轮少 4。该次所有 11 个 BNB RPC 均返回 HTTP 200 且未记录 RPC 错误，发往节点的两次多调用请求体也已缩小。未保存目录分页正文，无法确定缺项原因。两轮 Vaults 均为 567 / 1081，Dashboard 均有五行。
+
+额外逐秒观察 Markets 45 秒，基线在 19014 ms 首次无加载提示且列表稳定，本轮为 12003 ms，均稳定在 839 / 2151，未再出现 Lista 提示。两版均为 60 个方法项，零中止。观察期间有本地编译和测试任务，时间仅作参考。
+
+**请求增长原因。** 回查 `67cd2f5` 复核的 50 次中止，42 次接近首项 4 秒上限。按链、方法、调用目标和选择器匹配，49 次中止后 100 ms 内有下一节点接手，涉及 110 个方法项。50 次中止共 111 项，基线 3 次中止共 3 项，扣除中止后均为 336 项。记录只含调用前缀，无法逐字节核对参数。BNB 首选有 6 次约 150–240 kB 的五项合批中止，仅这些请求就涉及 30 个方法项。因而本轮提高逐节点时限，并让 BNB 首选单发以免重放整批，保持其他合批上限和持仓缺失项补读条件。公共网络随时段波动，两轮样本不足以推断长期分位数。
 
 ### 构建和 Osaka 分叉
 
-`npm run typecheck`、`npm run build` 通过。Vite 仍提示部分分块超过 500 kB。以太坊主网区块 26717329，启动四个 `anvil --hardfork osaka`，用 `anvil_nodeInfo` 核对 Osaka、链 ID 和分叉高度。启用 `OSAKA_EULER=1 OSAKA_POOL=1 OSAKA_REPAY=1 OSAKA_FLUID=1` 运行全部 Vitest，44 个文件 531/531 通过，含 10 项分叉。复用复核者固定区块的本机只读缓存和转发器，缺失读取由公共归档补齐。交易只发给本地 Anvil。
+`npm run typecheck`、`npm run build` 通过。Vite 仍提示部分分块超过 500 kB。以太坊主网区块 26717329，启动四个 `anvil --hardfork osaka`，用 `anvil_nodeInfo` 核对 Osaka、链 ID 和分叉高度。启用 `OSAKA_EULER=1 OSAKA_POOL=1 OSAKA_REPAY=1 OSAKA_FLUID=1` 重跑分叉套件，4 个文件 10/10 通过。另运行 `npm test`，40 个常规测试文件 531/531 通过，分叉项默认跳过。共通过 541 项。复用复核者固定区块的本机只读缓存和转发器，代理拒绝 4 次 `eth_getAccountInfo`，未影响测试结果。交易只发给本地 Anvil。
 
 ### 授权预检时效
 

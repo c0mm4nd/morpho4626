@@ -11,24 +11,25 @@ import { AddressLink, chainName, PageHeader } from '@/components/data/display'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { loadCustomLitePsmRoutes, persistCustomLitePsmRoutes, upsertCustomLitePsmRoute } from '@/lib/leverage/customRoutes'
 import { litePsmWrapperViewAbi, SUPPORTED_LITE_PSM_ROUTES, type SupportedLitePsmRouteConfig } from '@/lib/leverage/depositFunding'
-import { readRpcUrls, rpcSettings, saveRpcUrls } from '@/lib/rpc'
+import { readRpcSettings, rpcSettings, saveRpcUrls, type RpcForm } from '@/lib/rpc'
 import { chains, publicRpcUrls } from '@/lib/wagmi'
 
 const defaults = Object.fromEntries(chains.map(({ id }) => [`chain-${id}`, '']))
 
 function RpcSettings() {
-  const form = useForm<z.infer<typeof rpcSettings>>({
-    resolver: zodResolver(rpcSettings),
-    defaultValues: { urls: { ...defaults, ...readRpcUrls() } },
+  const [{ active, disabled }] = useState(readRpcSettings)
+  const form = useForm<RpcForm>({
+    resolver: zodResolver(rpcSettings(disabled)),
+    defaultValues: { urls: { ...defaults, ...active, ...disabled } },
   })
 
-  function save(settings: z.infer<typeof rpcSettings>) {
+  function save(settings: RpcForm) {
     try {
       saveRpcUrls(settings)
       // Recreate wagmi's cached clients and clear queries from the previous RPC.
@@ -42,7 +43,12 @@ function RpcSettings() {
     <Card className="gap-3 py-4">
       <CardHeader className="px-4">
         <CardTitle className="text-sm">Network RPCs</CardTitle>
-        <CardDescription className="text-xs">Your RPC is tried first, followed by the public endpoints in the order shown. Public fallbacks receive the addresses you query and the call data. Overrides are stored in this browser.</CardDescription>
+        <CardDescription className="text-xs">Your RPC is tried first, followed by the public endpoints in the order shown. dRPC always comes last. Public fallbacks receive the addresses you query and the call data. Overrides are stored in this browser.</CardDescription>
+        {Object.keys(disabled).length > 0 && (
+          <p role="status" className="text-xs text-destructive">
+            该地址因不使用 HTTPS 已停用。标记的网络当前使用公共节点。请修改地址或清空后保存，未修改的地址会保留。
+          </p>
+        )}
       </CardHeader>
       <CardContent className="px-4">
         <Form {...form}>
@@ -59,6 +65,11 @@ function RpcSettings() {
                       <Input {...field} value={field.value ?? ''} placeholder="Custom HTTPS RPC (optional)"
                         className="h-8 font-mono md:text-xs" autoComplete="off" spellCheck={false} />
                     </FormControl>
+                    {disabled[`chain-${chain.id}`] === field.value && (
+                      <FormDescription className="col-start-2 text-xs text-destructive">
+                        该地址因不使用 HTTPS 已停用
+                      </FormDescription>
+                    )}
                     <FormMessage className="col-start-2" />
                     <ol className="col-start-2 min-w-0 list-inside list-decimal font-mono text-[11px] text-muted-foreground">
                       {publicRpcUrls[chain.id].map(url => <li key={url} className="break-all">{url}</li>)}

@@ -9,7 +9,7 @@ import {
 } from 'wagmi/actions'
 import { explorerUrl } from '@/components/data/display'
 import { canRevoke, checkRegistry, knownSpender, registryFor } from './spender'
-import { approveData, checkApproval, preflight } from './preflight'
+import { approveData, checkApproval, preflight, type PreflightProgress } from './preflight'
 import { batchWarning, disableAtomic, outstanding, repaymentVerifier, sendRepayment, UnverifiedBatch, type Provider } from './atomic'
 import type { Permission } from '../leverage/execution'
 import { transfers, type Settlement } from './settlement'
@@ -149,8 +149,9 @@ export function useTxFlow(chainId: number) {
           await switchChain(config, { chainId })
           onChain = true
         }
-        const onSwitch = (switching: boolean) => update(index, {
-          label: switching ? '正在切换节点复核交易，尚未发送授权' : step.label,
+        const onProgress: PreflightProgress = (state) => update(index, {
+          label: state === 'slow' ? '节点较慢，正在等待，尚未发送授权'
+            : state === 'switching' ? '正在切换节点复核交易，尚未发送授权' : step.label,
         })
         let hash: Hex | undefined
         if (step.kind === 'approve') {
@@ -178,7 +179,7 @@ export function useTxFlow(chainId: number) {
           }
           const next = queue[index + 1]
           if (step.amount && next && (next.kind === 'call' || next.kind === 'raw')) {
-            await preflight(getPublicClient(config, { chainId })!, account, step, next, onSwitch)
+            await preflight(getPublicClient(config, { chainId })!, account, step, next, onProgress)
           }
           const data = approveData(step)
           const result = await call(config, { chainId, account, to: step.token, data })
@@ -213,7 +214,7 @@ export function useTxFlow(chainId: number) {
           const report = (hash: Hex) => update(index, { hash })
           const result = step.kind === 'atomic' ? await step.send(checkWallet, report)
             : await sendRepayment(getPublicClient(config, { chainId })!, await connector!.getProvider() as Provider,
-              connector!.id, account, chainId, step, checkWallet, report, onSwitch)
+              connector!.id, account, chainId, step, checkWallet, report, onProgress)
           if (Array.isArray(result)) {
             insertNext(result)
             update(index, { label: 'Prepare separate repayment transactions', status: 'done' })

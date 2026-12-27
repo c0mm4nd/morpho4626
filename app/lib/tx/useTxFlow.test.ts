@@ -651,3 +651,26 @@ it('warns about a failed custom grant without offering an unverified cleanup but
   expect(render().steps.some(step => step.revoke)).toBe(false)
   expect(render().steps.at(-1)?.label).toContain('Cannot verify spender')
 })
+
+it.each(['success', 'failure'])('shows slow preflight feedback before signing and restores the label on %s', async status => {
+  vi.useFakeTimers()
+  try {
+    actions.simulateCalls.mockImplementationOnce(async () => {
+      await new Promise(resolve => setTimeout(resolve, 7800))
+      return { block: { number: 101n }, results: [{ status: 'success', data: '0x' }, { status }] }
+    })
+    actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+    const result = render().run([approval, operation])
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(render().steps[0]!.label).toBe('Approve')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(render().steps[0]!.label).toBe('节点较慢，正在等待，尚未发送授权')
+    expect(actions.sendTransaction).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2800)
+    expect(await result).toBe(status === 'success')
+    expect(render().steps[0]!.label).toBe('Approve')
+    expect(actions.sendTransaction).toHaveBeenCalledTimes(status === 'success' ? 1 : 0)
+  } finally {
+    vi.useRealTimers()
+  }
+})

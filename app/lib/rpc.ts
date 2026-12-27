@@ -11,23 +11,47 @@ const rpcUrl = z.string().trim().refine((value) => {
   return url.protocol === 'https:' || /^http:\/\/(localhost|127\.0\.0\.1)(?=[:/?#]|$)/i.test(value)
 }, 'Use a valid HTTPS URL without credentials. HTTP is allowed only for localhost and 127.0.0.1.')
 
-export const rpcSettings = z.object({ urls: z.record(z.string(), rpcUrl) })
+export type RpcForm = { urls: Record<string, string> }
 
-function overrides(urls: Record<string, string>) {
-  return Object.fromEntries(Object.entries(urls).filter(([, value]) => value))
+// Only an unchanged, already stored HTTP address may survive validation.
+// It stays editable in Settings but never enters the active transport list.
+export function rpcSettings(disabled: Record<string, string>) {
+  return z.object({
+    urls: z.record(z.string(), z.string().trim()).superRefine((urls, ctx) => {
+      for (const [key, value] of Object.entries(urls)) {
+        if (disabled[key] === value) continue
+        const result = rpcUrl.safeParse(value)
+        if (!result.success) ctx.addIssue({ code: 'custom', path: [key], message: result.error.issues[0]!.message })
+      }
+    }),
+  })
 }
 
-export function readRpcUrls(): Record<string, string> {
+export function readRpcSettings() {
+  const active: Record<string, string> = {}
+  const disabled: Record<string, string> = {}
   try {
-    // Ignore invalid legacy overrides without dropping unrelated custom RPCs.
     const stored = JSON.parse(localStorage.getItem(storageKey) ?? '{}')
-    return overrides(z.record(z.string(), rpcUrl.catch('')).parse(stored))
+    for (const [key, raw] of Object.entries(stored)) {
+      if (typeof raw !== 'string' || !raw.trim()) continue
+      const value = raw.trim()
+      if (rpcUrl.safeParse(value).success) active[key] = value
+      else if (URL.canParse(value) && new URL(value).protocol === 'http:') disabled[key] = value
+    }
   } catch {
-    return {}
+    // Unavailable or malformed storage leaves public defaults in place.
   }
+  return { active, disabled }
 }
 
-export function saveRpcUrls(settings: z.infer<typeof rpcSettings>) {
-  const { urls } = rpcSettings.parse(settings)
-  localStorage.setItem(storageKey, JSON.stringify(overrides(urls)))
+export function readRpcUrls() {
+  return readRpcSettings().active
+}
+
+export function saveRpcUrls(settings: RpcForm) {
+  const { disabled } = readRpcSettings()
+  const { urls } = rpcSettings(disabled).parse(settings)
+  // An explicit blank clears a disabled address. An omitted field keeps it.
+  const overrides = Object.fromEntries(Object.entries({ ...disabled, ...urls }).filter(([, value]) => value))
+  localStorage.setItem(storageKey, JSON.stringify(overrides))
 }
