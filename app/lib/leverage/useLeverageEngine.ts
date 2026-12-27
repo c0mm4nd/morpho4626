@@ -13,7 +13,7 @@ import { readContracts } from 'wagmi/actions'
 import type { DepositFlashAssetKind, RedeemFlashAssetKind } from '../../../sdk/morphoBundlerOfficial.js'
 import type { TxStep } from '@/lib/tx/useTxFlow'
 import { loadCustomLitePsmRoutes } from './customRoutes'
-import { signBundle } from './signBundle'
+import { leverageSteps } from './executor'
 import { buildBundleDraft } from './draft'
 import { prepareBundle } from './prepareBundle'
 import { checkFreshLeverageRisk, leverageRiskError, previewDepositConstraints } from './risk'
@@ -30,6 +30,7 @@ export type LeverageForm = {
   /** `vault`: ERC-4626 deposit/redeem (direct or LitePSM). `swap`: Velora swap between loan and collateral token. */
   route: LeverageRoute
   marketId: string
+  subId: string
   swapSlippageBps: string
   // Leverage (deposit) inputs; amounts are decimal strings in token units.
   walletAssets: string
@@ -56,6 +57,7 @@ export const defaultLeverageForm: LeverageForm = {
   mode: 'deposit',
   route: 'vault',
   marketId: '',
+  subId: '1',
   swapSlippageBps: '50',
   walletAssets: '',
   finalDeposit: '',
@@ -75,7 +77,7 @@ export const defaultLeverageForm: LeverageForm = {
   autoRevoke: true,
 }
 
-function useDebounced<T>(value: T, delay = 350) {
+export function useDebounced<T>(value: T, delay = 350) {
   const [debounced, setDebounced] = useState(value)
   useEffect(() => {
     const id = setTimeout(() => setDebounced(value), delay)
@@ -379,27 +381,17 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
       ? { walletAssets: activeSizing.walletAssets, debt: blueBorrow(snapshot, summary.additionalBorrowAssets, summary.finalBorrowAssets) }
       : undefined
     const beforeSign = positionGuard(client!, chainId, address, snapshot)
-    const sign: TxStep = {
-      kind: 'task',
-      label: 'Refresh state and sign Morpho authorization',
-      wallet: true,
-      run: async () => {
-        const { plan } = await freshPlan({ health, confirmed })
-        return signBundle(config, chainId, address, plan.actions, beforeSign)
-      },
-    }
-    const steps: TxStep[] = [{
-      kind: 'task',
-      label: 'Check fresh state and risk limits',
-      run: async () => {
+    return leverageSteps({
+      protocol: 'morpho', route: 'vault', config, chainId, user: address, beforeSign,
+      prepare: async () => {
         const { walletAssets } = await freshPlan({ health, checkAllowance: false, confirmed })
-        return [
-          ...(walletAssets > 0n ? [{ kind: 'approve' as const, label: `Approve ${snapshot.loanTokenSymbol} to GeneralAdapter1`, token: params.loanToken, spender: snapshot.generalAdapter1, amount: walletAssets, beforeSign }] : []),
-          sign,
-        ]
+        return walletAssets > 0n ? [{
+          kind: 'approve', label: `Approve ${snapshot.loanTokenSymbol} to GeneralAdapter1`,
+          token: params.loanToken, spender: snapshot.generalAdapter1, amount: walletAssets, beforeSign,
+        }] : []
       },
-    }]
-    return steps
+      rebuild: async () => (await freshPlan({ health, confirmed })).plan.actions,
+    })
   }
 
   const marketError = form.marketId && !marketId ? 'Market ID must be a 32-byte hex string' : marketConfig.error?.message

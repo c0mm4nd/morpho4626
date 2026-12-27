@@ -11,7 +11,7 @@ import { roundingRisk } from '../vault/shareProtection'
 import { approve, deny, readToken, repaymentBudget, reportFill, risk, unleveraged, type Input, type MarketState, type Plan } from './common'
 
 // euler-xyz/euler-interfaces addresses/{chainId}/CoreAddresses.json
-const deployments: Record<number, [Address, Address]> = {
+export const deployments: Record<number, [Address, Address]> = {
   1: ['0x0C9a3dd6b8F28529d72d7f9cE918D493519EE383', '0x29a56a1b8214D9Cf7c5561811750D5cBDb45CC8e'],
   56: ['0xb2E5a73CeE08593d1a076a2AE7A6e02925a640ea', '0x7F53E2755eB3c43824E162F7F6F087832B9C9Df6'],
   130: ['0x2A1176964F5D7caE5406B627Bf6166664FE83c60', '0xbAd8b5BDFB2bcbcd78Cc9f1573D3Aad6E865e752'],

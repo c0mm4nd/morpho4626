@@ -12,7 +12,7 @@ export function checkApproval(data?: Hex) {
   if (data && data !== '0x' && hexToBigInt(data) !== 1n) throw new Error('Approval refused')
 }
 
-function methodNotFound(error: unknown) {
+export function methodNotFound(error: unknown) {
   const missing = (e: unknown) => !!e && typeof e === 'object' && 'code' in e && e.code === -32601
   if (missing(error) || (error instanceof BaseError && error.walk(missing))) return true
 

@@ -10,6 +10,9 @@ import { formatPrice, hfText, ltvText, revealDifference } from '@/components/blu
 import { chainName, HealthFactor, healthTone, PageHeader, Section, toneClass } from '@/components/data/display'
 import { WalletButton } from '@/components/layout/WalletButton'
 import { ChoiceField, SwitchField, TextField } from '@/components/leverage/fields'
+import { eulerPreview } from '@/components/leverage/eulerPreview'
+import { cv, weth } from '@/lib/leverage/euler/route'
+import { useEulerEngine } from '@/lib/leverage/euler/useEulerEngine'
 import { MarketPicker } from '@/components/leverage/MarketPicker'
 import { HealthConfirmation, useHealthConfirmation } from '@/components/tx/HealthConfirmation'
 import { Preview, type PreviewRow } from '@/components/tx/Preview'
@@ -138,7 +141,9 @@ function Workbench({ chainId }: { chainId: number }) {
   const form = useForm<LeverageForm>({ defaultValues: { ...defaultLeverageForm, marketId: params.get('market') ?? '' } })
   const values = useWatch({ control: form.control }) as LeverageForm
   const swapAvailable = chainCapabilities(chainId).swap
-  const isSwap = values.route === 'swap' && swapAvailable
+  const isEuler = chainId === 1 && values.marketId === 'euler'
+  const euler = useEulerEngine(isEuler, values)
+  const isSwap = !isEuler && values.route === 'swap' && swapAvailable
   const engine = useLeverageEngine(chainId, values)
   const swap = useSwapEngine(chainId, values, isSwap)
   const flow = useTxFlow(chainId)
@@ -158,7 +163,25 @@ function Workbench({ chainId }: { chainId: number }) {
     if (engine.route && !vaultRouteAvailable && values.route === 'vault' && swapAvailable) form.setValue('route', 'swap')
   }, [engine.route, vaultRouteAvailable, values.route, form, swapAvailable])
 
+  const eulerRows = eulerPreview(euler.plan)
   const view = useMemo<View>(() => {
+    if (isEuler) {
+      const { plan } = euler
+      return {
+        loan: { symbol: 'USDC', decimals: 6 }, collateral: { symbol: 'WETH', decimals: 18 },
+        rawDetails: plan && { account: plan.account, inputs: plan.inputs, permissions: plan.permissions, items: plan.calls[0].args },
+        rows: eulerRows.rows, notes: [
+          'EVC checks solvency at the end of the batch. SwapVerifier enforces the deadline and debt cap. A worse direct price reverts.',
+          'Custom HF, LTV and share prices are checked before signing only. They can change before execution.',
+          ...(plan && !plan.simulated ? ['Your RPC cannot simulate the approval and batch together. The funded batch must pass simulation after approval.'] : []),
+          ...(values.mode === 'redeem' ? [values.withdrawAll
+            ? 'Exit clears all debt or reverts. Remaining collateral includes any deposits made before execution.'
+            : 'Repayment is capped at the live debt. Unused USDC returns to your wallet.'] : []),
+        ],
+        warnings: [], error: euler.error, pending: euler.pending, stale: euler.pending, ready: !!plan,
+        routeLabel: 'Euler v2 · Uniswap V2', account: euler.account, buildSteps: euler.buildSteps,
+      }
+    }
     if (isSwap) {
       const { detail, plan, quote } = swap
       const loan = { symbol: detail.loan?.symbol ?? '', decimals: detail.loan?.decimals ?? 18 }
@@ -253,7 +276,7 @@ function Workbench({ chainId }: { chainId: number }) {
       buildSteps: engine.buildSteps,
       account: engine.account,
     }
-  }, [isSwap, swap, engine, values.mode, psmExit, asyncRedeem, vaultRouteAvailable, swapAvailable, chainId])
+  }, [isEuler, euler, eulerRows, values.withdrawAll, isSwap, swap, engine, values.mode, psmExit, asyncRedeem, vaultRouteAvailable, swapAvailable, chainId])
 
   const { loan, collateral } = view
 
@@ -281,13 +304,24 @@ function Workbench({ chainId }: { chainId: number }) {
     form.setValue('finalBorrow', '')
   }
 
-  const risk = useHealthConfirmation(view.after?.healthFactor, [view.account, values])
+  const risk = useHealthConfirmation(isEuler ? euler.plan?.worst.health : view.after?.healthFactor, [view.account, values])
   const canExecute = !!view.account && view.ready && risk.ready && !view.pending && !flow.running
   const execute = async () => {
     if (!canExecute) return
     const steps = view.buildSteps(risk.accepted)
     risk.onChange(false)
-    if (steps.length) await flow.run(steps, { successMessage: values.mode === 'deposit' ? 'Leverage executed' : 'Deleverage executed' })
+    if (!steps.length) return
+    const done = await flow.run(steps, { successMessage: values.mode === 'deposit' ? 'Leverage executed' : 'Deleverage executed' })
+    if (done && isEuler && form.getValues('marketId') === 'euler') {
+      if (values.mode === 'deposit') {
+        form.setValue('walletAssets', '')
+        form.setValue('finalBorrow', '')
+      } else if (values.withdrawAll) form.setValue('mode', 'deposit')
+      else {
+        form.setValue('repayAssets', '')
+        form.setValue('withdrawCollateral', '')
+      }
+    }
   }
   const amountAction = (label: string, onClick: () => void) => (
     <button type="button" className="text-[10px] font-semibold uppercase text-primary" onClick={onClick}>{label}</button>
@@ -297,31 +331,49 @@ function Workbench({ chainId }: { chainId: number }) {
     <div className="space-y-4">
       <PageHeader
         title="Leverage workbench"
-        description="Open, increase or unwind a leveraged position in a single Bundler3 transaction using Morpho flash loans."
+        description={isEuler ? 'Use a dedicated Euler sub-account. The wallet receives all proceeds.' : 'Open, increase or unwind a leveraged position in a single Bundler3 transaction using Morpho flash loans.'}
         meta={view.routeLabel && <Badge variant="outline" className="h-5 gap-1 font-mono text-[11px]">{isSwap ? <ArrowRightLeft className="size-3" /> : <Repeat className="size-3" />}{view.routeLabel}</Badge>}
       />
 
       <div className="grid items-start gap-4 [&>*]:min-w-0 xl:grid-cols-[380px_minmax(0,1fr)]">
         <Card className="gap-0 py-0">
           <CardHeader className="space-y-3 border-b px-3 py-3 [.border-b]:pb-3">
-            <MarketPicker chainId={chainId} value={values.marketId} onChange={(id) => { form.setValue('marketId', id); form.setValue('route', 'vault'); flow.reset() }} />
+            <MarketPicker chainId={chainId} value={values.marketId} onChange={(id) => {
+              if (isEuler !== (id === 'euler')) form.reset({ ...defaultLeverageForm, marketId: id })
+              else { form.setValue('marketId', id); form.setValue('route', 'vault') }
+              flow.reset()
+            }} />
             <Tabs value={values.mode} onValueChange={(v) => { form.setValue('mode', v as LeverageForm['mode']); flow.reset() }}>
               <TabsList className="h-8 w-full">
                 <TabsTrigger value="deposit" className="text-xs">Leverage</TabsTrigger>
                 <TabsTrigger value="redeem" className="text-xs">Deleverage / exit</TabsTrigger>
               </TabsList>
             </Tabs>
-            <ChoiceField
+            {isEuler ? <TextField control={form.control} name="subId" label="EVC sub-account" suffix="1–255" /> : <ChoiceField
               control={form.control} name="route" label="Route"
               hint="Vault: deposit into / redeem from the ERC-4626 collateral (direct or via LitePSM). Swap: trade loan ↔ collateral through Velora — works for any collateral."
               options={[
                 { value: 'vault', label: engine.route && !vaultRouteAvailable ? 'ERC-4626 (n/a)' : 'ERC-4626 / PSM' },
                 { value: 'swap', label: swapAvailable ? 'Swap · Velora' : 'Swap (n/a)', disabled: !swapAvailable },
               ]}
-            />
+            />}
           </CardHeader>
           <CardContent className="space-y-3 px-3 py-3">
-            {values.mode === 'deposit' ? (
+            {isEuler ? (
+              <>
+                {values.mode === 'deposit' ? <>
+                  <TextField control={form.control} name="walletAssets" label="Wallet input" suffix="WETH" />
+                  <TextField control={form.control} name="finalBorrow" label="Borrow & sell" suffix="USDC" />
+                </> : <>
+                  <SwitchField control={form.control} name="withdrawAll" label="Full exit" />
+                  {!values.withdrawAll && <>
+                    <TextField control={form.control} name="withdrawCollateral" label="Collateral to sell" suffix="WETH" />
+                    <TextField control={form.control} name="repayAssets" label="Repayment cap" suffix="USDC" />
+                  </>}
+                </>}
+                {euler.plan && <p className="break-all font-mono text-[11px] text-muted-foreground">{euler.plan.account}</p>}
+              </>
+            ) : values.mode === 'deposit' ? (
               <>
                 <TextField
                   control={form.control} name="walletAssets" label="Wallet input" suffix={loan.symbol}
@@ -383,18 +435,20 @@ function Workbench({ chainId }: { chainId: number }) {
                   Limits apply on every route using the minimum output. They do not apply when no debt remains.
                 </p>
                 <div className="grid grid-cols-3 gap-2">
-                  {isSwap && <TextField control={form.control} name="swapSlippageBps" label="Swap slippage" suffix="bps" />}
-                  {values.mode === 'deposit' ? (
-                    <TextField control={form.control} name="depositSlippageBps" label={isSwap ? 'Borrow slip.' : 'Vault slippage'} suffix="bps" />
-                  ) : (
-                    <>
-                      <TextField control={form.control} name="flashBufferBps" label="Flash buffer" suffix="bps" hint="Extra flash size to cover interest accrued before inclusion." />
-                      <TextField control={form.control} name="redeemSlippageBps" label={isSwap ? 'Repay slip.' : 'Slippage'} suffix="bps" />
-                    </>
-                  )}
+                  {!isEuler && <>
+                    {isSwap && <TextField control={form.control} name="swapSlippageBps" label="Swap slippage" suffix="bps" />}
+                    {values.mode === 'deposit' ? (
+                      <TextField control={form.control} name="depositSlippageBps" label={isSwap ? 'Borrow slip.' : 'Vault slippage'} suffix="bps" />
+                    ) : (
+                      <>
+                        <TextField control={form.control} name="flashBufferBps" label="Flash buffer" suffix="bps" hint="Extra flash size to cover interest accrued before inclusion." />
+                        <TextField control={form.control} name="redeemSlippageBps" label={isSwap ? 'Repay slip.' : 'Slippage'} suffix="bps" />
+                      </>
+                    )}
+                  </>}
                   {(values.mode === 'deposit' || !isSwap) && <TextField control={form.control} name="deadlineMinutes" label="Deadline" suffix="min" />}
                 </div>
-                <SwitchField control={form.control} name="autoRevoke" label="Auto-revoke authorization" hint="Revoke GeneralAdapter1's Morpho authorization at the end of the same transaction." />
+                {!isEuler && <SwitchField control={form.control} name="autoRevoke" label="Auto-revoke authorization" hint="Revoke GeneralAdapter1's Morpho authorization at the end of the same transaction." />}
               </CollapsibleContent>
             </Collapsible>
           </CardContent>
@@ -406,15 +460,16 @@ function Workbench({ chainId }: { chainId: number }) {
               <Info className="size-5 text-muted-foreground" />
               <p className="text-sm font-medium">Pick a market to build a leveraged position</p>
               <p className="max-w-md text-xs text-muted-foreground">
-                ERC-4626 collateral can be minted directly or through LitePSM (e.g. USDC → USDS → sUSDS). Any other collateral is reached by swapping through Velora. Custom PSM routes live in Settings.
+                {chainId === 1 && 'Euler supports eWETH-2 / eUSDC-2 through a direct pair. '}
+                Morpho supports direct ERC-4626 deposits, LitePSM and Velora swaps. Custom PSM routes live in Settings.
               </p>
             </Card>
           ) : (
             <>
-              {view.error && !view.pending && <Alert variant="destructive"><AlertTriangle /><AlertDescription>{view.error}</AlertDescription></Alert>}
+              {view.error && !view.pending && <Alert variant="destructive"><AlertTriangle /><AlertDescription>{view.error}{isEuler && <button className="underline" onClick={() => euler.retry()}>Refresh</button>}</AlertDescription></Alert>}
               <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
                 <Section title={<span className="flex items-center gap-2">Position {view.pending && <Loader2 className="size-3 animate-spin" />}</span>}>
-                  <Preview rows={view.stale ? positionCompare(view.before, undefined, loan, collateral) : positionCompare(view.before, view.after, loan, collateral)} className="bg-card" />
+                  <Preview rows={isEuler ? eulerRows.positions : view.stale ? positionCompare(view.before, undefined, loan, collateral) : positionCompare(view.before, view.after, loan, collateral)} className="bg-card" />
                   {view.stale && <p className="mt-2 text-[11px] text-muted-foreground">Waiting for fresh quotes; the result appears once they load.</p>}
                 </Section>
                 <Section title="Execution">
@@ -438,14 +493,14 @@ function Workbench({ chainId }: { chainId: number }) {
               <Card className="gap-0 py-0">
                 <CardHeader className="flex-row items-center justify-between border-b px-3 py-2 [.border-b]:pb-2">
                   <CardTitle className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Bundle</CardTitle>
-                  <span className="num text-[11px] text-muted-foreground">{view.actions ? `${view.actions.length} top-level actions · Bundler3 → GeneralAdapter1` : '—'}</span>
+                  <span className="num text-[11px] text-muted-foreground">{isEuler ? 'EVC → Direct pair → SwapVerifier' : view.actions ? `${view.actions.length} top-level actions · Bundler3 → GeneralAdapter1` : '—'}</span>
                 </CardHeader>
                 <CardContent className="space-y-3 px-3 py-3">
                   {view.actions && <ActionTree actions={view.actions} />}
                   {view.rawDetails != null && (
                     <Collapsible>
                       <CollapsibleTrigger className="group flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground">
-                        Raw actions & typed data <ChevronDown className="size-3 transition-transform group-data-[state=open]:rotate-180" />
+                        {isEuler ? 'EVC calls & permissions' : 'Raw actions & typed data'} <ChevronDown className="size-3 transition-transform group-data-[state=open]:rotate-180" />
                       </CollapsibleTrigger>
                       <CollapsibleContent>
                         <pre className="mt-2 max-h-72 max-w-full overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-[10px] leading-relaxed">{stringifyForDisplay(view.rawDetails)}</pre>
@@ -453,9 +508,10 @@ function Workbench({ chainId }: { chainId: number }) {
                     </Collapsible>
                   )}
                   <Separator />
-                  <RevokeAllowance chainId={chainId} flow={flow} token={swap.detail.loanToken}
+                  {isEuler ? <RevokeAllowance chainId={chainId} flow={flow} token={weth} spender={cv} decimals={18} label="WETH → eWETH-2" />
+                    : <RevokeAllowance chainId={chainId} flow={flow} token={swap.detail.loanToken}
                     spender={getChainAddresses(chainId).bundler3.generalAdapter1} decimals={swap.detail.loan?.decimals}
-                    label={`${swap.detail.loan?.symbol ?? 'Loan'} → GeneralAdapter1`} />
+                    label={`${swap.detail.loan?.symbol ?? 'Loan'} → GeneralAdapter1`} />}
                   {view.ready && !view.pending && risk.error && <p className="text-xs text-destructive">{risk.error}</p>}
                   {view.ready && !view.pending && <HealthConfirmation risk={risk} disabled={flow.running} />}
                   <TxSteps steps={flow.steps} chainId={chainId} />
@@ -465,7 +521,8 @@ function Workbench({ chainId }: { chainId: number }) {
                     </Button>
                   ) : <div className="[&>button]:h-9 [&>button]:w-full"><WalletButton /></div>}
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    {isSwap ? 'The swap is requoted' : 'State, nonce and vault quotes are refreshed'} right before signing. You sign a Morpho authorization for GeneralAdapter1 (off-chain) and send one transaction{values.autoRevoke ? '; the authorization is revoked at the end of the same transaction' : ''}.
+                    {isEuler ? 'The quote and account are rechecked before each signature. Opening uses an exact WETH approval followed by one EVC batch. Revoke any unused approval after cancellation.' : <>
+                    {isSwap ? 'The swap is requoted' : 'State, nonce and vault quotes are refreshed'} right before signing. You sign a Morpho authorization for GeneralAdapter1 (off-chain) and send one transaction{values.autoRevoke ? '; the authorization is revoked at the end of the same transaction' : ''}.</>}
                   </p>
                 </CardContent>
               </Card>

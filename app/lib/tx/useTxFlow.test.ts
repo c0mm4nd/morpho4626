@@ -28,7 +28,7 @@ vi.mock('wagmi/actions', () => ({
   ...actions, getPublicClient: () => actions, getAccount: () => wallet,
   waitForTransactionReceipt: async () => { throw new Error('nonce too low') },
 }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/data/display', () => ({ explorerUrl: () => undefined }))
 vi.mock('@tanstack/react-query', () => ({
   onlineManager: { isOnline: () => true }, useQueryClient: () => ({ invalidateQueries: vi.fn() }),
@@ -242,4 +242,24 @@ it('stops before signing if a mined approval differs from the exact amount', asy
   expect(await render().run([approval, { ...sign, run }])).toBe(false)
   expect(run).not.toHaveBeenCalled()
   expect(render().steps.some(s => s.revoke)).toBe(true)
+})
+
+it('keeps a reused Euler grant recoverable on refusal', async () => {
+  actions.readContract.mockResolvedValue(approval.amount)
+  actions.simulateContract.mockResolvedValue({ request: {} })
+  actions.writeContract.mockRejectedValue(Error('declined'))
+  expect(await render().run([{ ...approval, recoverReused: true }, operation])).toBe(false)
+  expect(render().steps.some(s => s.revoke)).toBe(true)
+})
+
+it('continues cleanup after a mined transaction fails result verification', async () => {
+  const verify = vi.fn().mockRejectedValue(Error('Missing transfers'))
+  actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+    .mockResolvedValueOnce(1n).mockResolvedValueOnce(0n)
+  actions.simulateContract.mockResolvedValue({ request: {} })
+  expect(await render().run([approval, { ...operation, verify }])).toBe(false)
+  expect(verify).toHaveBeenCalledTimes(1)
+  expect(actions.sendTransaction).toHaveBeenCalledTimes(2)
+  expect(render().steps.map(s => s.status)).toEqual(['done', 'error', 'done'])
+  expect(render().steps[1].label).toMatch(/Mined, verification failed/)
 })

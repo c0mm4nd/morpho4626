@@ -12,7 +12,7 @@ import { useConfig, usePublicClient, useReadContracts } from 'wagmi'
 import { readContracts } from 'wagmi/actions'
 import { buildSwapDeleveragePlan, buildSwapLeveragePlan, type SwapPlan, type SwapSellQuote } from '../../../sdk/morphoSwapLeverage.js'
 import { useMarketDetail } from '@/lib/blue/useMarketDetail'
-import { signBundle } from '../leverage/signBundle'
+import { leverageSteps } from '../leverage/executor'
 import { checkConfirmedPosition, positionGuard } from '../blue/positionGuard'
 import { checkFreshLeverageRisk, leverageRiskError } from '../leverage/risk'
 import type { LeverageForm } from '@/lib/leverage/useLeverageEngine'
@@ -143,11 +143,9 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
       : []
     // Nothing reaches the wallet (not even the approval) before a bundle built from a fresh position and a
     // fresh quote validates; the signing step requotes and rebuilds once more right before signing.
-    const sign: TxStep = {
-      kind: 'task',
-      label: 'Requote swap and sign Morpho authorization',
-      wallet: true,
-      run: async () => {
+    return leverageSteps({
+      protocol: 'morpho', route: 'swap', config, chainId, user, beforeSign,
+      rebuild: async () => {
         // Fresh position, nonce and quote right before signing so calldata and authorization match current state.
         const [freshPosition, [freshNonce, freshAuthorized]] = await Promise.all([
           refreshPosition(),
@@ -166,19 +164,15 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
         if (fullExit && (fresh.finalPosition.collateral !== 0n || fresh.finalPosition.borrowShares !== 0n)) {
           throw new Error('The position changed and this exit would not close it fully; review the preview and retry.')
         }
-        return signBundle(config, chainId, user, fresh.actions, beforeSign)
+        return fresh.actions
       },
-    }
-    return [{
-      kind: 'task',
-      label: 'Requote and check the bundle',
-      run: async () => {
+      prepare: async () => {
         const freshPosition = await refreshPosition()
         const swap = await fetchSellQuote(quoteRequest)
         checkBundle(freshPosition, build(swap, nonce ?? 0n, isAuthorized ?? false, freshPosition))
-        return [...approve, sign]
+        return approve
       },
-    }]
+    })
   }
 
   return {

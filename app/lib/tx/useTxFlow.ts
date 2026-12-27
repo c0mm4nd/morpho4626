@@ -1,7 +1,7 @@
 import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
-import { BaseError, erc20Abi, type Abi, type Address, type Hex } from 'viem'
+import { BaseError, erc20Abi, type Abi, type Address, type Hex, type TransactionReceipt } from 'viem'
 import { useAccount, useConfig } from 'wagmi'
 import {
   call, getAccount, getPublicClient, readContract, sendTransaction, simulateContract, switchChain, writeContract,
@@ -19,8 +19,8 @@ export type ContractCall = {
 }
 
 export type TxStep =
-  | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; standalone?: boolean; beforeSign?: () => Promise<void> }
-  | { kind: 'call'; label: string; call: ContractCall; settle?: Settlement; expectedResult?: bigint; maximumResult?: bigint; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
+  | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; standalone?: boolean; recoverReused?: boolean; beforeSign?: (current?: bigint) => Promise<void> }
+  | { kind: 'call'; label: string; call: ContractCall; settle?: Settlement; verify?: (receipt: TransactionReceipt) => Promise<string>; expectedResult?: bigint; maximumResult?: bigint; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
   | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint; beforeSign?: () => Promise<void> }
   /** Runs arbitrary async work (e.g. typed-data signatures) and may return extra steps to append. */
   | { kind: 'task'; label: string; run: () => Promise<TxStep[] | void>; /** The task asks the wallet for something (e.g. a signature). */ wallet?: boolean }
@@ -96,6 +96,7 @@ export function useTxFlow(chainId: number) {
       ])
     }
     let settled = false
+    let verificationFailed = false
     try {
       // Switch the wallet's chain only right before the first step that talks to the wallet, so checks in
       // leading `task` steps (fresh state, risk limits) run before the wallet sees any request at all.
@@ -113,7 +114,10 @@ export function useTxFlow(chainId: number) {
           const allowance = await allowanceOf(approval)
           if (allowance === step.amount) {
             if (allowance === 0n) clearRecovery(step)
-            else pendingGrants.set(approvalKey(approval), approval)
+            else {
+              pendingGrants.set(approvalKey(approval), approval)
+              if (step.recoverReused) recoverable.set(approvalKey(approval), approval)
+            }
             update(index, { status: 'skipped' })
             continue
           }
@@ -131,7 +135,7 @@ export function useTxFlow(chainId: number) {
           const data = approveData(step)
           const result = await call(config, { chainId, account, to: step.token, data })
           checkApproval(result.data)
-          await step.beforeSign?.()
+          await step.beforeSign?.(allowance)
           checkWallet()
           hash = await sendTransaction(config, { chainId, account, to: step.token, data })
         } else if (step.kind === 'call') {
@@ -207,7 +211,21 @@ export function useTxFlow(chainId: number) {
         }
         if (step.kind === 'call') step.onConfirmed?.()
         const url = explorerUrl(chainId, `tx/${hash}`)
-        if (step.kind === 'call' && step.settle) {
+        if (step.kind === 'call' && step.verify) {
+          settled = true
+          try {
+            const label = await step.verify(receipt)
+            update(index, { label })
+            toast.success(label)
+          } catch (error) {
+            const label = `Mined, verification failed. ${errorMessage(error)}`
+            verificationFailed = true
+            update(index, { label, status: 'error' })
+            toast.warning(label)
+            // The operation was mined. Still read and clear the exact grant.
+            continue
+          }
+        } else if (step.kind === 'call' && step.settle) {
           settled = true
           // A missing log must never prevent a subsequent allowance cleanup.
           let result
@@ -228,6 +246,7 @@ export function useTxFlow(chainId: number) {
         }))
         setRecovery(current => current.filter(a => !cleared.has(approvalKey(a))))
       }
+      if (verificationFailed) return false
       if (successMessage && !settled) toast.success(successMessage)
       return true
     } catch (error) {

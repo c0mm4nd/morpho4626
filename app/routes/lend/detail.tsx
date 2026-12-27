@@ -7,7 +7,8 @@ import { address, numeric, parseEach } from '@/lib/protocols/parse'
 import { useQuery } from '@tanstack/react-query'
 import { ExternalLink } from 'lucide-react'
 import { useMemo } from 'react'
-import { useParams } from 'react-router'
+import { dv } from '@/lib/leverage/euler/route'
+import { Link, useParams } from 'react-router'
 import { formatUnits } from 'viem'
 import { z } from 'zod'
 import { AddressLink, Apy, chainName, PageHeader, Section, Stat, StatGrid, TokenIcon, Utilization } from '@/components/data/display'
@@ -77,6 +78,9 @@ function LendDetailView({ row }: { row: LendingRow }) {
         actions={<a href={protocols[row.protocol].site} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">Open in {protocols[row.protocol].name} <ExternalLink className="size-3" /></a>}
       />
       <Alert><AlertDescription>{readOnlyReason(row) && 'Read-only · '}Source · {sources[row.protocol]}</AlertDescription></Alert>
+      {row.protocol === 'lista' && <p className="text-xs text-muted-foreground">Leverage not supported yet. Lista cannot enforce full debt settlement at execution through a verified contract path.</p>}
+      {row.protocol === 'euler' && row.chainId === 1 && row.key.split(':')[2]?.toLowerCase() === dv.toLowerCase() &&
+        <Link className="text-xs text-primary hover:underline" to="/leverage?chain=1&market=euler">Leverage eWETH-2 / eUSDC-2 →</Link>}
       <StatGrid>
         <Stat label="Total supply" value={row.supplyUsd == null ? '—' : fmt.usd(row.supplyUsd)} sub={row.supplyAssets != null ? `${fmt.amount(row.supplyAssets, row.loan?.decimals)} ${row.loan?.symbol ?? ''}` : undefined} />
         <Stat label="Total borrow" value={fmt.usd(row.borrowUsd)} sub={row.borrowAssets != null ? `${fmt.amount(row.borrowAssets, row.loan?.decimals)} ${row.loan?.symbol ?? ''}` : undefined} />

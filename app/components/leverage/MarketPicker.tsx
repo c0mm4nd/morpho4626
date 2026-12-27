@@ -1,3 +1,6 @@
+import { useAccount } from 'wagmi'
+import { useQuery } from '@tanstack/react-query'
+import { atomicWallet } from '@/lib/leverage/capabilities'
 import { Check, ChevronsUpDown } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { erc4626Abi, type Address } from 'viem'
@@ -42,6 +45,13 @@ function useCollateralRoutes(chainId: number, rows: MarketRow[]) {
 
 export function MarketPicker({ chainId, value, onChange }: { chainId: number; value: string; onChange: (marketId: string) => void }) {
   const [open, setOpen] = useState(false)
+  const { address, connector } = useAccount()
+  const atomic = useQuery({
+    queryKey: ['wallet_getCapabilities', address, connector?.uid, chainId],
+    enabled: open && !!address && !!connector, retry: false,
+    queryFn: async () => atomicWallet(await connector!.getProvider(), address!, chainId),
+  })
+  const euler = chainId === 1 && value === 'euler'
   const [compatibleOnly, setCompatibleOnly] = useState(true)
   const { rows, isLoading: listing, settling, error: listError, incomplete } = useMarketRows(chainId)
   const sized = useMemo(() => rows.filter((r) => (r.supplyUsd ?? 0) >= 10_000).sort((a, b) => (b.supplyUsd ?? 0) - (a.supplyUsd ?? 0)), [rows])
@@ -53,7 +63,7 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" role="combobox" aria-expanded={open} className="h-10 w-full justify-between px-2.5">
-          {selected ? <TokenPair collateral={selected.collateral} loan={selected.loan} sub={`LLTV ${fmt.limit(selected.lltv)} · ${fmt.usd(selected.liquidityUsd)} liquidity`} /> : <span className="text-muted-foreground">{value ? <span className="font-mono text-xs">{value.slice(0, 10)}…{value.slice(-6)}</span> : 'Select a market…'}</span>}
+          {euler ? <span className="text-xs">Euler v2 · eWETH-2 / eUSDC-2</span> : selected ? <TokenPair collateral={selected.collateral} loan={selected.loan} sub={`LLTV ${fmt.limit(selected.lltv)} · ${fmt.usd(selected.liquidityUsd)} liquidity`} /> : <span className="text-muted-foreground">{value ? <span className="font-mono text-xs">{value.slice(0, 10)}…{value.slice(-6)}</span> : 'Select a market…'}</span>}
           <ChevronsUpDown className="size-3.5 opacity-50" />
         </Button>
       </PopoverTrigger>
@@ -66,7 +76,12 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
           </div>
           <CommandList className="max-h-80">
             <CommandEmpty>{listError ? 'Could not load markets; retry later.' : probeFailed && compatibleOnly ? 'Could not check which markets are compatible; retrying. Turn off "compatible only" to see all.' : listing || settling || isLoading ? 'Loading markets…' : 'No market found.'}</CommandEmpty>
-            <CommandGroup>
+            {chainId === 1 && <CommandGroup heading="Euler v2 · Direct pair">
+              <CommandItem value="Euler eWETH-2 eUSDC-2 WETH USDC" onSelect={() => { onChange('euler'); setOpen(false) }}>
+                <Check className={cn('size-3.5', !euler && 'opacity-0')} /> eWETH-2 / eUSDC-2
+              </CommandItem>
+            </CommandGroup>}
+            <CommandGroup heading="Morpho">
               {visible.map((row) => {
                 const kind = kinds.get(row.id)
                 return (
@@ -87,6 +102,9 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
               })}
             </CommandGroup>
           </CommandList>
+          {chainId === 1 && !atomic.data && <p className="border-t p-2 text-[11px] text-muted-foreground">
+            Aave, SparkLend and Fluid leverage require a wallet with atomic batches already enabled. Standard wallets can still use direct lending.
+          </p>}
         </Command>
       </PopoverContent>
     </Popover>

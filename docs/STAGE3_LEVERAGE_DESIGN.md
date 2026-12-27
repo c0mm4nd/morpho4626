@@ -147,10 +147,50 @@ bash scripts/stage3-poc/run.sh
 - 记录中 events 按日志顺序列发出者、名称和 ABI 参数（viem 输出 indexed 参数在前，其余参数在后），未解码项保留 topics 与 data。普通钱包的 grants 顺序为 C→协议、C→路由、D→协议、D→路由，transit 为路由 C、D、桥接币。委托变体另记 credits、aToken→GA1、迁移器 D→Pool、adapter C→Augustus 以及 Bundler3、GA1、迁移器、V、adapter 各自的 C/D/aToken。Euler 的 transit 按 A、V、Swapper、EVC、Router 各 C/D，grants 为 U 的 C→CV、D→DV 和 V 的 C→CV，shared 为 Swapper 的 C/D→Router、D→DV。前述临时额度和中转余额均为零，shared 的含义见 Euler 专节。失败轨迹的 USDC 实现 `0x43506849d7c04f9138d1a2050bbf3a0c054402dd` 来自 USDC 的 keccak256(org.zeppelinos.proxy.implementation) 槽，Moolah 和 USD1 的 `0x9321587ea0dc8247f8f03e8696c047b2713bb79a`、`0x694aa534bdef8ed63244eb902e7914e527891f08` 来自各自 EIP-1967 implementation 槽。
 - 原型仅执行固定样本，卖量按开仓报价比例留 5% 余量并复查反向 minOut，未把 5% 当滑点或费用。产品须由反向报价求满足下限的最小 X 并展示，避免多卖。原型以真实回执验证资金路径，没有实现钱包交互、完整签名前守卫、全市场枚举或持续监控。未测试其他链、Pool 自身闪贷、Fluid DEX 回调、Moolah 专用回调和独立 permit。
 
-## 审核决定与实现验收
+## 决定
 
-1. 是否接受非 Euler 先限已有原子批处理钱包和单轮低倍仓位，Fluid 新 NFT 独立准备。建议接受，普通 EOA 继续用二阶段功能。Aave 可在独立验收后增加闪贷部分减仓。
-2. 是否接受按二阶段规则披露自定义 HF/LTV、份额和 Fluid 费率的入块保护缺口。若要求全部链上强制，关闭未能强制的方向。不得放松全退硬约束。
-3. 是否将 Euler 覆盖限制于可安全直连的交易对。建议限制，不扩大常驻授权例外。Lista 建议等有官方清债断言再提供整组功能。
+1. 接受钱包覆盖范围。除 Euler 外，新增协议首版仅支持已具备 EIP-5792 原子批处理能力的钱包和单轮低倍杠杆。按账户和链读取 `wallet_getCapabilities`，只接受 `atomic.status=supported`，发送须用 `wallet_sendCalls` 并要求 `atomicRequired`。不代开 EIP-7702 等账户代码委托，不接受需要升级的 ready，不允许顺序发送代替原子性。普通 EOA 隐藏这些路由，说明原因，保留第二阶段功能。既有 Morpho 路径保持不变。
+2. 接受链上保护边界。自定义 HF/LTV、份额价格和 Fluid 费率沿用第二阶段的严格签前检查和确认页披露。全额退出必须由链上零债断言或等价机制保证全部清偿或整笔回退。
+3. Euler 只走核验过的直连交易对和 SwapVerifier。价格不佳、报价缺失时停止。禁用官方 Swapper 分支，不扩大授权例外，不设置长期 operator。
+4. 暂缓 Lista 全组杠杆，界面显示 “Leverage not supported yet” 并解释官方路径尚不能在执行时强制清偿全部债务。找到并验证该路径后再开放。
 
-实现前先抽取统一确认、预算、授权恢复和回执模型，再按首页顺序逐个验收。每个方向至少注入末次报价期间仓位变化、授权后模拟变化、旧债缓冲内外、抵押与债务同时变化、费率增加、滑点差一个单位、HF 1.05/1.0 两侧、撤销拒签、历史余额及回退哈希。必须以完整模拟和真实分叉回执验证原子性，保留第二阶段的 Morpho 三路线及公共回归。
+实现顺序为公共模型 → Euler（A 批）→ Aave → SparkLend → Fluid T1。每个方向验证报价期间和签名前仓位变化、旧债缓冲、费用和滑点边界、低 HF 确认、撤销、历史余额及回退哈希。保留 Morpho 三路线及公共回归。
+
+## A 批实现与验收
+
+### 公共模型
+
+[执行入口](../app/lib/leverage/executor.ts)按协议分派。Morpho 保留原 SDK action、授权签名顺序、仓位守卫和报价逻辑。Euler 的[确认模型](../app/lib/leverage/execution.ts)将每次重建的固定字段、编码后调用、旧债、费用、各腿份额和最差结果与点击确认时的计划比较，不在批准后滚动基准。开仓只允许钱包给 CV 精确额度，替换非零值须先归零。重用精确额度而后拒签也提供撤销入口。回执核验失败时保留哈希并继续清理。
+
+钱包能力只认可 [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792) 的 supported。公共代码提供原子请求编码、ERC-20 与信用委托权限的读回和批内清零。A 批不发送其他新协议的批次，接入各协议时仍须验证完整模拟和钱包批次状态、回执。普通 EOA 可执行 Euler 和原有 Morpho 交易。
+
+### Euler 选择与保护
+
+- 唯一入口为 Ethereum eWETH-2 / eUSDC-2，使用独占 XOR 子账户 1–255。开仓要求空仓，减仓要求单抵押、单 controller、无 DV 存款。Factory 返回的两库实现均须为 `0x8Ff1C814719096b61aBf00Bb46EAd0c9A529Dd7D`，核验代理元数据、零 hook、EVC、资产、USD 计价单位、交易对和参与者权限。升级后须重新核验。
+- 直连价格采用两个首版上限。V2 价格冲击最多 50 bp，含费输出相对 Euler oracle 最多折价 100 bp。交易的卖量和输出都锁定，滑点为 0，报价改善不追加收益，变差不能满足原输出时重新报价或链上回退。有效期 1–30 分钟。同一轮定价和模拟跨块则停止。禁用 Swapper。部分去杠杆同时指定卖量和还款上限，最差 LTV 须降低。用户自定义阈值和份额价格只在签前检查。
+- 空仓借款直接以本金为上限。对旧债用 debtOfExact 和 interestAccumulator 比较未转为 USDC 整数前的取整区间，另限计息 10 bp。按照 [EVK repayWithShares](https://github.com/euler-xyz/euler-vault-kit/blob/master/src/EVault/modules/Borrowing.sol) 的封顶和向上取整，准入要求每个 DV 最小份额对应的资产小于两个最小单位。skim 向下与还款向上各损失不足一个份额，剩余赎回向下取整，整数损失上界取 4 个 USDC 最小单位。全退固定输出为 K，卖量用 V2 公式反解向上取整，偿还上限为 K−4。即使入块时转换率漂移，总卖出所得仍锁定为 K，未清债就由 [SwapVerifier](https://github.com/euler-xyz/evk-periphery/blob/main/src/Swaps/SwapVerifier.sol) 的 verifyDebtMax(0) 回退，随后关闭 controller、赎回全部抵押并取消抵押。预算太小或模拟无法赎回余份额则不报价。
+- eth_simulateV1 可用时模拟准备与 EVC 批次。方法缺失时先用份额预览和 oracle 投影，授权后必须经过完整 batchSimulation、AccountLens 和实际 batch 模拟。中转账户历史余额或 DV 超额非零时拒绝。签后额外转入由回执单列，不能抵扣固定交易对输出。仅钱包接收赎回和找零。EVC 自身的偿付检查、固定输出、截止时间、债务上限在链上执行。
+
+### 实测
+
+[模拟钱包脚本](../scripts/stage3-a/euler.fork.test.ts)直接调用产品计划和签前守卫。[原始 JSONL](../scripts/stage3-a/euler.jsonl)记录钱包、子账户、区块哈希、交易哈希、事件及每步仓位。logs 每项依次为发出地址、topics 和 data。transit 为子账户、SwapVerifier、EVC 各自的 WETH 和 USDC。approval 和 temporary 分别是用户和 SwapVerifier 给 CV 的 WETH 额度。每个正常步骤后两项额度、中转、DV 份额及超额均为 0，相关 operator 均为 false。
+
+| 动作 | CV 份额（原始） | 债务 USDC | 钱包 WETH | 钱包 USDC |
+|---|---:|---:|---:|---:|
+| 包装后 | 0 | 0 | 0.2 | 0 |
+| 开仓 | 227283836038892473 | 60 | 0 | 0 |
+| 卖 0.01 WETH | 217736238341430801 | 45.000001 | 0 | 0.672926 |
+| 全退 | 0 | 0 | 0.199312572330821913 | 0.717923 |
+
+Borrow 60，部分 Repay 15，含转换成本 15.000002。全退卖 0.028740855717094584 WETH，预算 45.045001 USDC，Repay 45.000002，含转换成本 45.000004。两库份额、抵押列表和 controller 均清空。另用注入钱包在工作台实跑低 HF 勾选和三个正常动作，独立分叉的时间推进略有不同。
+
+- 签前增加 1 个最小单位的本金、最后一次模拟期间增借均停止。只推进 12 秒的计息分支通过。开仓借 1490 USDC 时 HF 1.036051904047987453，须单独确认。把最小 HF 提高 1 或最大 LTV 降低 1 个 WAD 精度单位均被拒绝。另验证 1 wei 历史余额、缺少 eth_simulateV1 时准备后的完整模拟及撤销。
+- 先真实签署 nonce n+1 的退出，再用 n 借款，随后广播已签名交易。独立快照中同一已签退出哈希在增借 0.000001 USDC 时成功清零，在增借 1 USDC 时整批回退，零日志，份额、权限与钱包余额不变。快照重用块高和哈希。计息仍可推进。
+- [回归索引](../scripts/stage3-a/regression.tsv)中 actionEnd 两列为整个动作结束后的份额和抵押。Ethereum 26716021 上 ERC-4626、LitePSM、Velora 各跑开仓、部分和全退，12 笔回执成功。LitePSM 退出沿用 Velora。三组最终债务和抵押均为 0，用户对 GA1 的额度、Morpho 授权及适配器残余归零。另抽样 Blue 供取借还。26716965 上 Aave Core、SparkLend 各 11 笔。26717329 上 Fluid T1、Euler 基础交易、Lista 分别 11、9、12 笔。基础交易回归沿用本地分叉备资及历史目录。Dashboard 复用历史快照，26/26 样本的 Morpho 正文、行和告警一致，未比较独立的其他协议及 Merkl 区域。
+
+复现时先运行第一条命令，在另一终端执行第二条。脚本仅连接固定回环地址，检查链、分叉和 Osaka，使用随机钱包，测试时钟跟随分叉，退出恢复快照。输出写到 `/tmp/euler-osaka.jsonl`。不设置环境变量时常规测试跳过此联网分叉用例。
+
+```sh
+anvil --host 127.0.0.1 --port 19943 --hardfork osaka --fork-block-number 26717329 --fork-url https://eth-mainnet.public.blastapi.io --no-rate-limit --silent
+OSAKA_EULER=1 npx vitest run scripts/stage3-a/euler.fork.test.ts
+```
