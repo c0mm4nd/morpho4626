@@ -28,7 +28,7 @@ export type ExecutionPlan = {
   legs: Outcomes[]
   calls: ContractCall[]
   // An exit proof is constructed by the protocol encoder, never inferred from a receipt.
-  exitProof?: 'verifyDebtMax' | 'repayMax'
+  exitProof?: 'verifyDebtMax' | 'repayMax' | 'fluidMax'
   budget: bigint
   funded: boolean
 }

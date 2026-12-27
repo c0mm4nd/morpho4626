@@ -1,3 +1,4 @@
+import { vault as fluidVault } from '@/lib/leverage/fluid/route'
 import { markets, weth, usdc } from '@/lib/leverage/pool/route'
 import { PoolAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
 import { isSupportedChain } from '@/lib/wagmi'
@@ -84,6 +85,8 @@ function LendDetailView({ row }: { row: LendingRow }) {
         markets[row.protocol].pool.toLowerCase() === row.pool?.toLowerCase() &&
         [weth, usdc].some(token => token.toLowerCase() === row.loan?.address.toLowerCase()) &&
         <Link className="text-xs text-primary hover:underline" to={`/leverage?chain=1&market=${row.protocol}`}>Leverage WETH / USDC →</Link>}
+      {row.protocol === 'fluid' && row.chainId === 1 && row.fluid?.address.toLowerCase() === fluidVault.toLowerCase() &&
+        <Link className="text-xs text-primary hover:underline" to="/leverage?chain=1&market=fluid">Leverage an existing NFT · Atomic wallet required →</Link>}
       {row.protocol === 'euler' && row.chainId === 1 && row.key.split(':')[2]?.toLowerCase() === dv.toLowerCase() &&
         <Link className="text-xs text-primary hover:underline" to="/leverage?chain=1&market=euler">Leverage eWETH-2 / eUSDC-2 →</Link>}
       <StatGrid>

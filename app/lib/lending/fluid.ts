@@ -12,13 +12,13 @@ import { approve, deny, readToken, repaymentBudget, risk, unleveraged, type Inpu
 import { minimumMessage, readLiquidityMinimum } from './fluidLiquidity'
 import { fluidFee, fullCost, projectFluid, unpackPosition, type RawPosition } from './fluidMath'
 
-const operate = parseAbi([
+export const operate = parseAbi([
   'function fetchLatestPosition(int256,uint256,uint256,uint256) view returns (int256,uint256,uint256,uint256,uint256)',
   'function operate(uint256,int256,int256,address) payable returns (uint256,int256,int256)',
   'event LogOperate(address user,uint256 nftId,int256 col,int256 debt,address to)',
 ])
 
-type FluidState = RawPosition & {
+export type FluidState = RawPosition & {
   user: Address; owner: Address; nft: bigint; vault: Address; deposited: bigint; debt: bigint
   loan: Token; collateral: Token; price: bigint; operatePrice: bigint; lt: number; maxLimit: number; factor: number; fee: number
   collateralMinimum: bigint; loanMinimum: bigint
@@ -95,10 +95,13 @@ export async function fluidNfts(client: PublicClient, chainId: number, user: Add
   return ids.filter((_, i) => isAddressEqual(vaults[i]!, vault))
 }
 
-export async function readFluid(client: PublicClient, row: LendingRow, user: Address, nft: bigint): Promise<MarketState> {
+type FluidMarket = Pick<LendingRow, 'chainId' | 'loan' | 'collateral'> & {
+  fluid?: Pick<NonNullable<LendingRow['fluid']>, 'type' | 'id' | 'address'>
+}
+
+export async function readFluidState(client: PublicClient, row: FluidMarket, user: Address, nft: bigint, blockNumber: bigint) {
   if (row.fluid?.type !== '1') throw new Error('Smart vaults T2–T4 are read-only.')
   const vault = getAddress(row.fluid.address)
-  const blockNumber = await latestBlock(client)
   const base = { address: resolver[row.chainId]!, abi, blockNumber }
   const [data, position, registered, word] = await Promise.all([
     client.readContract({ ...base, functionName: 'getVaultEntireData', args: [vault] }),
@@ -138,10 +141,18 @@ export async function readFluid(client: PublicClient, row: LendingRow, user: Add
     collateralRaw = debtRaw ? currentCol : 0n
   }
   const rawPosition = { collateralRaw, debtRaw, supplyIndex, borrowIndex }
+  const state: FluidState = { user, owner: p?.owner ?? user, vault, nft, deposited, debt, price, lt, loan, collateral,
+    factor: configs.collateralFactor, operatePrice: configs.oraclePriceOperate, maxLimit: configs.liquidationMaxLimit,
+    fee: configs.borrowFee, collateralMinimum, loanMinimum, withdrawable, borrowable, minimum, ...rawPosition }
+  return { state, word, data, position: p }
+}
+
+export async function readFluid(client: PublicClient, row: LendingRow, user: Address, nft: bigint): Promise<MarketState> {
+  const blockNumber = await latestBlock(client)
+  const { state, data: { configs } } = await readFluidState(client, row, user, nft, blockNumber)
+  const { loan, collateral, deposited, debt, minimum, price, lt, borrowable, withdrawable } = state
   return { blockNumber, loan, collateral, deposited, debt, minimum, health: fluidHealth(deposited, debt, price, lt) ?? unleveraged,
-    max: { borrow: borrowable, repay: fullCost(rawPosition), withdrawCollateral: min(deposited, withdrawable) },
+    max: { borrow: borrowable, repay: fullCost(state), withdrawCollateral: min(deposited, withdrawable) },
     description: `T1 · Withdrawal gap ${configs.withdrawalGap / 100}% · Liquidation max ${configs.liquidationMaxLimit / 100}%. Final amounts include protocol rounding.`,
-    quote: async (input, confirmed) => planFluid({ user, owner: p?.owner ?? user, vault, nft, deposited, debt, price, lt, loan, collateral,
-      factor: configs.collateralFactor, operatePrice: configs.oraclePriceOperate, maxLimit: configs.liquidationMaxLimit,
-      fee: configs.borrowFee, collateralMinimum, loanMinimum, withdrawable, borrowable, minimum, ...rawPosition }, input, confirmed) }
+    quote: async (input, confirmed) => planFluid(state, input, confirmed) }
 }

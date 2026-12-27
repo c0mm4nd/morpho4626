@@ -53,6 +53,7 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
     queryFn: async () => atomicWallet(await connector!.getProvider(), address!, chainId, connector!.id),
   })
   const pool = chainId === 1 && (value === 'aave' || value === 'spark') ? markets[value] : undefined
+  const fluid = chainId === 1 && value === 'fluid'
   const euler = chainId === 1 && value === 'euler'
   const [compatibleOnly, setCompatibleOnly] = useState(true)
   const { rows, isLoading: listing, settling, error: listError, incomplete } = useMarketRows(chainId)
@@ -65,7 +66,7 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" role="combobox" aria-expanded={open} className="h-10 w-full justify-between px-2.5">
-          {pool ? <span className="text-xs">{pool.label} · WETH / USDC</span> : euler ? <span className="text-xs">Euler v2 · eWETH-2 / eUSDC-2</span> : selected ? <TokenPair collateral={selected.collateral} loan={selected.loan} sub={`LLTV ${fmt.limit(selected.lltv)} · ${fmt.usd(selected.liquidityUsd)} liquidity`} /> : <span className="text-muted-foreground">{value ? <span className="font-mono text-xs">{value.slice(0, 10)}…{value.slice(-6)}</span> : 'Select a market…'}</span>}
+          {fluid ? <span className="text-xs">Fluid T1 #14 · wstETH / USDC</span> : pool ? <span className="text-xs">{pool.label} · WETH / USDC</span> : euler ? <span className="text-xs">Euler v2 · eWETH-2 / eUSDC-2</span> : selected ? <TokenPair collateral={selected.collateral} loan={selected.loan} sub={`LLTV ${fmt.limit(selected.lltv)} · ${fmt.usd(selected.liquidityUsd)} liquidity`} /> : <span className="text-muted-foreground">{value ? <span className="font-mono text-xs">{value.slice(0, 10)}…{value.slice(-6)}</span> : 'Select a market…'}</span>}
           <ChevronsUpDown className="size-3.5 opacity-50" />
         </Button>
       </PopoverTrigger>
@@ -91,6 +92,11 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
                 {address && !atomic.data && <Badge variant="outline" className="ml-auto text-[10px]">{id === 'aave' ? 'Partial only' : 'Atomic only'}</Badge>}
               </CommandItem>)}
             </CommandGroup>}
+            {chainId === 1 && atomic.data && <CommandGroup heading="Fluid · Atomic wallet">
+              <CommandItem value="Fluid T1 14 wstETH USDC" onSelect={() => { onChange('fluid'); setOpen(false) }}>
+                <Check className={cn('size-3.5', !fluid && 'opacity-0')} /> T1 #14 · wstETH / USDC
+              </CommandItem>
+            </CommandGroup>}
             <CommandGroup heading="Morpho">
               {visible.map((row) => {
                 const kind = kinds.get(row.id)
@@ -113,7 +119,7 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
             </CommandGroup>
           </CommandList>
           {chainId === 1 && !atomic.data && <p className="border-t p-2 text-[11px] text-muted-foreground">
-            Opening and full exit require atomic batches. Standard wallets can partially deleverage on Aave Core. Its adapter cannot repay SparkLend.
+            Fluid T1 #14 requires an atomic wallet. Pool opening and full exit require atomic batches. Standard wallets can partially deleverage on Aave Core. Its adapter cannot repay SparkLend.
           </p>}
         </Command>
       </PopoverContent>

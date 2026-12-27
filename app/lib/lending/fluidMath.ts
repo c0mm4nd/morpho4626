@@ -87,12 +87,16 @@ export type RawPosition = {
 export const fullCost = (p: RawPosition) => p.debtRaw ? p.debtRaw * p.borrowIndex / INDEX + 1n : 0n
 
 function resolvedDebt(col: bigint, net: bigint) {
-  if (!net) return 0n
+  if (!net) return { resolved: 0n, next: 0n }
   const adjusted = net * 1000000001n / 1000000000n + 1n
   const { tick, ratio } = nextTick(adjusted * Q96 / col)
   const dust = (ratio * col >> 96n) - adjusted
   if (dust < 0n) throw new Error('Invalid Fluid tick rounding.')
-  return (ratioAtTick(tick) * stored(col) >> 96n) - stored(dust)
+  const r = ratioAtTick(tick), c = stored(col)
+  // The next operate reads compressed collateral and dust, and adds one
+  // quantum before multiplying. The resolver omits both safety increments.
+  const quantum = 1n << BigInt(Math.max(0, col.toString(2).length - 56))
+  return { resolved: (r * c >> 96n) - stored(dust), next: (r * (c + quantum) >> 96n) + 1n - stored(dust) }
 }
 
 function rawChange(p: RawPosition, delta: bigint) {
@@ -106,23 +110,32 @@ export function fluidFee(p: RawPosition, principal: bigint, fee: number) {
   return (raw * p.borrowIndex + INDEX - 1n) / INDEX
 }
 
-export function projectFluid(p: RawPosition, colDelta: bigint, debtDelta: bigint, fee: number) {
+export function advanceFluid(p: RawPosition, colDelta: bigint, debtDelta: bigint, fee: number,
+  feeRounding: 'floor' | 'ceil' | 'conservative' = 'conservative') {
   let col = p.collateralRaw
   if (colDelta === minInt256) col = 0n
   else if (colDelta > 0n) col += colDelta * INDEX / p.supplyIndex
   else if (colDelta < 0n) col += colDelta * INDEX / p.supplyIndex - 1n
   const collateralAfter = col > 0n ? stored(col) * p.supplyIndex / INDEX : 0n
-  if (debtDelta === minInt256) return { collateralAfter, debtAfter: 0n }
+  const next = { supplyIndex: p.supplyIndex, borrowIndex: p.borrowIndex, collateralRaw: stored(col), debtRaw: 0n }
+  if (debtDelta === minInt256) return { collateralAfter, debtAfter: 0n, next }
   const change = rawChange(p, debtDelta)
   const feeNumerator = change > 0n ? change * BigInt(fee) : 0n
-  const net = p.debtRaw + change + feeNumerator / 10000n
+  const net = p.debtRaw + change + (feeNumerator + (feeRounding === 'ceil' ? 9999n : 0n)) / 10000n
   if (col <= 0n && net) throw new Error('Cannot withdraw all collateral with outstanding debt.')
   let debt = resolvedDebt(col, net)
   // Older T1 deployments floor the fee, newer ones ceil it. Compare *after*
   // re-ticking since the two inputs may land on opposite sides of a tick.
-  if (feeNumerator % 10000n) {
+  if (feeRounding === 'conservative' && feeNumerator % 10000n) {
     const rounded = resolvedDebt(col, net + 1n)
-    if (rounded > debt) debt = rounded
+    if (rounded.resolved > debt.resolved) debt.resolved = rounded.resolved
+    if (rounded.next > debt.next) debt.next = rounded.next
   }
-  return { collateralAfter, debtAfter: debt * p.borrowIndex / INDEX }
+  next.debtRaw = debt.next
+  return { collateralAfter, debtAfter: debt.resolved * p.borrowIndex / INDEX, next }
+}
+
+export function projectFluid(p: RawPosition, colDelta: bigint, debtDelta: bigint, fee: number) {
+  const { collateralAfter, debtAfter } = advanceFluid(p, colDelta, debtDelta, fee)
+  return { collateralAfter, debtAfter }
 }

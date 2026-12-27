@@ -32,6 +32,7 @@ export type LeverageForm = {
   route: LeverageRoute
   marketId: string
   subId: string
+  nftId: string
   swapSlippageBps: string
   // Leverage (deposit) inputs; amounts are decimal strings in token units.
   walletAssets: string
@@ -59,6 +60,7 @@ export const defaultLeverageForm: LeverageForm = {
   route: 'vault',
   marketId: '',
   subId: '1',
+  nftId: '',
   swapSlippageBps: '50',
   walletAssets: '',
   finalDeposit: '',

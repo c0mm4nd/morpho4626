@@ -11,6 +11,8 @@ import { chainName, HealthFactor, healthTone, PageHeader, Section, toneClass } f
 import { WalletButton } from '@/components/layout/WalletButton'
 import { ChoiceField, SwitchField, TextField } from '@/components/leverage/fields'
 import { parseRiskLimits } from '@/lib/leverage/risk'
+import { useFluidEngine } from '@/lib/leverage/fluid/useFluidEngine'
+import { vault as fluidVault, wsteth } from '@/lib/leverage/fluid/route'
 import { poolPreview } from '@/components/leverage/poolPreview'
 import { usePoolEngine } from '@/lib/leverage/pool/usePoolEngine'
 import { markets, ga, router, usdc } from '@/lib/leverage/pool/route'
@@ -151,7 +153,10 @@ function Workbench({ chainId }: { chainId: number }) {
   const euler = useEulerEngine(isEuler, values)
   const protocol = chainId === 1 && (values.marketId === 'aave' || values.marketId === 'spark') ? values.marketId : undefined
   const pool = usePoolEngine(protocol, values)
-  const poolRows = poolPreview(pool.plan)
+  const isFluid = chainId === 1 && values.marketId === 'fluid'
+  const fluid = useFluidEngine(isFluid, values)
+  const poolRows = poolPreview(isFluid ? fluid.plan : pool.plan)
+  const direct = isFluid || isEuler || !!protocol
   const eoaPartial = protocol === 'aave' && pool.flash
   useEffect(() => {
     if (eoaPartial) {
@@ -159,7 +164,7 @@ function Workbench({ chainId }: { chainId: number }) {
       form.setValue('withdrawAll', false)
     }
   }, [form, eoaPartial])
-  const isSwap = !protocol && !isEuler && values.route === 'swap' && swapAvailable
+  const isSwap = !direct && values.route === 'swap' && swapAvailable
   const engine = useLeverageEngine(chainId, values)
   const swap = useSwapEngine(chainId, values, isSwap)
   const flow = useTxFlow(chainId)
@@ -183,6 +188,24 @@ function Workbench({ chainId }: { chainId: number }) {
   try { limits = parseRiskLimits(values) } catch { /* Invalid fields are reported by the engine. */ }
   const eulerRows = eulerPreview(euler.plan)
   const view = useMemo<View>(() => {
+    if (isFluid) {
+      const { plan } = fluid
+      return {
+        loan: { symbol: 'USDC', decimals: 6 }, collateral: { symbol: 'wstETH', decimals: 18 },
+        rawDetails: plan && { vault: plan.market, nft: plan.nft, rawPosition: plan.rawPosition, inputs: plan.inputs,
+          receiver: plan.receiver, quote: plan.quote, fees: plan.fees, permissions: plan.permissions,
+          calls: plan.calls.map(c => [c.address, c.functionName, c.args]) },
+        rows: poolRows.rows, notes: [
+          'Your wallet operates its own NFT. The initial borrow or withdrawal must pass Fluid checks before the swap.',
+          'We check the borrow fee, rate, HF and LTV before signing. Fluid cannot cap fees or enforce your custom limits on chain. They can change before execution.',
+          ...(values.mode === 'redeem' && values.withdrawAll ? [
+            'The sale is fixed. Full exit repays all debt at execution, including later borrowing within the cap, and returns all remaining collateral. If the cap is insufficient, the entire batch reverts. The empty NFT stays in your wallet.',
+          ] : []),
+        ],
+        warnings: plan?.warnings ?? [], error: fluid.error, pending: fluid.pending, stale: fluid.pending, ready: !!plan,
+        routeLabel: 'Fluid T1 #14 · Uniswap V3 via WETH', account: fluid.account, buildSteps: fluid.buildSteps,
+      }
+    }
     if (protocol) {
       const { plan, flash } = pool
       return {
@@ -322,7 +345,7 @@ function Workbench({ chainId }: { chainId: number }) {
       buildSteps: engine.buildSteps,
       account: engine.account,
     }
-  }, [protocol, pool, poolRows, values.depositSlippageBps, values.redeemSlippageBps, isEuler, euler, eulerRows, values.withdrawAll, isSwap, swap, engine, values.mode, psmExit, asyncRedeem, vaultRouteAvailable, swapAvailable, chainId])
+  }, [isFluid, fluid, protocol, pool, poolRows, values.depositSlippageBps, values.redeemSlippageBps, isEuler, euler, eulerRows, values.withdrawAll, isSwap, swap, engine, values.mode, psmExit, asyncRedeem, vaultRouteAvailable, swapAvailable, chainId])
 
   const { loan, collateral } = view
 
@@ -350,7 +373,7 @@ function Workbench({ chainId }: { chainId: number }) {
     form.setValue('finalBorrow', '')
   }
 
-  const risk = useHealthConfirmation(protocol ? pool.plan?.worst.health : isEuler ? euler.plan?.worst.health : view.after?.healthFactor, [view.account, values])
+  const risk = useHealthConfirmation(isFluid ? fluid.plan?.worst.health : protocol ? pool.plan?.worst.health : isEuler ? euler.plan?.worst.health : view.after?.healthFactor, [view.account, values])
   const canExecute = !!view.account && view.ready && risk.ready && !view.pending && !flow.running
   const execute = async () => {
     if (!canExecute) return
@@ -358,7 +381,7 @@ function Workbench({ chainId }: { chainId: number }) {
     risk.onChange(false)
     if (!steps.length) return
     const done = await flow.run(steps, { successMessage: values.mode === 'deposit' ? 'Leverage executed' : 'Deleverage executed' })
-    if (done && (isEuler || protocol) && form.getValues('marketId') === values.marketId) {
+    if (done && direct && form.getValues('marketId') === values.marketId) {
       if (values.mode === 'deposit') {
         form.setValue('walletAssets', '')
         form.setValue('finalBorrow', '')
@@ -377,7 +400,7 @@ function Workbench({ chainId }: { chainId: number }) {
     <div className="space-y-4">
       <PageHeader
         title="Leverage workbench"
-        description={protocol ? 'Use WETH as collateral for variable USDC debt on Ethereum. Each Pool step must pass its own health check.' : isEuler ? 'Use a dedicated Euler sub-account. The wallet receives all proceeds.' : 'Open, increase or unwind a leveraged position in a single Bundler3 transaction using Morpho flash loans.'}
+        description={isFluid ? 'Use an existing wstETH / USDC NFT on Ethereum. Leverage requires an atomic wallet.' : protocol ? 'Use WETH as collateral for variable USDC debt on Ethereum. Each Pool step must pass its own health check.' : isEuler ? 'Use a dedicated Euler sub-account. The wallet receives all proceeds.' : 'Open, increase or unwind a leveraged position in a single Bundler3 transaction using Morpho flash loans.'}
         meta={view.routeLabel && <Badge variant="outline" className="h-5 gap-1 font-mono text-[11px]">{isSwap ? <ArrowRightLeft className="size-3" /> : <Repeat className="size-3" />}{view.routeLabel}</Badge>}
       />
 
@@ -385,7 +408,7 @@ function Workbench({ chainId }: { chainId: number }) {
         <Card className="gap-0 py-0">
           <CardHeader className="space-y-3 border-b px-3 py-3 [.border-b]:pb-3">
             <MarketPicker chainId={chainId} value={values.marketId} onChange={(id) => {
-              if (protocol || id === 'aave' || id === 'spark' || isEuler !== (id === 'euler')) form.reset({ ...defaultLeverageForm, marketId: id })
+              if (isFluid || id === 'fluid' || protocol || id === 'aave' || id === 'spark' || isEuler !== (id === 'euler')) form.reset({ ...defaultLeverageForm, marketId: id })
               else { form.setValue('marketId', id); form.setValue('route', 'vault') }
               flow.reset()
             }} />
@@ -395,7 +418,16 @@ function Workbench({ chainId }: { chainId: number }) {
                 <TabsTrigger value="redeem" className="text-xs">Deleverage / exit</TabsTrigger>
               </TabsList>
             </Tabs>
-            {protocol ? <p className="text-xs text-muted-foreground">{pool.flash
+            {isFluid ? <div className="space-y-2 text-xs">
+              {fluid.atomic && <label className="block">Your T1 #14 NFT
+                <select {...form.register('nftId')} className="mt-1 h-8 w-full rounded-md border bg-background px-2">
+                  <option value="">Select an existing NFT</option>
+                  {fluid.ids.map(id => <option key={id} value={id}>NFT #{id}</option>)}
+                </select>
+              </label>}
+              <Link className="text-primary underline" to={`/lend/fluid/1/${fluidVault}`}>Add collateral or create an NFT in Markets</Link>
+              <p className="text-muted-foreground">Creating a position is a separate transaction. Cancelling leverage leaves the deposit in your NFT.</p>
+            </div> : protocol ? <p className="text-xs text-muted-foreground">{pool.flash
               ? protocol === 'spark' ? 'No verified SparkLend adapter for standard wallets.' : 'Standard wallet · Partial deleverage only'
               : 'Single round · Requires an atomic wallet'}</p> : isEuler ? <TextField control={form.control} name="subId" label="EVC sub-account" suffix="1–255" /> : <ChoiceField
               control={form.control} name="route" label="Route"
@@ -407,17 +439,17 @@ function Workbench({ chainId }: { chainId: number }) {
             />}
           </CardHeader>
           <CardContent className="space-y-3 px-3 py-3">
-            {isEuler || protocol ? (
+            {direct ? (
               <>
                 {values.mode === 'deposit' ? <>
-                  <TextField control={form.control} name="walletAssets" label="Wallet input" suffix="WETH" />
+                  {!isFluid && <TextField control={form.control} name="walletAssets" label="Wallet input" suffix="WETH" />}
                   <TextField control={form.control} name="finalBorrow" label="Borrow & sell" suffix="USDC"
-                    hint={protocol ? 'Enter 0 WETH to borrow against existing collateral.' : `Minimum ${formatUnits(minimumDebt, 6)} USDC to cover full exit rounding and interest.`} />
+                    hint={isFluid ? 'Borrow against your existing wstETH and resupply the minimum swap output.' : protocol ? 'Enter 0 WETH to borrow against existing collateral.' : `Minimum ${formatUnits(minimumDebt, 6)} USDC to cover full exit rounding and interest.`} />
                 </> : <>
                   {!eoaPartial && <SwitchField control={form.control} name="withdrawAll" label="Full exit" />}
                   {!values.withdrawAll && <>
-                    <TextField control={form.control} name="withdrawCollateral" label="Collateral to sell" suffix="WETH" />
-                    <TextField control={form.control} name="repayAssets" label="Repayment cap" suffix="USDC" />
+                    <TextField control={form.control} name="withdrawCollateral" label="Collateral to sell" suffix={isFluid ? 'wstETH' : 'WETH'} />
+                    <TextField control={form.control} name="repayAssets" label={isFluid ? 'Fixed repayment' : 'Repayment cap'} suffix="USDC" />
                   </>}
                 </>}
                 {euler.plan && <p className="break-all font-mono text-[11px] text-muted-foreground">{euler.plan.account}</p>}
@@ -484,8 +516,8 @@ function Workbench({ chainId }: { chainId: number }) {
                   Limits apply on every route using the minimum output. They do not apply when no debt remains.
                 </p>
                 <div className="grid grid-cols-3 gap-2">
-                  {protocol && <TextField control={form.control} name="swapSlippageBps" label="Swap slippage" suffix="bps" />}
-                  {!isEuler && !protocol && <>
+                  {(isFluid || protocol) && <TextField control={form.control} name="swapSlippageBps" label="Swap slippage" suffix="bps" />}
+                  {!direct && <>
                     {isSwap && <TextField control={form.control} name="swapSlippageBps" label="Swap slippage" suffix="bps" />}
                     {values.mode === 'deposit' ? (
                       <TextField control={form.control} name="depositSlippageBps" label={isSwap ? 'Borrow slip.' : 'Vault slippage'} suffix="bps" />
@@ -498,7 +530,7 @@ function Workbench({ chainId }: { chainId: number }) {
                   </>}
                   {(values.mode === 'deposit' || !isSwap) && <TextField control={form.control} name="deadlineMinutes" label="Deadline" suffix="min" />}
                 </div>
-                {!isEuler && !protocol && <SwitchField control={form.control} name="autoRevoke" label="Auto-revoke authorization" hint="Revoke GeneralAdapter1's Morpho authorization at the end of the same transaction." />}
+                {!direct && <SwitchField control={form.control} name="autoRevoke" label="Auto-revoke authorization" hint="Revoke GeneralAdapter1's Morpho authorization at the end of the same transaction." />}
               </CollapsibleContent>
             </Collapsible>
           </CardContent>
@@ -510,7 +542,7 @@ function Workbench({ chainId }: { chainId: number }) {
               <Info className="size-5 text-muted-foreground" />
               <p className="text-sm font-medium">Pick a market to build a leveraged position</p>
               <p className="max-w-md text-xs text-muted-foreground">
-                {chainId === 1 && 'Aave Core and SparkLend support WETH / USDC. Euler supports eWETH-2 / eUSDC-2. '}
+                {chainId === 1 && 'Aave Core and SparkLend support WETH / USDC. Euler supports eWETH-2 / eUSDC-2. Fluid T1 #14 supports existing wstETH / USDC NFTs with an atomic wallet. '}
                 Morpho supports direct ERC-4626 deposits, LitePSM and Velora swaps. Custom PSM routes live in Settings.
               </p>
             </Card>
@@ -526,10 +558,10 @@ function Workbench({ chainId }: { chainId: number }) {
                     await euler.retry()
                   }}>{step.label}</Button>
               ))}
-              {view.error && !view.pending && <Alert variant="destructive"><AlertTriangle /><AlertDescription>{view.error}{protocol && <button className="underline" onClick={() => pool.retry()}>Refresh</button>}{isEuler && <button className="underline" onClick={() => euler.retry()}>Refresh</button>}</AlertDescription></Alert>}
+              {view.error && !view.pending && <Alert variant="destructive"><AlertTriangle /><AlertDescription>{view.error}{isFluid && <button className="underline" onClick={() => fluid.retry()}>Refresh</button>}{protocol && <button className="underline" onClick={() => pool.retry()}>Refresh</button>}{isEuler && <button className="underline" onClick={() => euler.retry()}>Refresh</button>}</AlertDescription></Alert>}
               <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
                 <Section title={<span className="flex items-center gap-2">Position {view.pending && <Loader2 className="size-3 animate-spin" />}</span>}>
-                  <Preview rows={protocol ? poolRows.positions : isEuler ? eulerRows.positions : positionCompare(view.before, view.stale ? undefined : view.after, loan, collateral, limits)} className="bg-card" />
+                  <Preview rows={isFluid || protocol ? poolRows.positions : isEuler ? eulerRows.positions : positionCompare(view.before, view.stale ? undefined : view.after, loan, collateral, limits)} className="bg-card" />
                   {view.stale && <p className="mt-2 text-[11px] text-muted-foreground">Waiting for fresh quotes; the result appears once they load.</p>}
                 </Section>
                 <Section title="Execution">
@@ -553,14 +585,14 @@ function Workbench({ chainId }: { chainId: number }) {
               <Card className="gap-0 py-0">
                 <CardHeader className="flex-row items-center justify-between border-b px-3 py-2 [.border-b]:pb-2">
                   <CardTitle className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Bundle</CardTitle>
-                  <span className="num text-[11px] text-muted-foreground">{protocol ? eoaPartial ? 'Morpho → Aave Core → Velora' : 'Atomic wallet · Pool and Uniswap V3' : isEuler ? (euler.plan && !euler.plan.inputs.sell ? 'EVC → Release collateral' : 'EVC → Direct pair → SwapVerifier') : view.actions ? `${view.actions.length} top-level actions · Bundler3 → GeneralAdapter1` : '—'}</span>
+                  <span className="num text-[11px] text-muted-foreground">{isFluid ? 'Atomic wallet · Fluid and Uniswap V3' : protocol ? eoaPartial ? 'Morpho → Aave Core → Velora' : 'Atomic wallet · Pool and Uniswap V3' : isEuler ? (euler.plan && !euler.plan.inputs.sell ? 'EVC → Release collateral' : 'EVC → Direct pair → SwapVerifier') : view.actions ? `${view.actions.length} top-level actions · Bundler3 → GeneralAdapter1` : '—'}</span>
                 </CardHeader>
                 <CardContent className="space-y-3 px-3 py-3">
                   {view.actions && <ActionTree actions={view.actions} />}
                   {view.rawDetails != null && (
                     <Collapsible>
                       <CollapsibleTrigger className="group flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground">
-                        {protocol ? 'Pool calls & permissions' : isEuler ? 'EVC calls & permissions' : 'Raw actions & typed data'} <ChevronDown className="size-3 transition-transform group-data-[state=open]:rotate-180" />
+                        {isFluid ? 'Fluid calls & permissions' : protocol ? 'Pool calls & permissions' : isEuler ? 'EVC calls & permissions' : 'Raw actions & typed data'} <ChevronDown className="size-3 transition-transform group-data-[state=open]:rotate-180" />
                       </CollapsibleTrigger>
                       <CollapsibleContent>
                         <pre className="mt-2 max-h-72 max-w-full overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-[10px] leading-relaxed">{stringifyForDisplay(view.rawDetails)}</pre>
@@ -574,7 +606,12 @@ function Workbench({ chainId }: { chainId: number }) {
                       <RevokeAllowance key={token + spender} chainId={chainId} flow={flow} token={token} spender={spender}
                         decimals={token === weth ? 18 : 6} label={`${token === weth ? 'WETH' : 'USDC'} → ${spender === router ? 'Uniswap V3' : markets[protocol].label}`} />))}
                   </>}
-                  {protocol ? protocol === 'aave' && <RevokeAllowance chainId={chainId} flow={flow} token={markets.aave.aToken} spender={ga} decimals={18} label="aWETH → GeneralAdapter1" />
+                  {isFluid ? <>
+                    {fluid.disabled && <p role="alert" className="text-xs text-destructive">Atomic execution disabled for this wallet. Check your position and any remaining approvals.</p>}
+                    {!flow.steps.some(s => s.revoke) && ([wsteth, usdc] as const).flatMap(token => ([fluidVault, router] as const).map(spender =>
+                      <RevokeAllowance key={token + spender} chainId={chainId} flow={flow} token={token} spender={spender}
+                        decimals={token === wsteth ? 18 : 6} label={`${token === wsteth ? 'wstETH' : 'USDC'} → ${spender === router ? 'Uniswap V3' : 'Fluid T1 #14'}`} />))}
+                  </> : protocol ? protocol === 'aave' && <RevokeAllowance chainId={chainId} flow={flow} token={markets.aave.aToken} spender={ga} decimals={18} label="aWETH → GeneralAdapter1" />
                     : isEuler ? <RevokeAllowance chainId={chainId} flow={flow} token={weth} spender={cv} decimals={18} label="WETH → eWETH-2" />
                     : <RevokeAllowance chainId={chainId} flow={flow} token={swap.detail.loanToken}
                     spender={getChainAddresses(chainId).bundler3.generalAdapter1} decimals={swap.detail.loan?.decimals}
@@ -588,7 +625,7 @@ function Workbench({ chainId }: { chainId: number }) {
                     </Button>
                   ) : <div className="[&>button]:h-9 [&>button]:w-full"><WalletButton /></div>}
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    {protocol ? eoaPartial ? 'Only a verified partial repayment can use an independent exact approval.' : 'Requires an atomic wallet. Check approvals and your position if execution is interrupted. No credit delegation.'
+                    {isFluid ? 'Exact approvals and resets are included in one atomic transaction. No NFT transfer or operator approval.' : protocol ? eoaPartial ? 'Only a verified partial repayment can use an independent exact approval.' : 'Requires an atomic wallet. Check approvals and your position if execution is interrupted. No credit delegation.'
                       : isEuler ? 'The quote and account are rechecked before each signature. Opening uses an exact WETH approval followed by one EVC batch. Revoke any unused approval after cancellation.' : <>
                     {isSwap ? 'The swap is requoted' : 'State, nonce and vault quotes are refreshed'} right before signing. You sign a Morpho authorization for GeneralAdapter1 (off-chain) and send one transaction{values.autoRevoke ? '; the authorization is revoked at the end of the same transaction' : ''}.</>}
                   </p>

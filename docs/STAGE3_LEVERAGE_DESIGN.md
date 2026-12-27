@@ -311,3 +311,57 @@ GA1 → Morpho 常驻授权属于协议配置。表中的钱包上限不等同�
 - Ethereum 分叉的 Lista Moolah（`0x497257af…`）完成 7 个动作、10 笔交易。按份额全还的批内授权 0.036036000149730501 WETH，实际扣款 0.036000000204941017 WETH，余债和授权均为零。
 - Dashboard 原有 Morpho 正文、行和告警回放 26 组，19 组完全相同，7 组只有 HF 精度变化，整数复算确认显示 0.999997。回放范围不含其他协议及 Merkl 区域。
 - 设置 `OSAKA_POOL=1` 和 `OSAKA_EULER=1` 后执行 `npm run typecheck && npm run build && npm test`。类型检查和构建通过，35 个测试文件共 385 项通过，零跳过。构建仍提示部分分块超过 500 kB。
+
+## C 批实现与验收
+
+### 3B 遗留项
+
+- Blue 和 Lista 的 Max 按确认份额还款。[两种钱包共用成交核验](../app/lib/tx/atomic.ts)，在成交区块读剩余份额。有余债就按该块市场总额向上折算，提示再次还款。无法换算时显示剩余份额，读取失败时提示未核实。保留哈希，继续清理分笔授权，余债本身不触发钱包拆批告警。
+- 基础市场第一次重建和以后每次重建均校验原 K。即使余额只少一个最小单位且仍够清偿，也须重新确认。分笔签名前说明还款回退后先前授权仍在。浏览器在 Aave Core 分叉上让还款因 gas 不足回退，界面保留回退哈希并显示 Clear this approval。点击后链上授权从 10.010001 USDC 归零，债务仍为 10.000001 USDC。
+- Euler 小额仓位可用普通钱包在基础市场选择原来的 EVC 子账户编号和抵押库，先用钱包 USDC 全还，再取回抵押。0.002 USDC 测例的 K 为 0.002002，实还 0.002001，余债及授权为零。杠杆全退的 K−4 见上方路由表。
+
+### Fluid T1 #14 的执行边界
+
+入口为 Ethereum 杠杆工作台的 Fluid T1 #14 或对应市场页。只列出当前钱包在该库的 NFT。新用户先在基础市场单独存入 wstETH 建仓。没有可用的原子钱包时保留基础市场操作。钱包必须已启用 EIP-5792 原子调用，RPC 需要支持 `eth_simulateV1` 完整模拟。
+
+[状态读取](../app/lib/leverage/fluid/state.ts)复用 2B 的 T1 类型、代币精度、双价格、指数、清算及 Liquidity 最小额检查。另核对 Factory.ownerOf、vaultByNftId、原始槽、Liquidity、oracle 和库地址，拒绝已清算仓位。[逐腿投影](../app/lib/leverage/fluid/project.ts)从压缩后的抵押和 dust 恢复下一次 operate 的原始债务。分别计算每步的 tick 舍入、旧债利息、借款费、净成本和滑点。先取或先借这一步单独检查 CF、清算上限、现金及 gap，用户 HF/LTV 以最差结果比较。净得低于预言机价值 99% 时停止。
+
+[钱包调用](../app/lib/leverage/fluid/route.ts)只涉及该库、两种 ERC-20 和 Uniswap V3 SwapRouter。钱包直接调用自己的 NFT，将 USDC 经 WETH 换成 wstETH，或按相反方向卖出。中间 WETH 经过路由器，最终输出直接给钱包。加杠杆只回存最小输出，部分去杠杆固定卖量和还款额，差额留在钱包。每个拉币方都在同批先归零、精确授权、消费、再归零。
+
+**全额退出。** 第一次取出 X 会改变 tick。[报价器](../app/lib/leverage/fluid/plan.ts)用取款后的原始债务和借款指数重算全还成本，再加向下取整的 10 bp。反向询价求覆盖 K 的卖量，重复到 K 稳定，并正向复查。确认后冻结 X、K、最小输出和截止时间。卖币最小输出至少为 K。钱包只批准 K 给 vault，再调用 [operate](https://github.com/Instadapp/fluid-contracts-public/blob/404d73f91e6806f881f8dabeb30494f93f9e99b7/contracts/protocols/vault/vaultT1/coreModule/main.sol) 的双 `type(int256).min`。协议按执行时的债务全还并全取，清空两个原始余额。若所需 USDC 超过 K，拉款失败令取款、换币和授权一并回退。新增借款在 K 内也会被清偿，新增抵押一并退给钱包。NFT 不销毁、不转移，空仓仍保留编号和元数据。
+
+**保护期限。** 报价及签前重建使用固定区块，模拟后重读仓位、权限、价格和配置。即使只增加很小的本金也须重新确认。借款 APR 变化、费率或绝对借款费上升均拦截。签名后 Fluid 没有自定义费率、HF、LTV 的链上限价。部分操作签后可能按新仓位成交。[成交核验](../app/lib/leverage/fluid/receipt.ts)按成交区块指数复算并报告偏差。对全退另验双零余额与 NFT 归属。模拟和回执核对两次 LogOperate、两跳转账、授权事件、授权余量和三种代币的路由器余额。
+
+### Osaka 分叉复现
+
+在独立终端启动四个干净节点。以下命令使用 Ethereum 26717329，测试仅对固定回环端口发交易，结束时恢复快照。
+
+```sh
+for port in 19943 19953 19963 19973; do
+  anvil --host 127.0.0.1 --port "$port" --hardfork osaka --fork-url https://eth.drpc.org --fork-block-number 26717329 --no-rate-limit --silent &
+done
+wait
+```
+
+在仓库根目录运行
+
+```sh
+export OSAKA_EULER=1 OSAKA_POOL=1 OSAKA_REPAY=1 OSAKA_FLUID=1
+export VITEST_MAX_WORKERS=2
+npm run typecheck && npm run build && npm test
+```
+
+[Fluid 用例](../scripts/stage3-c/fluid.fork.test.ts)将交易与成交结果写入 `/tmp/fluid-osaka.jsonl`。[本轮记录](../scripts/stage3-c/fluid-osaka.jsonl)包含独立快照分支，同一笔签名可对应不同前置状态。初始单独存入 0.2 wstETH，取得 NFT #20591。下表使用原始费率。
+
+| 操作 | 固定卖量 | 实际借还 USDC | 成交后债务 USDC | 钱包收到的差额或剩余抵押 |
+|---|---:|---:|---:|---|
+| 加杠杆 | 60 USDC | 借 60 | 60.000004 | 0.000003045137811445 wstETH |
+| 部分去杠杆 | 0.008 wstETH | 还 15 | 45.000010 | 0.743937 USDC |
+| 全退 | 0.022888842273070875 wstETH | 还 45.000015 | 0 | 0.045 USDC 和 0.199559490710900327 wstETH |
+
+- 三种操作分别在报价期间、签名前和预签后增加 0.012 或 1 USDC。报价期间和签名前都停止。加杠杆及部分还款预签后增债，交易可成交，核验报告实借或实还、余债和仓位偏差，按公共规则暂停本次会话的原子操作。
+- 全退 K 为 45.045015 USDC。预签后额外借款并把外部额度提高为 2K，前者实扣 45.012018 USDC 且清仓，后者零日志回退，授权、钱包余额和原始槽保持执行前的值。浏览器另从工作台顺序完成加杠杆、部分去杠杆和全退，确认成交结果显示空 NFT 仍在钱包。
+- 另测转出 NFT 后预签交易回退、他人 NFT、路由器历史余额、最低借款、100% withdrawal gap、借款费及利率变化。独立快照将费率调到 17 bp 后重新报价，借 60 USDC，最终债务 60.102003 USDC。加仓和部分去杠杆验证用户 HF/LTV 等于边界时通过，严格一个最小单位时停止。独立快照调整清算阈值验证低于 1.05 的专门确认。
+- [回归索引](../scripts/stage3-c/regression.tsv)包含 Morpho ERC-4626、LitePSM、Velora 的 9 个动作和 12 笔回执，三组全退后份额与抵押均为零。Aave 和 Spark 基础市场普通钱包各 12 笔，使用本地无代码测试账户，结束时均无债务和剩余额度。另跑两池杠杆、Euler 杠杆和六协议 Max 用例。
+- Dashboard 原 Morpho 区域正文、行和告警回放 26 组，19 组完全相同，7 组只涉及 HF 从 0.999 细化到 0.999997，整数复算一致。基线不含其他协议和 Merkl。
+- 本轮四组分叉全部启用。公共 RPC 曾超时和限流，最终使用两个测试进程并对上游读取限速重试。四个节点起始区块哈希一致，结束后均恢复到 26717329。类型检查、构建通过，38 个测试文件的 426 项全部通过，零跳过。Vite 仍提示部分分块大于 500 kB。
