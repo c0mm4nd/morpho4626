@@ -41,6 +41,8 @@ export type VaultSnapshot = {
   assetDecimals: number | null
   depositAssetRoute: MorphoBundlerDepositAssetRoute | null
   previewRedeemAssets: bigint
+  depositValue: bigint
+  redeemCost: bigint
   redeemShares: bigint
   previewDepositShares: bigint
   depositAssets: bigint

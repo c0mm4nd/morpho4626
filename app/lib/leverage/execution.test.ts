@@ -21,7 +21,7 @@ const base: EulerPlan = {
   direction: 'partial', inputs: trade.inputs, permissions: [], currentGrants: [], fees: { flash: 0n, borrow: 0n, rate: 0n, route: 30n },
   quote: { output: trade.output, minimum: trade.output, slippageBps: 0n, deadline }, simulated: true, funded: true, before, limits: {},
   worst: { ...before, health: 2n * WAD, debt: trade.debtMax }, budget: trade.budget, debtMax: trade.debtMax,
-  refund: 1n, collateralOut: 0n, impactBps: 10n, legs: [{ sharesReceived: 10000n }, { sharesSpent: 10000n }],
+  refund: 1n, collateralOut: 0n, impactBps: 10n, netInput: 1n, netOutput: 1n, liquidation: WAD, warnings: [], legs: [{ sharesReceived: 10000n }, { sharesSpent: 10000n }],
   calls: [{ address: evc, abi, functionName: 'batch', args: [eulerBatch(partial, trade, deadline)] }],
 }
 

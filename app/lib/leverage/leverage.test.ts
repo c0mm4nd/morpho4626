@@ -50,7 +50,7 @@ function snapshot(): BaseSnapshot {
 function vaultSnapshot(): VaultSnapshot {
   return {
     asset: params.loanToken, assetSymbol: 'USD', assetDecimals: 0, depositAssetRoute: route,
-    redeemShares: 1000n, previewRedeemAssets: 1000n, depositAssets: 200n, previewDepositShares: 200n,
+    depositValue: 200n, redeemCost: 1000n, redeemShares: 1000n, previewRedeemAssets: 1000n, depositAssets: 200n, previewDepositShares: 200n,
     wrappedFlashLoanTargetAssets: 0n, wrappedFlashLoanRequestedShares: 0n, wrappedFlashLoanShares: 0n,
     wrappedFlashLoanRedeemAssets: 0n, wrappedFlashLoanRepaymentAssets: 0n,
   }

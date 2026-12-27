@@ -35,15 +35,20 @@ const modeActions: Record<Mode, MarketAction[]> = {
 const shortLabels: Partial<Record<MarketAction, string>> = { supplyCollateral: 'Collateral +', withdrawCollateral: 'Collateral −' }
 
 /** Shared risk cells: LTV rounds up, health floors, an extra decimal near the line (see fmt.ltv / fmt.hf). */
-export const ltvText = (p: AccrualPosition, digits?: number) =>
-  `${p.borrowShares === 0n ? '0.00%' : fmt.ltv(p.ltv, p.market.params.lltv, digits)} / ${fmt.limit(p.market.params.lltv)}`
-export const hfText = (p: AccrualPosition, digits?: number) => (p.borrowShares === 0n ? '∞' : fmt.hf(p.healthFactor, digits))
+export const ltvText = (p: AccrualPosition, digits?: number, maximum?: bigint) =>
+  `${p.borrowShares === 0n ? '0.00%' : fmt.ltv(p.ltv, p.market.params.lltv, digits, maximum)} / ${fmt.limit(p.market.params.lltv)}`
+export const hfText = (p: AccrualPosition, digits?: number, minimum?: bigint) => (p.borrowShares === 0n ? '∞' : fmt.hf(p.healthFactor, digits, minimum))
+
+const precision = (s: string) => s.match(/^\d+\.(\d+)/)?.[1].length ?? 0
 
 /** Adds decimals (up to WAD precision) until two renderings of a changed risk value differ. */
 export function revealDifference<T>(before: T, after: T, render: (value: T, digits: number) => string): [string, string] {
   for (let digits = 4; digits <= 18; digits++) {
     const [b, a] = [render(before, digits), render(after, digits)]
-    if (b !== a) return [b, a]
+    if (b !== a) {
+      const shared = Math.max(precision(b), precision(a))
+      return shared > digits ? [render(before, shared), render(after, shared)] : [b, a]
+    }
   }
   return [render(before, 18), render(after, 18)]
 }
@@ -57,7 +62,8 @@ export function positionRows(detail: Detail, position: AccrualPosition | undefin
     const after = next ? read(next) : undefined
     const changed = !!position && !!next && (after !== before || raw(position) !== raw(next))
     // A real change that still renders identically gets decimals added until the two values differ.
-    if (changed && after === before && precise && position && next) {
+    const align = position?.borrowShares && next?.borrowShares && precision(before) !== precision(after ?? '')
+    if (changed && precise && position && next && (after === before || align)) {
       const [b, a] = revealDifference(position, next, precise)
       return { label, before: b, after: a, changed, tone: toneFor ? toneFor(next) : undefined }
     }

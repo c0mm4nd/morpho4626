@@ -1,11 +1,15 @@
 import { writeFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
-import { createPublicClient, createWalletClient, encodeFunctionData, erc20Abi, http, toHex, type Address, type Hex } from 'viem'
+import { createPublicClient, createWalletClient, encodeFunctionData, erc20Abi, http, maxUint256, parseAbi, formatUnits, toHex, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { mainnet } from 'viem/chains'
+import { readEuler } from '../../app/lib/lending/euler'
+import type { LendingRow } from '../../app/lib/protocols/types'
+import { eulerPreview } from '../../app/components/leverage/eulerPreview'
+import { revokeOperator } from '../../app/lib/leverage/euler/operators'
 import { verifyEuler } from '../../app/lib/leverage/euler/receipt'
 import { buildEuler } from '../../app/lib/leverage/euler/plan'
-import { abi, cv, dv, evc, item, verifier, weth, type Request } from '../../app/lib/leverage/euler/route'
+import { abi, cv, dv, evc, item, usdc, pair, pairOut, pairIn, verifier, weth, type Request } from '../../app/lib/leverage/euler/route'
 import { readState } from '../../app/lib/leverage/euler/state'
 import { checkRefresh, guardedExecution } from '../../app/lib/leverage/execution'
 import { subAccount } from '../../app/lib/vault/earnActions'
@@ -85,9 +89,64 @@ it.skipIf(process.env.OSAKA_EULER !== '1')('executes the product plans on a clea
       await send('revoke', weth, encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [cv, 0n] }))
       expect((await state()).approval).toBe(0n)
     })
+    const near = await buildEuler(client, { ...open, principal: 1383472836n })
+    expect(eulerPreview(near).positions[2].after).toMatch(/^1\.049999/)
+    record('directed rounding', eulerPreview(near).positions)
+    await expect(buildEuler(client, { ...open, principal: 2000n })).rejects.toThrow(/0.005 USDC/)
+    const execute = async (req: Request) => {
+      const plan = await buildEuler(client, req)
+      const receipt = await send(req.direction, evc, encodeFunctionData(plan.calls[0]))
+      record('settlement', await verifyEuler(client, plan, receipt))
+    }
+    await branch(async () => {
+      await send('approve', weth, encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [cv, open.seed] }))
+      await execute({ ...open, principal: 5000n })
+      await execute(exit)
+    })
+    await branch(async () => {
+      await send('approve', weth, encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [cv, open.seed] }))
+      await execute({ ...open, principal: 10000n })
+      const [d, c] = (await state()).reserves
+      for (const output of [25n, 50n, 100n]) {
+        const tiny = { ...partial, sell: pairIn(output, c, d), repayCap: 20n }
+        await expect(buildEuler(client, tiny)).rejects.toThrow(/too small/)
+      }
+      const warned = await buildEuler(client, { ...partial, sell: pairIn(1500n, c, d), repayCap: 1000n })
+      expect(warned.warnings.join()).toContain('0.1%')
+      expect(warned.netOutput).toBe(warned.refund + 1000n)
+      record('net price', eulerPreview(warned).rows)
+    })
+    await branch(async () => {
+      const operator = privateKeyToAccount(generatePrivateKey()).address
+      const grant = (holder: Address) => send('grant operator', evc, encodeFunctionData({
+        abi: parseAbi(['function setAccountOperator(address,address,bool)']),
+        functionName: 'setAccountOperator', args: [holder, operator, true],
+      }))
+      const preview = await buildEuler(client, open)
+      const unavailable = { ...client, request: async () => { throw Error('RPC log limit') } }
+      await expect(buildEuler(unavailable, open, preview)).rejects.toThrow(/Cannot confirm/)
+      await grant(subAccount(user, 2))
+      await buildEuler(client, open)
+      await grant(sub)
+      await expect(buildEuler(client, open, preview)).rejects.toThrow(operator)
+      const revoke = revokeOperator(client, sub, operator)
+      if (revoke.kind !== 'call') throw Error()
+      const receipt = await send('revoke operator', evc, encodeFunctionData(revoke.call))
+      record('verified revoke', await revoke.verify!(receipt))
+      await buildEuler(client, open)
+    })
     const increase = (amount: bigint) => send('additional loan', evc, encodeFunctionData({ abi, functionName: 'batch',
       args: [[item(dv, sub, encodeFunctionData({ abi, functionName: 'borrow', args: [amount, user] }))]] }))
     for (const req of [open, partial, exit]) {
+      if (req.direction === 'partial') {
+        const [d, c] = (await state()).reserves
+        const amount = 5n * 10n ** 16n
+        const fund = pairOut(amount, c, d)
+        await send('wrap funds', weth, '0x', amount)
+        await send('fund pair', weth, encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [pair, amount] }))
+        await send('buy USDC', pair, encodeFunctionData({ abi, functionName: 'swap', args: [fund, 0n, user, '0x'] }))
+        await send('approve early repayment', usdc, encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [dv, fund] }))
+      }
       const base = await buildEuler(client, req)
       const rebuild = () => buildEuler(client, req, base)
       record('confirmed', { inputs: base.inputs, quote: base.quote, worst: base.worst })
@@ -99,6 +158,47 @@ it.skipIf(process.env.OSAKA_EULER !== '1')('executes the product plans on a clea
           await s.beforeSign!()
           await send('approve', s.token, encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [s.spender, s.amount] }))
         } else if (s.kind === 'call') {
+          if (req.direction === 'partial') {
+            await branch(async () => {
+              // Leave a pre-existing balance below the leverage exit minimum.
+              await send('reduce to dust', dv, encodeFunctionData({ abi, functionName: 'repay', args: [59998000n, sub] }))
+              await expect(buildEuler(client, exit)).rejects.toThrow(/Repay Max/)
+              const row = { chainId: 1, key: `euler:1:${dv}` } as LendingRow
+              for (const action of ['repay', 'withdrawCollateral'] as const) {
+                const market = await readEuler(client, row, user, 1, cv)
+                const plan = await market.quote({ action, amount: action === 'repay' ? market.debt : market.deposited, full: true })
+                expect(plan.error).toBeUndefined()
+                for (const step of plan.steps) {
+                  if (step.kind === 'approve') {
+                    await send(step.label, step.token, encodeFunctionData({ abi: erc20Abi, functionName: 'approve',
+                      args: [step.spender, step.amount] }))
+                  } else if (step.kind === 'call') await send(action, step.call.address, encodeFunctionData(step.call))
+                }
+              }
+              expect(await state()).toMatchObject({ debt: 0n, shares: 0n, controllers: [] })
+            })
+            for (const first of [50000000n, maxUint256]) await branch(async () => {
+              await s.beforeSign!()
+              const nonce = await client.getTransactionCount({ address: user })
+              const serializedTransaction = await wallet.signTransaction({ to: evc, data: encodeFunctionData(s.call),
+                gas: 10000000n, nonce: nonce + 1, maxFeePerGas: 50000000000n, maxPriorityFeePerGas: 1000000000n })
+              await send('early repayment', dv, encodeFunctionData({ abi, functionName: 'repay', args: [first, sub] }))
+              const before = await state()
+              await rpc('evm_setNextBlockTimestamp', Number(++time))
+              const hash = await client.sendRawTransaction({ serializedTransaction })
+              const receipt = await client.waitForTransactionReceipt({ hash })
+              const after = await state()
+              expect(after.debt).toBe(0n)
+              expect(after.controllers).toEqual([dv])
+              expect(after.shares).toBeGreaterThan(0n)
+              const text = await s.verify!(receipt)
+              expect(text).toContain(`Wallet refund ${formatUnits(after.walletD - before.walletD, 6)} USDC`)
+              expect(text).toContain(first === maxUint256 ? 'Repaid 0 USDC' : 'Repaid 10.')
+              expect(text).toContain('Full exit')
+              record('capped partial', { hash, text, after, logs: receipt.logs })
+              await execute(exit)
+            })
+          }
           if (req.direction === 'exit') {
             await branch(async () => {
               await increase(1n)

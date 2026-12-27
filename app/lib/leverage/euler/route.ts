@@ -1,4 +1,4 @@
-import { encodeFunctionData, getAddress, maxUint256, parseAbi, zeroAddress, type Address, type Hex } from 'viem'
+import { formatUnits, encodeFunctionData, getAddress, maxUint256, parseAbi, zeroAddress, type Address, type Hex } from 'viem'
 import { deployments, evcAbi, evk } from '../../lending/euler'
 import { debtLimit } from '../../tx/outcomes'
 import { subAccount } from '../../vault/earnActions'
@@ -42,6 +42,7 @@ export type Request = {
 }
 export type EulerPlan = Extract<LeveragePlan, { protocol: 'euler' }> & {
   debtMax: bigint; refund: bigint; collateralOut: bigint; impactBps: bigint; block: bigint; simulated: boolean
+  netOutput: bigint; netInput: bigint; liquidation: bigint; warnings: string[]
 }
 export const item = (targetContract: Address, onBehalfOfAccount: Address, data: Hex) =>
   ({ targetContract, onBehalfOfAccount, value: 0n, data })
@@ -60,18 +61,33 @@ export function pairIn(q: bigint, rIn: bigint, rOut: bigint) {
 // At most two base units per share. Reserve both rounding directions for
 // skim (floor) and repayWithShares (ceil). The fixed total output itself caps cost.
 export const roundingReserve = 4n
+// At exactly four units of headroom, the first block of interest alone
+// can make an otherwise valid exit revert. Keep one more unit for accrual.
+export const minimumDebt = (roundingReserve + 1n) * 1000n
+export const smallExit = 'Debt too small for the exit reserve. In Markets → Euler eUSDC-2, select the same sub-account and eWETH-2. Repay Max with wallet USDC, then choose Remove collateral → Max.'
+
 export function price(req: Request, reserves: readonly [bigint, bigint, number], debt: bigint, base?: EulerPlan) {
   const { direction, seed, principal } = req
   const open = direction === 'open', exit = direction === 'exit'
   const [d, c] = reserves
   const [x, y] = open ? [d, c] : [c, d]
   const budget = base?.budget ?? debtLimit(debt)
+  if (open && principal < minimumDebt) {
+    throw new Error(`Borrow at least ${formatUnits(minimumDebt, 6)} USDC. Smaller positions cannot cover full exit rounding and interest.`)
+  }
+  if (exit && !debt && !budget && !seed && !principal && !req.sell && !req.repayCap) {
+    return { inputs: { seed, principal, sell: 0n, repayCap: 0n }, output: 0n, budget, debtMax: 0n }
+  }
+  if (exit && (debt < minimumDebt || budget < debt + roundingReserve)) throw new Error(smallExit)
   const sell = open ? principal : exit ? base?.inputs.sell ?? pairIn(budget, x, y) : req.sell
   const available = pairOut(sell, x, y)
   const output = base?.quote.output ?? (exit ? budget : available)
   const repayCap = exit ? budget - roundingReserve : req.repayCap
   if (open && (debt || seed <= 0n || seed >= maxUint256 || repayCap || req.sell)) {
     throw new Error('Opening requires an empty sub-account and a positive WETH input.')
+  }
+  if (!open && output <= roundingReserve * 100n) {
+    throw new Error('Amount too small. Share rounding could cost 1% or more. Increase the sale amount.')
   }
   if (!open && (!debt || seed || principal || repayCap <= 0n || (exit ? repayCap < debt || req.sell || req.repayCap : repayCap >= debt) ||
       output < repayCap + roundingReserve)) {
@@ -102,7 +118,7 @@ export function eulerBatch(req: Request, trade: ReturnType<typeof price>, deadli
     item(evc, zeroAddress, encodeFunctionData({ abi, functionName: 'enableController', args: [account, dv] })),
     item(dv, account, encodeFunctionData({ abi, functionName: 'borrow', args: [sell, pair] })),
     swap, verify, item(cv, user, encodeFunctionData({ abi, functionName: 'deposit', args: [seed, account] })), debtCheck,
-  ] : [
+  ] : !sell ? [debtCheck] : [
     item(cv, account, encodeFunctionData({ abi, functionName: 'withdraw', args: [sell, pair, account] })),
     swap, verify,
     item(dv, account, encodeFunctionData({ abi, functionName: 'repayWithShares', args: [repayCap, account] })),

@@ -12,6 +12,7 @@ import { useConfig, usePublicClient, useReadContracts } from 'wagmi'
 import { readContracts } from 'wagmi/actions'
 import { buildSwapDeleveragePlan, buildSwapLeveragePlan, type SwapPlan, type SwapSellQuote } from '../../../sdk/morphoSwapLeverage.js'
 import { useMarketDetail } from '@/lib/blue/useMarketDetail'
+import { swapCost } from '../leverage/morphoCost'
 import { leverageSteps } from '../leverage/executor'
 import { checkConfirmedPosition, positionGuard } from '../blue/positionGuard'
 import { checkFreshLeverageRisk, leverageRiskError } from '../leverage/risk'
@@ -111,7 +112,8 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
   const plan = useMemo(() => {
     if (!enabled || !quote.data || nonce == null || isAuthorized == null) return { result: null, error: '' }
     try {
-      return { result: build(quote.data, nonce, isAuthorized), error: '' }
+      const result = build(quote.data, nonce, isAuthorized)
+      return { result, cost: swapCost(position!, result, quote.data, leverage, slippage), error: '' }
     } catch (error) {
       return { result: null, error: error instanceof Error ? error.message : String(error) }
     }
@@ -130,8 +132,10 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
       checkConfirmedPosition(position, raw)
       return raw.accrueInterest(accrualTimestamp(raw.market.lastUpdate))
     }
-    const checkBundle = (current: NonNullable<typeof position>, fresh: SwapPlan) => {
+    const checkBundle = (current: NonNullable<typeof position>, fresh: SwapPlan, quote: SwapSellQuote) => {
       checkFreshLeverageRisk(health, fresh.finalPosition, form)
+      const cost = swapCost(current, fresh, quote, leverage, slippage)
+      if (cost.warnings.length && !plan.cost?.warnings.length) throw new Error(cost.warnings[0])
       if (!leverage) return
       if (!plan.result) throw new Error('Review the new borrow preview.')
       checkOutcomes(blueBorrow(position, plan.result.flashAssets, plan.result.finalPosition.borrowAssets),
@@ -160,7 +164,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
         const fullExit = !leverage && form.withdrawAll
         const swap = await fetchSellQuote(quoteRequest)
         const fresh = build(swap, freshNonce as bigint, freshAuthorized as boolean, freshPosition)
-        checkBundle(freshPosition, fresh)
+        checkBundle(freshPosition, fresh, swap)
         if (fullExit && (fresh.finalPosition.collateral !== 0n || fresh.finalPosition.borrowShares !== 0n)) {
           throw new Error('The position changed and this exit would not close it fully; review the preview and retry.')
         }
@@ -169,7 +173,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
       prepare: async () => {
         const freshPosition = await refreshPosition()
         const swap = await fetchSellQuote(quoteRequest)
-        checkBundle(freshPosition, build(swap, nonce ?? 0n, isAuthorized ?? false, freshPosition))
+        checkBundle(freshPosition, build(swap, nonce ?? 0n, isAuthorized ?? false, freshPosition), swap)
         return approve
       },
     })

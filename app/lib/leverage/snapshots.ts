@@ -180,6 +180,13 @@ export async function fetchVaultSnapshot(parameters: {
       : 0n,
   ])
 
+  const [depositValue, redeemCost] = await Promise.all([
+    previewDepositShares ? client.readContract({ address: parameters.vault, abi: erc4626InspectorAbi,
+      functionName: 'previewRedeem', args: [previewDepositShares] }) : 0n,
+    parameters.shares && previewRedeemAssets ? client.readContract({ address: parameters.vault, abi: erc4626InspectorAbi,
+      functionName: 'previewMint', args: [parameters.shares] }) : 0n,
+  ])
+
   const wrappedFlashLoanTargetAssets = parameters.wrappedFlashLoanTargetAssets ?? 0n
   const wrappedFlashLoanTargetShares = parameters.wrappedFlashLoanTargetShares ?? 0n
   let wrappedFlashLoanRequestedShares = wrappedFlashLoanTargetShares
@@ -299,6 +306,7 @@ export async function fetchVaultSnapshot(parameters: {
     assetDecimals,
     depositAssetRoute,
     previewRedeemAssets,
+    depositValue, redeemCost,
     redeemShares: parameters.shares,
     previewDepositShares,
     depositAssets: parameters.assets,

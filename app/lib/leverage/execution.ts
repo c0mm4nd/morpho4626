@@ -39,9 +39,10 @@ export type LeveragePlan = ExecutionPlan & (
   | { protocol: 'fluid'; nft: bigint; rawPosition: bigint; atomicRequired: true }
 )
 
-export function checkRisk({ worst, limits, direction, exitProof, quote }: ExecutionPlan) {
+export function checkRisk({ worst, limits, direction, exitProof, quote, before, inputs }: ExecutionPlan) {
   const { output, minimum, slippageBps } = quote
-  if (output <= 0n || minimum > output || slippageBps < 0n || slippageBps > 10000n ||
+  const release = direction === 'exit' && exitProof === 'verifyDebtMax' && !before.debt && !inputs.sell && !output && !minimum
+  if ((!release && output <= 0n) || minimum > output || slippageBps < 0n || slippageBps > 10000n ||
       minimum < minimumOut(output) || minimum < output - lossBudget(output, slippageBps)) {
     throw new Error('Minimum output violates the confirmed price or slippage limit.')
   }

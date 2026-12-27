@@ -160,18 +160,36 @@ bash scripts/stage3-poc/run.sh
 
 ### 公共模型
 
-[执行入口](../app/lib/leverage/executor.ts)按协议分派。Morpho 保留原 SDK action、授权签名顺序、仓位守卫和报价逻辑。Euler 的[确认模型](../app/lib/leverage/execution.ts)将每次重建的固定字段、编码后调用、旧债、费用、各腿份额和最差结果与点击确认时的计划比较，不在批准后滚动基准。开仓只允许钱包给 CV 精确额度，替换非零值须先归零。重用精确额度而后拒签也提供撤销入口。回执核验失败时保留哈希并继续清理。
+[执行入口](../app/lib/leverage/executor.ts)按协议分派。Morpho 沿用 SDK action、授权签名顺序和仓位守卫，报价和重建均检查净成本。Euler 的[确认模型](../app/lib/leverage/execution.ts)将每次重建的固定字段、编码后调用、旧债、费用、各腿份额和最差结果与点击确认时的计划比较，不在批准后滚动基准。开仓只允许钱包给 CV 精确额度，替换非零值须先归零。重用精确额度而后拒签也提供撤销入口。回执核验失败时保留哈希并继续清理。
 
 钱包能力只认可 [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792) 的 supported。公共代码提供原子请求编码、ERC-20 与信用委托权限的读回和批内清零。A 批不发送其他新协议的批次，接入各协议时仍须验证完整模拟和钱包批次状态、回执。普通 EOA 可执行 Euler 和原有 Morpho 交易。
 
 ### Euler 选择与保护
 
 - 唯一入口为 Ethereum eWETH-2 / eUSDC-2，使用独占 XOR 子账户 1–255。开仓要求空仓，减仓要求单抵押、单 controller、无 DV 存款。Factory 返回的两库实现均须为 `0x8Ff1C814719096b61aBf00Bb46EAd0c9A529Dd7D`，核验代理元数据、零 hook、EVC、资产、USD 计价单位、交易对和参与者权限。升级后须重新核验。
-- 直连价格采用两个首版上限。V2 价格冲击最多 50 bp，含费输出相对 Euler oracle 最多折价 100 bp。交易的卖量和输出都锁定，滑点为 0，报价改善不追加收益，变差不能满足原输出时重新报价或链上回退。有效期 1–30 分钟。同一轮定价和模拟跨块则停止。禁用 Swapper。部分去杠杆同时指定卖量和还款上限，最差 LTV 须降低。用户自定义阈值和份额价格只在签前检查。
+- 直连价格采用两个首版上限。V2 价格冲击最多 50 bp，扣除费用和舍入损耗后的净得相对 Euler oracle 最多折价 100 bp。交易的卖量和输出都锁定，滑点为 0，报价改善不追加收益，变差不能满足原输出时重新报价或链上回退。有效期 1–30 分钟。同一轮定价和模拟跨块则停止。禁用 Swapper。部分去杠杆同时指定卖量和还款上限，最差 LTV 须降低。用户自定义阈值和份额价格只在签前检查。
 - 空仓借款直接以本金为上限。对旧债用 debtOfExact 和 interestAccumulator 比较未转为 USDC 整数前的取整区间，另限计息 10 bp。按照 [EVK repayWithShares](https://github.com/euler-xyz/euler-vault-kit/blob/master/src/EVault/modules/Borrowing.sol) 的封顶和向上取整，准入要求每个 DV 最小份额对应的资产小于两个最小单位。skim 向下与还款向上各损失不足一个份额，剩余赎回向下取整，整数损失上界取 4 个 USDC 最小单位。全退固定输出为 K，卖量用 V2 公式反解向上取整，偿还上限为 K−4。即使入块时转换率漂移，总卖出所得仍锁定为 K，未清债就由 [SwapVerifier](https://github.com/euler-xyz/evk-periphery/blob/main/src/Swaps/SwapVerifier.sol) 的 verifyDebtMax(0) 回退，随后关闭 controller、赎回全部抵押并取消抵押。预算太小或模拟无法赎回余份额则不报价。
 - eth_simulateV1 可用时模拟准备与 EVC 批次。方法缺失时先用份额预览和 oracle 投影，授权后必须经过完整 batchSimulation、AccountLens 和实际 batch 模拟。中转账户历史余额或 DV 超额非零时拒绝。签后额外转入由回执单列，不能抵扣固定交易对输出。仅钱包接收赎回和找零。EVC 自身的偿付检查、固定输出、截止时间、债务上限在链上执行。
 
-### 实测
+### A 批验收修订
+
+**成交核验。** [准入和成交检查](../app/lib/leverage/euler/state.ts)分别判断仓位。开仓只接受空仓。部分去杠杆成交后，允许单一 CV 抵押和 DV controller 继续存在，即使实债已被清零。[回执](../app/lib/leverage/euler/receipt.ts)逐项核对实际还款、销毁份额、赎回份额和钱包转账。若用户提前还清，[EVK](https://github.com/euler-xyz/euler-vault-kit/blob/master/src/EVault/modules/Borrowing.sol#L87-L115) 不烧份额也不发 Repay，此时须零债且全部 DV 存入份额已赎回。此后选择 Full exit 只执行验零债、关闭 controller、赎回全部 WETH 和禁用抵押。两种全退都要求债务、两库份额、controller、抵押列表清空。
+
+**净折价和最小金额。** [定价](../app/lib/leverage/euler/plan.ts)以整数交叉相乘比较，净得价值低于投入价值的 99% 即停止，显示的 bp 向上取整。开仓按新增可赎回 WETH 扣除钱包输入计价。减仓和全退以实际还款加钱包找零为净得，投入取卖量与实际减少的可赎回 WETH 的较大者。另按池输出减 4 个 USDC 最小单位校验最坏成本。池输出的不足一单位部分、抵押份额转换和债务库舍入一起检查。复用第二阶段舍入规则，损失达到 0.1% 警告，达到 1% 禁止。固定输出不超过 400 个最小单位的卖出不能覆盖最坏舍入风险。签前每次重建都重新计算，出现新警告须重新预览。
+
+[Morpho 三条路线](../app/lib/leverage/morphoCost.ts)均按市场 oracle 的 10³⁶ 比例计算抵押变化的价值，对比实债变化和钱包净收支，适用相同 100 bp 限额。ERC-4626 核对存入后可赎回值、赎回前铸造成本、循环各腿和份额闪贷，LitePSM 另核对扣费后换算和各腿整数舍入。Velora 直接转移抵押代币，按 calldata 最低输出和实际债务变化估值，检查最低输出取整。签后价格或份额变化仍受各协议原有链上限制约束。HF 显示向下取整，LTV 向上取整，接近清算、警告或用户自定义门槛时增加小数位。
+
+**外部 operator。** 每次报价及签前复核都扫描 [EVC OperatorStatus](https://github.com/euler-xyz/ethereum-vault-connector/blob/master/src/Events.sol#L33-L37)。按 EVC 地址和钱包前 19 字节过滤，从同一报价区块向前查连续区间。首段 64 块，之后逐次扩大四倍。根据 [EVC 的前缀所有权注册机制](https://github.com/euler-xyz/ethereum-vault-connector/blob/master/src/EthereumVaultConnector.sol)，授权前必须注册且所有权不可移除，故仅在前一个区块尚未注册时提前结束。历史状态不可读时须补查到创世块。按地址去重后用 [isAccountOperatorAuthorized](https://github.com/euler-xyz/ethereum-vault-connector/blob/master/src/interfaces/IEthereumVaultConnector.sol#L117-L130) 在报价块逐一查当前子账户。任一有效授权都阻止操作，界面提供按地址独立签署的 setAccountOperator(account, operator, false)，仅撤销该子账户的权限，成交后读回。无法完整扫描或确认时明确提示并阻止签名，因为用户勾选确认无法证明子账户独占。依赖 RPC 如实返回日志，签后新增的权限无法由该扫描防止。
+
+**退出可行性。** 开仓前按成交后的两侧储备反算全退卖量，并复查价格冲击、净折价、抵押和现金。10 bp 预算至少须容纳 4 个舍入单位和 1 个跨块利息单位，故最小借款为 0.005 USDC。0.004 USDC 在同块能通过模拟，下一块的债务向上取整已足以让全退回退。检查基于当前参数，未来流动性和价格仍可能变化。若部分还款预计剩余债务过小，会提前警告。已有极小仓位可按页面链接进入 Ethereum eUSDC-2，选择原来的子账户和 eWETH-2，使用钱包 USDC 依次执行 Repay → Max 和 Remove collateral → Max。该基础路径关闭 controller 并取回抵押，可能保留空的抵押列表项。
+
+### 修订后分叉复测
+
+- 以 757fe7b 的验收流程复测本地 Osaka 分叉。Ethereum 26717329 预签卖 0.011 WETH、上限 14 USDC，先还 52 USDC，页面确认实际还款 10.000002 USDC、钱包返现 7.239889 USDC，随后无兑换全退。另测提前清偿全部债务，回执显示还款 0。25、50、100 个最小单位的微额报价均停止。0.005 USDC 跨块开仓全退成功，已有极小仓位用基础入口清债并取回抵押。
+- 复核不同子账户、任意外部 operator、签前新增、撤销读回、日志不可用、权限残留、报价和模拟期间变化、纯计息、签后增债缓冲内外，以及 HF 和 LTV 边界。HF 1.049999791676799731 显示为 1.049999。大幅改善开仓成交价但使反向退出折价超限的场景也被阻止。
+- Ethereum 26716021 三条 Morpho 路由各开仓、部分和全退，最终债务与抵押均为零。专项核对 161 条回执，含 5 条预期回退，独立复算 19 个还款价格上限一致。第二阶段六协议基础市场抽样共 60 条成功回执，另测金库。Dashboard 26 组中 19 组与旧文本一致，7 组仅 HF 从 0.999 增加到 0.999997，复算 WAD 为 999997589727663022。沿用原 Morpho 正文、行和告警范围。
+
+### 初版实测（757fe7b）
 
 [模拟钱包脚本](../scripts/stage3-a/euler.fork.test.ts)直接调用产品计划和签前守卫。[原始 JSONL](../scripts/stage3-a/euler.jsonl)记录钱包、子账户、区块哈希、交易哈希、事件及每步仓位。logs 每项依次为发出地址、topics 和 data。transit 为子账户、SwapVerifier、EVC 各自的 WETH 和 USDC。approval 和 temporary 分别是用户和 SwapVerifier 给 CV 的 WETH 额度。每个正常步骤后两项额度、中转、DV 份额及超额均为 0，相关 operator 均为 false。
 

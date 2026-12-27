@@ -1,3 +1,4 @@
+import { vaultCost } from './morphoCost'
 import { positionGuard } from '../blue/positionGuard'
 import { blueBorrow } from '../blue/marketActions'
 import { healthAccepted } from '../tx/health'
@@ -312,7 +313,9 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
 
   const preview = gatedDraft.executionPreview
   const after = preview?.kind === 'deposit' ? preview.finalPosition : preview?.afterWithdrawPosition ?? undefined
-  const riskError = leverageRiskError(after, form)
+  const cost = snapshot && vaultSnapshot && gatedDraft.plan
+    ? attempt(() => vaultCost(snapshot.accrualPosition, gatedDraft.plan!, vaultSnapshot)) : undefined
+  const riskError = leverageRiskError(after, form) || cost?.error || ''
 
   const online = useOnline()
   // A quote or snapshot paused while offline is neither fetching nor fresh: with placeholder data it would
@@ -343,7 +346,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
       })
       if (maxRedeem === 0n && held > 0n) throw new Error('This vault does not allow synchronous redemption right now.')
     }
-    const { plan, walletAssets, freshBaseSnapshot } = await prepareBundle({
+    const { plan, walletAssets, freshBaseSnapshot, freshVaultSnapshot } = await prepareBundle({
       checkAllowance, confirmedPosition: snapshot,
       publicClient: client!, account: address, chainId, marketIdInput: form.marketId,
       loanToken: params.loanToken, collateralToken: params.collateralToken, oracle: params.oracle, irm: params.irm,
@@ -357,6 +360,8 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     })
     const finalPosition = 'summary' in plan ? plan.summary.finalPosition : plan.loop.finalPosition
     checkFreshLeverageRisk(health, finalPosition, form)
+    const latestCost = vaultCost(freshBaseSnapshot.accrualPosition, plan, freshVaultSnapshot)
+    if (latestCost.warnings.length && !cost?.result?.warnings.length) throw new Error(latestCost.warnings[0])
     if (form.mode === 'deposit') {
       if (!confirmed || !('summary' in plan) || walletAssets !== confirmed.walletAssets) {
         throw new Error('Deposit inputs changed. Review the new preview.')
@@ -407,7 +412,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     strategy,
     constraints,
     redeemSizing,
-    draft: gatedDraft,
+    draft: gatedDraft, cost: cost?.result,
     after,
     riskError,
     pending,

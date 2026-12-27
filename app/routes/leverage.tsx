@@ -3,15 +3,16 @@ import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { AlertTriangle, ArrowRightLeft, ChevronDown, Info, Loader2, Repeat } from 'lucide-react'
 import { useEffect, useMemo, useRef } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { formatUnits, parseUnits } from 'viem'
 import { useChainId } from 'wagmi'
 import { formatPrice, hfText, ltvText, revealDifference } from '@/components/blue/MarketActionPanel'
 import { chainName, HealthFactor, healthTone, PageHeader, Section, toneClass } from '@/components/data/display'
 import { WalletButton } from '@/components/layout/WalletButton'
 import { ChoiceField, SwitchField, TextField } from '@/components/leverage/fields'
+import { parseRiskLimits } from '@/lib/leverage/risk'
 import { eulerPreview } from '@/components/leverage/eulerPreview'
-import { cv, weth } from '@/lib/leverage/euler/route'
+import { cv, dv, minimumDebt, smallExit, weth } from '@/lib/leverage/euler/route'
 import { useEulerEngine } from '@/lib/leverage/euler/useEulerEngine'
 import { MarketPicker } from '@/components/leverage/MarketPicker'
 import { HealthConfirmation, useHealthConfirmation } from '@/components/tx/HealthConfirmation'
@@ -46,7 +47,9 @@ function leverageOf(position: AccrualPosition | undefined) {
   return equity > 0n ? Number(value) / Number(equity) : null
 }
 
-function positionCompare(before: AccrualPosition | undefined, after: AccrualPosition | undefined, loan: Token, collateral: Token): PreviewRow[] {
+function positionCompare(before: AccrualPosition | undefined, after: AccrualPosition | undefined, loan: Token, collateral: Token, limits: ReturnType<typeof parseRiskLimits>): PreviewRow[] {
+  const ltv = (p: AccrualPosition, d?: number) => ltvText(p, d, limits.maxLtvAfter)
+  const hf = (p: AccrualPosition, d?: number) => hfText(p, d, limits.minHealthAfter)
   // `raw` detects changes that display rounding would hide.
   const row = (label: string, read: (p: AccrualPosition) => string, raw: (p: AccrualPosition) => bigint | number | null | undefined, tone?: (p: AccrualPosition) => string | undefined, precise?: (p: AccrualPosition, digits: number) => string): PreviewRow => {
     const b = before ? read(before) : '—'
@@ -66,8 +69,8 @@ function positionCompare(before: AccrualPosition | undefined, after: AccrualPosi
       const l = leverageOf(p)
       return l == null ? '—' : `${l.toFixed(2)}×`
     }, (p) => leverageOf(p)),
-    row('LTV / LLTV', (p) => ltvText(p), (p) => p.ltv, undefined, (p, d) => ltvText(p, d)),
-    row('Health factor', (p) => hfText(p), (p) => (p.borrowShares === 0n ? undefined : p.healthFactor), (p) => (p.borrowShares === 0n ? undefined : toneClass[healthTone(p.healthFactor)]), (p, d) => hfText(p, d)),
+    row('LTV / LLTV', ltv, (p) => p.ltv, undefined, ltv),
+    row('Health factor', hf, (p) => (p.borrowShares === 0n ? undefined : p.healthFactor), (p) => (p.borrowShares === 0n ? undefined : toneClass[healthTone(p.healthFactor)]), hf),
     row('Liquidation price', (p) => (p.borrowShares === 0n ? '—' : formatPrice(oraclePrice(p.liquidationPrice, loan.decimals, collateral.decimals))), (p) => p.liquidationPrice),
     row('Borrow APY', (p) => fmt.pct(borrowApyOf(p.market)), (p) => borrowApyOf(p.market)),
   ]
@@ -163,6 +166,8 @@ function Workbench({ chainId }: { chainId: number }) {
     if (engine.route && !vaultRouteAvailable && values.route === 'vault' && swapAvailable) form.setValue('route', 'swap')
   }, [engine.route, vaultRouteAvailable, values.route, form, swapAvailable])
 
+  let limits: ReturnType<typeof parseRiskLimits> = {}
+  try { limits = parseRiskLimits(values) } catch { /* Invalid fields are reported by the engine. */ }
   const eulerRows = eulerPreview(euler.plan)
   const view = useMemo<View>(() => {
     if (isEuler) {
@@ -170,7 +175,9 @@ function Workbench({ chainId }: { chainId: number }) {
       return {
         loan: { symbol: 'USDC', decimals: 6 }, collateral: { symbol: 'WETH', decimals: 18 },
         rawDetails: plan && { account: plan.account, inputs: plan.inputs, permissions: plan.permissions, items: plan.calls[0].args },
-        rows: eulerRows.rows, notes: [
+        rows: eulerRows.rows, notes: plan && !plan.inputs.sell ? [
+          'Debt is zero. Full exit verifies zero debt, disables the controller and returns all WETH without a swap.',
+        ] : [
           'EVC checks solvency at the end of the batch. SwapVerifier enforces the deadline and debt cap. A worse direct price reverts.',
           'Custom HF, LTV and share prices are checked before signing only. They can change before execution.',
           ...(plan && !plan.simulated ? ['Your RPC cannot simulate the approval and batch together. The funded batch must pass simulation after approval.'] : []),
@@ -178,8 +185,8 @@ function Workbench({ chainId }: { chainId: number }) {
             ? 'Exit clears all debt or reverts. Remaining collateral includes any deposits made before execution.'
             : 'Repayment is capped at the live debt. Unused USDC returns to your wallet.'] : []),
         ],
-        warnings: [], error: euler.error, pending: euler.pending, stale: euler.pending, ready: !!plan,
-        routeLabel: 'Euler v2 · Uniswap V2', account: euler.account, buildSteps: euler.buildSteps,
+        warnings: plan?.warnings ?? [], error: euler.error, pending: euler.pending, stale: euler.pending, ready: !!plan,
+        routeLabel: plan && !plan.inputs.sell ? 'Euler v2 · Release collateral' : 'Euler v2 · Uniswap V2', account: euler.account, buildSteps: euler.buildSteps,
       }
     }
     if (isSwap) {
@@ -196,6 +203,7 @@ function Workbench({ chainId }: { chainId: number }) {
         { label: 'Execution rate', before: `${formatPrice(Number(formatUnits(quote.quotedDstAmount, dst.decimals)) / Number(formatUnits(quote.srcAmount, src.decimals)))} ${dst.symbol}/${src.symbol}` },
         { label: 'Flash loan', before: amount(plan.result?.flashAssets, loan) },
       ] : []
+      if (plan.cost) rows.push({ label: 'Net cost vs oracle at minimum', before: `${plan.cost.bps} bps` })
       if (detail.market) rows.push({ label: 'Market liquidity', before: amount(detail.market.liquidity, loan) })
       return {
         loan, collateral,
@@ -209,7 +217,7 @@ function Workbench({ chainId }: { chainId: number }) {
           ...(psmExit ? ['PSM-routed vaults exit through a swap: the collateral is sold for the loan token directly instead of redeem + LitePSM buyGem.'] : []),
           ...(asyncRedeem ? ['This vault does not redeem synchronously (maxRedeem = 0, request-based redemption), so the exit sells the vault shares through Velora instead. If no swap route exists, use the vault\'s own redemption request flow.'] : []),
         ],
-        warnings: [],
+        warnings: plan.cost?.warnings ?? [],
         error: swap.quoteError || plan.error || swap.riskError,
         pending: swap.quoting,
         stale: swap.quoting && !swap.quoteFetching,
@@ -247,6 +255,7 @@ function Workbench({ chainId }: { chainId: number }) {
         { label: 'Loop iterations', before: preview.usedLoop ? String(preview.loopIterations ?? '—') : 'single pass' },
       )
     }
+    if (engine.cost) rows.push({ label: 'Net cost vs oracle', before: `${engine.cost.bps} bps` })
     if (snapshot) rows.push({ label: 'Flash liquidity', before: amount(snapshot.maxFlashLoanAssets) }, { label: 'Market borrow liquidity', before: amount(snapshot.marketBorrowLiquidityAssets) })
     if (engine.constraints) rows.push({ label: 'Max debt at this flash size', before: amount(engine.constraints.maxTargetBorrowAssetsAtCurrentFlash) })
     const notes = [
@@ -261,7 +270,7 @@ function Workbench({ chainId }: { chainId: number }) {
       rawDetails: draft.plan && { actions: draft.plan.actions, authorization: draft.plan.authorization },
       rows,
       notes,
-      warnings: draft.warnings,
+      warnings: [...draft.warnings, ...(engine.cost?.warnings ?? [])],
       error: (engine.route && !vaultRouteAvailable && !swapAvailable
         ? `This market needs the swap route, but Bundler3's ParaswapAdapter is not deployed on ${chainName(chainId)}.`
         : '') || engine.error || draft.error || engine.depositSizing.error || engine.strategy.error || engine.riskError,
@@ -363,7 +372,8 @@ function Workbench({ chainId }: { chainId: number }) {
               <>
                 {values.mode === 'deposit' ? <>
                   <TextField control={form.control} name="walletAssets" label="Wallet input" suffix="WETH" />
-                  <TextField control={form.control} name="finalBorrow" label="Borrow & sell" suffix="USDC" />
+                  <TextField control={form.control} name="finalBorrow" label="Borrow & sell" suffix="USDC"
+                    hint={`Minimum ${formatUnits(minimumDebt, 6)} USDC to cover full exit rounding and interest.`} />
                 </> : <>
                   <SwitchField control={form.control} name="withdrawAll" label="Full exit" />
                   {!values.withdrawAll && <>
@@ -466,10 +476,20 @@ function Workbench({ chainId }: { chainId: number }) {
             </Card>
           ) : (
             <>
+              {isEuler && (view.error === smallExit || view.warnings.includes(smallExit)) && (
+                <Link className="text-xs text-primary underline" to={`/lend/euler/1/${dv}`}>Open eUSDC-2 for wallet repayment</Link>
+              )}
+              {isEuler && euler.revocations.map(step => (
+                <Button key={step.label} type="button" variant="outline" className="h-auto whitespace-normal break-all"
+                  disabled={flow.running} onClick={async () => {
+                    await flow.run([step], { successMessage: 'Operator revoked' })
+                    await euler.retry()
+                  }}>{step.label}</Button>
+              ))}
               {view.error && !view.pending && <Alert variant="destructive"><AlertTriangle /><AlertDescription>{view.error}{isEuler && <button className="underline" onClick={() => euler.retry()}>Refresh</button>}</AlertDescription></Alert>}
               <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
                 <Section title={<span className="flex items-center gap-2">Position {view.pending && <Loader2 className="size-3 animate-spin" />}</span>}>
-                  <Preview rows={isEuler ? eulerRows.positions : view.stale ? positionCompare(view.before, undefined, loan, collateral) : positionCompare(view.before, view.after, loan, collateral)} className="bg-card" />
+                  <Preview rows={isEuler ? eulerRows.positions : positionCompare(view.before, view.stale ? undefined : view.after, loan, collateral, limits)} className="bg-card" />
                   {view.stale && <p className="mt-2 text-[11px] text-muted-foreground">Waiting for fresh quotes; the result appears once they load.</p>}
                 </Section>
                 <Section title="Execution">
@@ -479,7 +499,7 @@ function Workbench({ chainId }: { chainId: number }) {
                     {!view.stale && view.after && view.after.borrowShares > 0n && (
                       <div className="flex items-center justify-between rounded-md border bg-card px-2.5 py-1.5 text-xs">
                         <span className="text-muted-foreground">Resulting health</span>
-                        <HealthFactor value={view.after.healthFactor} />
+                        <HealthFactor value={view.after.healthFactor} minimum={limits.minHealthAfter} />
                       </div>
                     )}
                   </div>
@@ -493,7 +513,7 @@ function Workbench({ chainId }: { chainId: number }) {
               <Card className="gap-0 py-0">
                 <CardHeader className="flex-row items-center justify-between border-b px-3 py-2 [.border-b]:pb-2">
                   <CardTitle className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Bundle</CardTitle>
-                  <span className="num text-[11px] text-muted-foreground">{isEuler ? 'EVC → Direct pair → SwapVerifier' : view.actions ? `${view.actions.length} top-level actions · Bundler3 → GeneralAdapter1` : '—'}</span>
+                  <span className="num text-[11px] text-muted-foreground">{isEuler ? (euler.plan && !euler.plan.inputs.sell ? 'EVC → Release collateral' : 'EVC → Direct pair → SwapVerifier') : view.actions ? `${view.actions.length} top-level actions · Bundler3 → GeneralAdapter1` : '—'}</span>
                 </CardHeader>
                 <CardContent className="space-y-3 px-3 py-3">
                   {view.actions && <ActionTree actions={view.actions} />}

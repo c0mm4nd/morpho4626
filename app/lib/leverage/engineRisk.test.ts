@@ -52,7 +52,7 @@ function setup(route: 'direct' | 'psm' | 'swap', mode: LeverageForm['mode']) {
     totalBorrowAssets: 2_000_000n, totalBorrowShares: 2_000_000_000_000n,
   })
   const position = new AccrualPosition({
-    user, supplyShares: 0n, collateral: deposit ? 0n : 1_400_000n, borrowShares: deposit ? 0n : 1_190_000_000_000n,
+    user, supplyShares: 0n, collateral: deposit ? 0n : 1_400_000n, borrowShares: deposit ? 0n : route === 'swap' ? 1_199_000_000_000n : 1_190_000_000_000n,
   }, market)
   const base: BaseSnapshot = {
     market, marketId: market.id, marketParams: params, accrualPosition: position, collateral: position.collateral,
@@ -65,7 +65,7 @@ function setup(route: 'direct' | 'psm' | 'swap', mode: LeverageForm['mode']) {
   const asset = route === 'psm' ? '0x6666666666666666666666666666666666666666' : loanToken
   const vault: VaultSnapshot = {
     asset, assetSymbol: 'USD', assetDecimals: 0, depositAssets: 1_200_000n, previewDepositShares: 1_200_000n,
-    redeemShares: 200_000n, previewRedeemAssets: 200_000n,
+    depositValue: 1_200_000n, redeemCost: 200_000n, redeemShares: 200_000n, previewRedeemAssets: 200_000n,
     wrappedFlashLoanTargetAssets: 0n, wrappedFlashLoanRequestedShares: 0n, wrappedFlashLoanShares: 0n,
     wrappedFlashLoanRedeemAssets: 0n, wrappedFlashLoanRepaymentAssets: 0n,
     depositAssetRoute: route === 'psm'
@@ -75,8 +75,8 @@ function setup(route: 'direct' | 'psm' | 'swap', mode: LeverageForm['mode']) {
   const quote: SwapSellQuote = {
     augustus: '0x6A000F20005980200259B80c5102003040001068', callData: '0xdeadbeef',
     srcToken: deposit ? loanToken : collateralToken, dstToken: deposit ? collateralToken : loanToken,
-    srcAmount: deposit ? 1_200_000n : 200_000n, quotedDstAmount: deposit ? 1_207_000n : 191_000n,
-    minDstAmount: deposit ? 1_200_000n : 190_000n, offsets: { exactAmount: 132n, limitAmount: 164n, quotedAmount: 196n },
+    srcAmount: deposit ? 1_200_000n : 200_000n, quotedDstAmount: deposit ? 1_207_000n : 200_000n,
+    minDstAmount: deposit ? 1_200_000n : 199_000n, offsets: { exactAmount: 132n, limitAmount: 164n, quotedAmount: 196n },
   }
   mocks.query.mockImplementation(({ queryKey: [, key] }) => ({
     data: key === 'sell' ? quote : key === 'base' || key === 'market-config' ? base : vault,
@@ -244,10 +244,10 @@ it('rejects missing prices and invalid limits while debt remains', () => {
 describe.each(['direct', 'swap'] as const)('%s position confirmation', route => {
   it.each([-1n, 0n, 1n])('applies the exemption at debt plus %s base units only when no shares remain', async delta => {
     const { preview, quote, vault, base } = setup(route, 'redeem')
-    vault.redeemShares = vault.previewRedeemAssets = quote.srcAmount = quote.quotedDstAmount = 1_250_000n
+    vault.redeemShares = vault.previewRedeemAssets = quote.srcAmount = quote.quotedDstAmount = 1_200_000n
     quote.minDstAmount = base.borrowAssets + delta
     const exit = preview({
-      repayAssets: String(quote.minDstAmount), withdrawCollateral: '1250000', minHealthAfter: '1000000', maxLtvAfter: '0.00001',
+      repayAssets: String(quote.minDstAmount), withdrawCollateral: '1200000', minHealthAfter: '1000000', maxLtvAfter: '0.00001',
     })
     expect(exit.after.borrowShares === 0n).toBe(delta >= 0n)
     if (delta < 0n) {
@@ -275,4 +275,33 @@ describe.each(['direct', 'swap'] as const)('%s position confirmation', route => 
     await expect(runTask(checked)).rejects.toThrow(/confirm again/)
     expect(mocks.sign).not.toHaveBeenCalled()
   })
+})
+
+describe.each(['direct', 'psm'] as const)('%s share conversion cost', route => {
+  it('warns on a one per mille loss and blocks at one percent including both refreshes', async () => {
+    const { preview, vault } = setup(route, 'deposit')
+    vault.depositValue = 1_198_800n
+    const engine = preview()
+    expect(engine).toMatchObject({ cost: { warnings: [expect.stringMatching(/0.1%/)] } })
+    const steps = engine.buildSteps(engine.after.healthFactor)
+    const checked = await runTask(steps)
+    vault.depositValue = 1_188_000n
+    expect(preview().riskError).toMatch(/too small/)
+    await expect(runTask(steps)).rejects.toThrow(/too small/)
+    await expect(runTask(checked)).rejects.toThrow(/too small/)
+    expect(mocks.sign).not.toHaveBeenCalled()
+  })
+})
+
+it('stops Velora when the minimum net oracle value falls below 99% during repricing', async () => {
+  const { preview, quote } = setup('swap', 'deposit')
+  quote.quotedDstAmount = 1_190_000n
+  quote.minDstAmount = 1_188_000n
+  const engine = preview()
+  const steps = engine.buildSteps(engine.after.healthFactor)
+  const checked = await runTask(steps)
+  mocks.quote.mockResolvedValue({ ...quote, quotedDstAmount: 1_190_000n, minDstAmount: 1_187_999n })
+  await expect(runTask(steps)).rejects.toThrow(/oracle/)
+  await expect(runTask(checked)).rejects.toThrow(/oracle/)
+  expect(mocks.sign).not.toHaveBeenCalled()
 })

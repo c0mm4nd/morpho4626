@@ -14,10 +14,10 @@ describe('risk-aware formatting', () => {
     const lltv = wad('915000000000000000')
     expect(fmt.ltv(wad('914960000000000000'), lltv)).toBe('91.496%') // near LLTV: one more decimal
     expect(fmt.ltv(wad('915000000000000000'), lltv)).toBe('91.500%')
-    expect(fmt.ltv(wad('915000000000000001'), lltv)).toBe('91.501%') // above LLTV is visibly above
+    expect(fmt.ltv(wad('915000000000000001'), lltv)).toBe('91.500001%') // above LLTV is visibly above
     expect(fmt.ltv(wad('800000000000000000'), lltv)).toBe('80.00%')
-    expect(fmt.hf(wad('1000043700000000000'))).toBe('1.000') // near 1: three decimals, floored
-    expect(fmt.hf(wad('999999999999999999'))).toBe('0.999')
+    expect(fmt.hf(wad('1000043700000000000'))).toBe('1.00004') // near 1: three decimals, floored
+    expect(fmt.hf(wad('999999999999999999'))).toBe('0.999999')
     expect(fmt.hf(wad('1538900000000000000'))).toBe('1.53')
   })
   it('keeps tiny non-zero rates visible', () => {
@@ -36,8 +36,8 @@ describe('round-13 formatting', () => {
   })
   it('treats effectively infinite health as ∞ everywhere and floors the rest', () => {
     expect(fmt.hf(10n ** 31n)).toBe('∞')
-    expect(fmt.hf(1_499_999_999_999_999_999n)).toBe('1.49')
-    expect(fmt.hf(1_499_999_999_999_999_999n, 5)).toBe('1.49999')
+    expect(fmt.hf(1_499_999_999_999_999_999n)).toBe('1.499999')
+    expect(fmt.hf(1_499_999_999_999_999_999n, 5)).toBe('1.499999')
   })
 })
 

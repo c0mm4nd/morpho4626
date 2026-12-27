@@ -5,6 +5,23 @@ const dash = '—'
 const limitFormat = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 20 })
 const compactFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 
+// Keep the displayed value on the same side of every applicable limit,
+// including a user limit between two ordinary display ticks.
+function riskDigits(value: bigint, scale: number, digits: number, up: boolean, limits: (bigint | undefined)[]) {
+  for (const limit of limits) {
+    if (limit == null) continue
+    const distance = value > limit ? value - limit : limit - value
+    if (distance > 0n && distance < 10n ** BigInt(scale - 5)) digits = Math.max(digits, 6)
+    while (digits < scale) {
+      const tick = 10n ** BigInt(scale - digits)
+      const shown = (up ? value + tick - 1n : value) / tick * tick
+      if (shown === value || (value < limit ? shown < limit : shown > limit)) break
+      digits++
+    }
+  }
+  return Math.min(digits, scale)
+}
+
 export const fmt = {
   usd: (value: number | null | undefined) => (value == null ? dash : format.short.digits(2).unit('$').of(value)),
   /** Axis-friendly compact number with consistent units across ticks (2.5K, 7.5K, 10K). */
@@ -40,18 +57,19 @@ export const fmt = {
    * Loan-to-value: rounded **up**, so a position is never shown safer than it is. Pass `lltv` to get an
    * extra decimal within one percentage point of liquidation, where the last basis points matter.
    */
-  ltv: (value: bigint | null | undefined, lltv?: bigint, digits?: number) => {
+  ltv: (value: bigint | null | undefined, lltv?: bigint, digits?: number, maximum?: bigint) => {
     if (value == null) return dash
     // blue-sdk returns MaxUint256 when there is debt but the collateral is worth nothing.
     if (value >= MAX_UINT_256) return '∞ (no collateral value)'
     const near = lltv != null && lltv - value < 10_000_000_000_000_000n
-    return `${roundWad(value, 16, digits ?? (near ? 3 : 2), 'up')}%`
+    return `${roundWad(value, 16, riskDigits(value, 16, digits ?? (near ? 3 : 2), true, [lltv, maximum]), 'up')}%`
   },
   /** Health factor: rounded **down**, with an extra decimal close to the 1.0 liquidation line. */
-  hf: (value: bigint | null | undefined, digits?: number) => {
+  hf: (value: bigint | null | undefined, digits?: number, minimum?: bigint) => {
     if (value == null) return dash
     if (value > INFINITE_HEALTH) return '∞'
-    return roundWad(value, 18, digits ?? (value < 1_100_000_000_000_000_000n ? 3 : 2), 'down')
+    const cuts = [10n ** 18n, 105n * 10n ** 16n, 110n * 10n ** 16n, 150n * 10n ** 16n, minimum]
+    return roundWad(value, 18, riskDigits(value, 18, digits ?? (value < 11n * 10n ** 17n ? 3 : 2), false, cuts), 'down')
   },
   wad: (value: bigint | null | undefined, digits = 2) =>
     value == null ? dash : format.number.digits(digits).of(Number(formatUnits(value, 18))),

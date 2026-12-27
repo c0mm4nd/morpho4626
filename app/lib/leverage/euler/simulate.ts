@@ -35,8 +35,11 @@ export async function simulate(client: PublicClient, blockNumber: bigint, req: R
   const result = await run()
   if (!result) return
   const [rows, accounts, vaults] = result
+  const release = direction === 'exit' && items.length === 4
+  const checkedVaults = release ? [cv] : [cv, dv]
   if (rows.length !== args[0].length || rows.some(r => !r.success) || accounts.some(a => !a.valid) ||
-      vaults.some(v => !v.valid) || [cv, dv].some(v => !vaults.some(r => r.checked === v)) || (direction !== 'exit' && !accounts.some(a => a.checked === account))) {
+      vaults.some(v => !v.valid) || checkedVaults.some(v => !vaults.some(r => r.checked === v)) ||
+      (direction !== 'exit' && !accounts.some(a => a.checked === account))) {
     throw new Error('EVC batch or deferred checks failed. Check the amounts and vault limits.')
   }
   const read = (i: number) => decodeFunctionResult({ abi: accountLensAbi, functionName: 'getVaultAccountInfo', data: rows[items.length + i].result })
@@ -52,6 +55,9 @@ export async function simulate(client: PublicClient, blockNumber: bigint, req: R
     const principal = decodeFunctionResult({ abi, functionName: 'borrow', data: rows[2].result })
     if (principal !== req.principal) throw new Error('Unexpected borrow amount.')
     return { loan, col, seedShares: BigInt(rows[5].result), refund: 0n, collateralOut: 0n }
+  }
+  if (release) {
+    return { loan, col, paid: 0n, burned: 0n, refund: 0n, collateralOut: BigInt(rows[2].result) }
   }
   const [, paid] = decodeFunctionResult({ abi, functionName: 'repayWithShares', data: rows[3].result })
   return { loan, col, paid, burned: BigInt(rows[0].result), refund: BigInt(rows[4].result),

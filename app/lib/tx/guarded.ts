@@ -18,7 +18,7 @@ export function useLiveQuote<T>(queryKey: readonly unknown[], enabled: boolean, 
     : query.isError ? query.error.message
     : query.isPending ? 'Reading contract state…'
     : query.isStale ? 'Preview expired. Refresh to continue.' : undefined
-  return { data: query.data, pending: enabled && query.isPending && !query.isPaused && connected, blocked: enabled ? blocked : undefined, retry: query.refetch }
+  return { data: query.data, error: query.error, pending: enabled && query.isPending && !query.isPaused && connected, blocked: enabled ? blocked : undefined, retry: query.refetch }
 }
 
 export async function latestBlock(client: PublicClient) {
