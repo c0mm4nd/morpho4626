@@ -1,3 +1,5 @@
+import { isReadOnlyChain } from '@/lib/chains'
+import { ChainIcon, ProtocolIcon } from '@/components/data/icons'
 import { PositionNotices } from '@/components/protocols/OtherPositions'
 import { useOtherPositions } from '@/lib/protocols/positions'
 import { useMemo } from 'react'
@@ -50,8 +52,8 @@ const columns: Columns<LendingRow> = [
         </span>
       )
       return r.kind === 'pool'
-        ? <TokenLabel token={asMeta(r.loan)} fallback={r.loan?.symbol ?? undefined} sub={sub} />
-        : <TokenPair collateral={asMeta(r.collateral)} loan={asMeta(r.loan)} sub={sub} />
+        ? <TokenLabel token={asMeta(r.loan, r.chainId)} fallback={r.loan?.symbol ?? undefined} sub={sub} />
+        : <TokenPair collateral={asMeta(r.collateral, r.chainId)} loan={asMeta(r.loan, r.chainId)} sub={sub} />
     },
   }),
   col.accessor((row) => row.protocol, {
@@ -143,7 +145,7 @@ export function Markets() {
   const allChains = chainIds.length > 1
   const { rows, isLoading, loadingProtocols, settling, failed, partial, incomplete, retry, retryMorpho, listingIncomplete, rewardsError, rewardsPartial } = useLendingRows(chainIds)
   const error = failed.length === protocolIds.length ? failed[0]!.error : null
-  const { blue: positions } = useUserPositions(address)
+  const { blue: positions } = useUserPositions(address, chainIds, 'markets')
   const other = useOtherPositions(address, chainIds, 'markets')
   const mine = new Set((positions.data ?? [])
     .filter((p) => p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n)
@@ -184,10 +186,10 @@ export function Markets() {
   }, [lists, numbers, flags, text, mine, byMine, allChains])
   const filtered = useMemo(() => rows.filter((row) => matches(row)), [rows, matches])
   const facets = useMemo(() => ({
-    chain: facetOptions(rows, rows.filter((r) => matches(r, 'chain')), (r) => String(r.chainId), (r) => chainName(r.chainId), undefined, lists.chain),
-    protocol: facetOptions(rows, rows.filter((r) => matches(r, 'protocol')), (r) => r.protocol, (r) => protocols[r.protocol].name, undefined, lists.protocol),
-    collateral: facetOptions(rows.filter((r) => r.collateral), rows.filter((r) => r.collateral && matches(r, 'collateral')), (r) => chainKey(r.chainId, r.collateral!.address), (r) => `${r.collateral!.symbol ?? r.collateral!.address.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={asMeta(r.collateral)} className="size-4" />, lists.collateral),
-    loan: facetOptions(rows.filter((r) => r.loan), rows.filter((r) => r.loan && matches(r, 'loan')), (r) => chainKey(r.chainId, r.loan!.address), (r) => `${r.loan!.symbol ?? r.loan!.address.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={asMeta(r.loan)} className="size-4" />, lists.loan),
+    chain: facetOptions(rows, rows.filter((r) => matches(r, 'chain')), (r) => String(r.chainId), (r) => chainName(r.chainId), (r) => <ChainIcon chainId={r.chainId} />, lists.chain),
+    protocol: facetOptions(rows, rows.filter((r) => matches(r, 'protocol')), (r) => r.protocol, (r) => protocols[r.protocol].name, (r) => <ProtocolIcon protocol={r.protocol} />, lists.protocol),
+    collateral: facetOptions(rows.filter((r) => r.collateral), rows.filter((r) => r.collateral && matches(r, 'collateral')), (r) => chainKey(r.chainId, r.collateral!.address), (r) => `${r.collateral!.symbol ?? r.collateral!.address.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={asMeta(r.collateral, r.chainId)} className="size-4" />, lists.collateral),
+    loan: facetOptions(rows.filter((r) => r.loan), rows.filter((r) => r.loan && matches(r, 'loan')), (r) => chainKey(r.chainId, r.loan!.address), (r) => `${r.loan!.symbol ?? r.loan!.address.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={asMeta(r.loan, r.chainId)} className="size-4" />, lists.loan),
     lltv: facetOptions(rows.filter((r) => r.kind === 'isolated' && r.lltv != null), rows.filter((r) => r.kind === 'isolated' && r.lltv != null && matches(r, 'lltv')), lltvKey, (r) => fmt.limit(r.lltvWad), undefined, lists.lltv, lltvLabel)
       .sort((a, b) => Number(!!a.stale) - Number(!!b.stale) || (a.stale || b.stale ? 0 : Number(BigInt(b.value) - BigInt(a.value)))),
   }), [rows, matches, lists, allChains])
@@ -197,7 +199,7 @@ export function Markets() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Markets" description={`Lending markets on Morpho, Aave, Spark, Lista, Fluid and Euler on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Manage eligible markets directly. Lista broker and fixed-term markets, Fluid native pairs and smart vaults are read-only.`} />
+      <PageHeader title="Markets" description={`Lending markets ${allChains ? `across ${chainIds.length} chains` : `on ${chainName(chainIds[0]!)}`}. ${!allChains && isReadOnlyChain(chainIds[0]!) ? 'This network is read-only.' : 'Open a product to see available actions and restrictions.'}`} />
       {error && <Alert variant="destructive"><AlertDescription>Could not load markets: {String(error.message)}</AlertDescription></Alert>}
       {byMine && <PositionNotices positions={other} />}
       <MineNotice state={mineMode} noun="positions" onRetry={() => positions.refetch()} onClear={() => filters.update({ mine: false })} />

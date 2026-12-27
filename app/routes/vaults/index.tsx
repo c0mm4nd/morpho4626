@@ -1,6 +1,9 @@
+import { isReadOnlyChain } from '@/lib/chains'
+import { ChainIcon, ProtocolIcon, CuratorIcon } from '@/components/data/icons'
 import { PositionNotices } from '@/components/protocols/OtherPositions'
 import { useOtherPositions } from '@/lib/protocols/positions'
-import { useCallback, useMemo } from 'react'
+import type { SortingState } from '@tanstack/react-table'
+import { useCallback, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { formatUnits, zeroAddress } from 'viem'
 import { useAccount, useChainId } from 'wagmi'
@@ -37,7 +40,7 @@ const columns: Columns<EarnRow> = [
     header: 'Vault', sortFn: 'text',
     cell: ({ row }) => (
       <span className="flex min-w-0 items-center gap-2">
-        <TokenIcon token={asMeta(row.original.asset)} className="size-6" />
+        <TokenIcon token={asMeta(row.original.asset, row.original.chainId)} className="size-6" />
         <span className="min-w-0">
           <span className="flex items-center gap-1.5 font-medium text-foreground">
             <span className="truncate">{row.original.name}</span>
@@ -54,7 +57,7 @@ const columns: Columns<EarnRow> = [
   }),
   col.accessor((row) => row.asset?.symbol ?? '', {
     id: 'asset', header: 'Asset', sortFn: 'text',
-    cell: ({ row }) => <TokenLabel token={asMeta(row.original.asset)} />,
+    cell: ({ row }) => <TokenLabel token={asMeta(row.original.asset, row.original.chainId)} />,
   }),
   col.accessor((row) => row.curator?.name ?? '', {
     id: 'curator', header: 'Curator', sortFn: 'text',
@@ -63,7 +66,7 @@ const columns: Columns<EarnRow> = [
       const morphoCurator = row.original.morpho?.curator
       return curator ? (
         <span className="inline-flex items-center gap-1.5">
-          {curator.image && <img src={curator.image} alt="" className="size-4 rounded-full" />}
+          {curator.image && <CuratorIcon src={curator.image} name={curator.name} />}
           <span>{curator.name}</span>
         </span>
       ) : morphoCurator && morphoCurator !== zeroAddress ? <span className="font-mono text-muted-foreground">{shortAddress(morphoCurator)}</span> : '—'
@@ -114,14 +117,19 @@ export function Vaults() {
   const chainIds = useMemo(() => resolveNetwork(filters.text.network, chainId), [filters.text.network, chainId])
   const allChains = chainIds.length > 1
   const { lists: rawLists, numbers: rawNumbers, flags, text } = filters
-  // Only vaults the list can show get an APY request; everything once small vaults or an APY bound are in play.
+  // A global APY sort or bound needs all eligible rates. Otherwise request only the displayed page.
+  const [page, setPage] = useState({ keys: new Set<string>(), byApy: false })
+  const onPage = useCallback((keys: string[], sorting: SortingState) => {
+    setPage({ keys: new Set(keys), byApy: sorting.some((sort) => sort.id === 'apy') })
+  }, [])
   const apyFor = useCallback(
-    (vault: { tvlUsd: number | null }) => (rawLists.protocol.length === 0 || rawLists.protocol.includes('morpho'))
-      && (flags.small || flags.mine || rawNumbers.minApy != null || vault.tvlUsd == null || vault.tvlUsd >= SMALL_VAULT_USD),
-    [flags.small, flags.mine, rawNumbers.minApy, rawLists.protocol],
+    (vault: { key: string; tvlUsd: number | null }) => (rawLists.protocol.length === 0 || rawLists.protocol.includes('morpho'))
+      && (rawNumbers.minApy != null || page.keys.has(vault.key)
+        || (page.byApy && (flags.small || flags.mine || vault.tvlUsd == null || vault.tvlUsd >= SMALL_VAULT_USD))),
+    [flags.small, flags.mine, rawNumbers.minApy, rawLists.protocol, page],
   )
   const { rows, isLoading, loadingProtocols, failed, partial, retryProtocol, error, partialError, listingWaiting, apyLoaded, apyTotal, apyFailed, retryApy, incomplete, retry, settling, rewardsError, rewardsPartial } = useEarnRows(chainIds, apyFor)
-  const { vaults: positions } = useUserPositions(address)
+  const { vaults: positions } = useUserPositions(address, chainIds, 'deposits')
   const other = useOtherPositions(address, chainIds, 'deposits')
   const mine = new Set((positions.data ?? [])
     .filter((p) => p.shares > 0n)
@@ -156,10 +164,10 @@ export function Vaults() {
   }, [lists, numbers, flags, text, mine, byMine, allChains])
   const filtered = useMemo(() => rows.filter((row) => matches(row)), [rows, matches])
   const facets = useMemo(() => ({
-    chain: facetOptions(rows, rows.filter((r) => matches(r, 'chain')), (r) => String(r.chainId), (r) => chainName(r.chainId), undefined, lists.chain),
-    protocol: facetOptions(rows, rows.filter((r) => matches(r, 'protocol')), (r) => r.protocol, (r) => protocols[r.protocol].name, undefined, lists.protocol),
-    asset: facetOptions(rows.filter((r) => r.asset), rows.filter((r) => r.asset && matches(r, 'asset')), (r) => chainKey(r.chainId, r.asset!.address), (r) => `${r.asset!.symbol ?? r.asset!.address.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={asMeta(r.asset)} className="size-4" />, lists.asset),
-    curator: facetOptions(rows, rows.filter((r) => matches(r, 'curator')), curatorKey, (r) => r.curator?.name ?? (r.morpho?.curator && r.morpho.curator !== zeroAddress ? shortAddress(r.morpho.curator) : 'No curator'), (r) => (r.curator?.image ? <img src={r.curator.image} alt="" className="size-4 rounded-full" /> : undefined), lists.curator),
+    chain: facetOptions(rows, rows.filter((r) => matches(r, 'chain')), (r) => String(r.chainId), (r) => chainName(r.chainId), (r) => <ChainIcon chainId={r.chainId} />, lists.chain),
+    protocol: facetOptions(rows, rows.filter((r) => matches(r, 'protocol')), (r) => r.protocol, (r) => protocols[r.protocol].name, (r) => <ProtocolIcon protocol={r.protocol} />, lists.protocol),
+    asset: facetOptions(rows.filter((r) => r.asset), rows.filter((r) => r.asset && matches(r, 'asset')), (r) => chainKey(r.chainId, r.asset!.address), (r) => `${r.asset!.symbol ?? r.asset!.address.slice(0, 8)}${allChains ? ` · ${chainName(r.chainId)}` : ''}`, (r) => <TokenIcon token={asMeta(r.asset, r.chainId)} className="size-4" />, lists.asset),
+    curator: facetOptions(rows, rows.filter((r) => matches(r, 'curator')), curatorKey, (r) => r.curator?.name ?? (r.morpho?.curator && r.morpho.curator !== zeroAddress ? shortAddress(r.morpho.curator) : 'No curator'), (r) => (r.curator?.image ? <CuratorIcon src={r.curator.image} name={r.curator.name} /> : undefined), lists.curator),
     version: facetOptions(rows.filter((r) => r.morpho), rows.filter((r) => r.morpho && matches(r, 'version')), (r) => r.morpho!.version, (r) => (r.morpho!.version === 'v1' ? 'MetaMorpho V1' : 'Vault V2'), undefined, lists.version),
   }), [rows, matches, lists, allChains])
   // Rows that turning on "Show small" would actually add, given every other active filter.
@@ -168,7 +176,7 @@ export function Vaults() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Vaults" description={`Earn products on Morpho, Aave, Lista, Fluid, Euler and Spark on ${allChains ? `${chainIds.length} chains` : chainName(chainIds[0]!)}. Deposit and withdraw on supported vaults and Pool reserves. Check each product for limits and availability.`} />
+      <PageHeader title="Vaults" description={`Earn products ${allChains ? `across ${chainIds.length} chains` : `on ${chainName(chainIds[0]!)}`}. ${!allChains && isReadOnlyChain(chainIds[0]!) ? 'This network is read-only.' : 'Open a product to see available actions and restrictions.'}`} />
       {(error || partialError) && <Alert variant={error ? 'destructive' : 'default'}><AlertDescription>
         {error ? 'Morpho vault listing is unavailable.' : partialError}
         <Button size="sm" variant="outline" onClick={() => retry(chainIds)}>Retry Morpho</Button>
@@ -220,6 +228,7 @@ export function Vaults() {
         <RangeChips fields={rangeFields} values={rawNumbers} ignored={ignored} onRemove={(key) => filters.update({ [key]: undefined })} />
       </div>
       <DataTable
+        onPage={onPage}
         columns={tableColumns}
         data={filtered}
         loading={isLoading || (byMine && (other.pending || positions.isPending) && filtered.length === 0) || ((settling || loadingProtocols.length > 0 || listingWaiting.length > 0 || (numbers.minApy != null && apyLoaded < apyTotal)) && filtered.length === 0)}

@@ -1,3 +1,4 @@
+import { NetworkLabel } from '@/components/filters/NetworkSelect'
 import { useAccount, useChainId, useSwitchChain } from 'wagmi'
 import { toast } from 'sonner'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -21,7 +22,7 @@ export function ChainSwitcher() {
       </SelectTrigger>
       <SelectContent className="z-[250]">
         {chains.map((chain) => (
-          <SelectItem key={chain.id} value={String(chain.id)}>{chain.name}</SelectItem>
+          <SelectItem key={chain.id} value={String(chain.id)}><NetworkLabel chainId={chain.id} /></SelectItem>
         ))}
       </SelectContent>
     </Select>

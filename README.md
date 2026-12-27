@@ -1,6 +1,6 @@
-# Morpho Console
+# Lending Console
 
-Morpho Console 是面向 Morpho Blue 的紧凑型后台操作台：浏览 vault 与 market，直接存取、借贷，并通过 Bundler3 单笔交易完成可调参数的杠杆与去杠杆。
+Lending Console 汇总 Morpho、Aave、Spark、Lista、Fluid 和 Euler 的市场、金库与跨链持仓。可在已验证的市场存取、借贷或调整杠杆。网络菜单中的 Read-only 表示该链仅支持查询。详见[覆盖与验证记录](docs/NETWORKS.md)。
 
 在线部署地址：<https://morpho4626.web3resear.ch>
 
@@ -11,9 +11,9 @@ Morpho Console 是面向 Morpho Blue 的紧凑型后台操作台：浏览 vault 
 | 页面 | 能力 |
 | --- | --- |
 | Dashboard | 跨链汇总持仓：vault 存款、market supply、collateral、债务、最低健康因子。可连接钱包查看，也可 watch 任意地址 |
-| Vaults | MetaMorpho V1 与 Vault V2 列表（TVL、24h APY、curator、费率）；详情页展示市场分配、APY 窗口，可 ERC-4626 deposit / withdraw / redeem |
-| Markets | Blue market 列表（规模、流动性、利用率、APY）；详情页可 supply、withdraw、增减抵押、borrow、repay（MAX 时按 shares 操作，不留尘额），并显示操作前后的仓位对比 |
-| Leverage | 单笔交易完成加杠杆、去杠杆或完全退出。支持三种路由：**ERC-4626 direct**、**ERC-4626 + LitePSM**、**Velora swap**（任意抵押品）。flash 大小与资产类型、滑点、风险上限、loop 模式、自动撤销授权均可调 |
+| Vaults | 跨协议存款产品和金库列表（TVL、24h APY、curator、费率）；详情页展示市场分配、APY 窗口，可 ERC-4626 deposit / withdraw / redeem |
+| Markets | 借贷市场列表（规模、流动性、利用率、APY）；详情页可 supply、withdraw、增减抵押、borrow、repay（MAX 时按 shares 操作，不留尘额），并显示操作前后的仓位对比 |
+| Leverage | 单笔交易完成加杠杆、去杠杆或完全退出。支持部分 Aave、Spark、Euler、Fluid 市场。Morpho 支持三种路由：**ERC-4626 direct**、**ERC-4626 + LitePSM**、**Velora swap**（任意抵押品）。flash 大小与资产类型、滑点、风险上限、loop 模式、自动撤销授权均可调 |
 | Settings | 按链配置自定义 RPC；管理 LitePSM 自定义路由（添加前会在链上校验 wrapper） |
 
 暂不涉及 Morpho Midnight。
@@ -24,7 +24,7 @@ Vite、React 19、TypeScript、Tailwind CSS v4、shadcn/ui、TanStack Table / Qu
 
 数据来源：
 
-- 列表与元数据来自 Morpho REST Read API。旧的 GraphQL API 将于 2027-01-31 下线，本项目已完全不使用。
+- 列表与元数据来自 Morpho REST Read API、AaveKit、Euler V3、Fluid、Lista 和 Spark 官方注册表。
 - 实时状态通过 wagmi multicall 从链上读取。
 
 ## 快速开始
@@ -41,7 +41,7 @@ npm test                # vitest
 npm run build           # dist/sdk + dist/web
 ```
 
-## 安全模型
+## Morpho 操作的安全模型
 
 - **基础操作**：直接调用 Morpho Blue 与 ERC-4626 合约。approve 只授权精确数额，已足额时跳过。每次调用前先 `simulateContract`。
 - **杠杆操作**：一笔 Bundler3 交易完成。临时授权对象是 Morpho 官方的 `GeneralAdapter1`，通过 `setAuthorizationWithSig` 离线签名；默认在同一笔交易末尾撤销授权。

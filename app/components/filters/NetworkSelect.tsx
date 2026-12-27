@@ -1,3 +1,5 @@
+import { ChainIcon } from '@/components/data/icons'
+import { isReadOnlyChain } from '@/lib/chains'
 import { Globe } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -29,20 +31,28 @@ export function NetworkSelect({ value, fallback, onChange }: { value: string; fa
   const current = value === ALL_CHAINS ? ALL_CHAINS : explicitChain(value) != null ? value : AUTO
   return (
     <Select value={current} onValueChange={(v) => onChange(v === AUTO ? '' : v)}>
-      <SelectTrigger size="sm" className="h-8 w-44 text-xs" aria-label="List network">
+      <SelectTrigger size="sm" className="h-8 w-auto max-w-72 text-xs" aria-label="List network">
         <Globe className="size-3.5 text-muted-foreground" />
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={ALL_CHAINS} className="text-xs">All chains</SelectItem>
-        <SelectItem value={AUTO} className="text-xs">Wallet network ({chainName(fallback)})</SelectItem>
+        <SelectItem value={AUTO} className="text-xs">Wallet · <NetworkLabel chainId={fallback} /></SelectItem>
         <SelectSeparator />
-        {chains.map((c) => <SelectItem key={c.id} value={String(c.id)} className="text-xs">{c.name}</SelectItem>)}
+        {chains.map((c) => <SelectItem key={c.id} value={String(c.id)} className="text-xs"><NetworkLabel chainId={c.id} /></SelectItem>)}
       </SelectContent>
     </Select>
   )
 }
 
+export function NetworkLabel({ chainId }: { chainId: number }) {
+  return <span className="inline-flex items-center gap-1.5">
+    <ChainIcon chainId={chainId} />
+    {chainName(chainId)}
+    {isReadOnlyChain(chainId) && <span className="text-[10px] text-muted-foreground">Read-only</span>}
+  </span>
+}
+
 export function ChainBadge({ chainId }: { chainId: number }) {
-  return <Badge variant="secondary" className="h-5 max-w-32 truncate px-1.5 text-[10px] font-normal">{chainName(chainId)}</Badge>
+  return <Badge variant="secondary" className="h-5 gap-1 px-1.5 text-[10px] font-normal"><NetworkLabel chainId={chainId} /></Badge>
 }

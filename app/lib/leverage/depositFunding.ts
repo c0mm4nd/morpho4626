@@ -1,4 +1,5 @@
-import { getChainAddresses, type Address } from '@morpho-org/blue-sdk'
+import { requireMorpho } from '@/lib/chains'
+import { type Address } from '@morpho-org/blue-sdk'
 import { BundlerAction, bundler3Abi, type Action, type BundlerCall } from '@morpho-org/bundler-sdk-viem'
 import { encodeFunctionData, maxUint256, numberToHex, parseAbi, zeroHash, type Hex } from 'viem'
 
@@ -223,7 +224,7 @@ export function buildPsmAwareDepositActions(parameters: {
   bundleHasFlashCallback: boolean
   autoRevoke?: boolean
 }): BundlerExecutionAction[] {
-  const { bundler3 } = getChainAddresses(parameters.chainId)
+  const { bundler3 } = requireMorpho(parameters.chainId)
   const adapter = bundler3.generalAdapter1
   const psmRoute = isPsmDepositAssetRoute(parameters.route) ? parameters.route : null
   if (parameters.walletAssets < 0n || parameters.walletAssets >= maxUint256) throw Error('An exact wallet transfer is required.')
@@ -314,7 +315,7 @@ function buildDepositCallbackActions(parameters: {
   /** Without a flash callback the wallet assets are already sold through the PSM before the first iteration. */
   firstIterationPrefunded?: boolean
 }) {
-  const adapter = getChainAddresses(parameters.chainId).bundler3.generalAdapter1
+  const adapter = requireMorpho(parameters.chainId).bundler3.generalAdapter1
   const callbackActions: BundlerExecutionAction[] = []
   const psmRoute = isPsmDepositAssetRoute(parameters.route) ? parameters.route : null
   const needsPsmApproval = psmRoute != null && parameters.bundleHasFlashCallback
@@ -341,7 +342,7 @@ function buildDepositCallbackActions(parameters: {
         callbackActions.push(
           {
             type: 'erc20Transfer',
-            args: [parameters.marketParams.loanToken, getChainAddresses(parameters.chainId).bundler3.bundler3, iteration.loanTokenSpentForDeposit, adapter, false],
+            args: [parameters.marketParams.loanToken, requireMorpho(parameters.chainId).bundler3.bundler3, iteration.loanTokenSpentForDeposit, adapter, false],
           },
           buildSellGemRawCall(psmRoute.psmWrapper, adapter, iteration.loanTokenSpentForDeposit),
         )

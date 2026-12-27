@@ -1,3 +1,4 @@
+import { CuratorIcon } from '@/components/data/icons'
 import { ExternalLink } from 'lucide-react'
 import { isFirstLoad } from '@/lib/query'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -127,7 +128,7 @@ export function VaultGovernance({ chainId, vault, meta, asset }: { chainId: numb
           {curator.data && (
             <div className="flex items-center justify-between gap-3 border-b border-dashed py-2 text-xs">
               <span className="inline-flex items-center gap-2 font-medium">
-                {curator.data.logo_uri && <img src={curator.data.logo_uri} alt="" className="size-5 rounded-full" />}
+                {curator.data.logo_uri && <CuratorIcon src={curator.data.logo_uri} name={curator.data.name} />}
                 {curator.data.name}
               </span>
               <span className="flex gap-2">

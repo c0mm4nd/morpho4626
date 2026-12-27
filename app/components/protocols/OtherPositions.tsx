@@ -1,3 +1,5 @@
+import { TokenIcon } from '@/components/data/icons'
+import { ChainBadge } from '@/components/filters/NetworkSelect'
 import { Link } from 'react-router'
 import { formatUnits, isAddress, type Address } from 'viem'
 import { AddressLink, chainName, HealthFactor, Section } from '@/components/data/display'
@@ -48,7 +50,7 @@ export function OtherPositions({ user }: { user: Address }) {
                 {rows.map(({ group: g, holding: h }, i) => (
                   <TableRow key={i}>
                     <TableCell><ProtocolBadge protocol={g.protocol} /></TableCell>
-                    <TableCell>{chainName(g.chainId)}</TableCell>
+                    <TableCell><ChainBadge chainId={g.chainId} /></TableCell>
                     <TableCell>{isAddress(h.label) ? <AddressLink chainId={g.chainId} address={h.label} /> : h.label}
                       {h.reason && <div className="text-warning">{h.reason}</div>}
                     </TableCell>
@@ -56,7 +58,7 @@ export function OtherPositions({ user }: { user: Address }) {
                       const amount = b.amount == null ? 'Unknown' : b.amount > 0n && b.amount * 100000n < 10n ** BigInt(b.decimals)
                         ? formatUnits(b.amount, b.decimals) : fmt.amount(b.amount, b.decimals, 5)
                       const text = `${b.side} · ${amount} ${b.symbol}`
-                      return <div key={j}>{b.href ? <Link to={b.href} className="hover:underline">{text}</Link> : text}</div>
+                      return <div key={j} className="flex items-center gap-1"><TokenIcon token={{ chainId: g.chainId, address: b.asset, symbol: b.symbol, logo_uri: b.logo }} />{b.href ? <Link to={b.href} className="hover:underline">{text}</Link> : text}</div>
                     })}</TableCell>
                     <TableCell className="num text-right">{g.failed || h.reason || (h.health == null && (g.incomplete || h.balances.some((b) => b.side === 'Borrowed')))
                       ? <span className="text-warning">Unknown</span> : <HealthFactor value={h.health} />}

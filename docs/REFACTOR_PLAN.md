@@ -1,4 +1,4 @@
-# Morpho Console 重构说明
+# Lending Console 重构说明
 
 分支：`refactor/console`
 分工：**Claude 负责设计与实现**，**Codex 负责验收**（审查与端到端检查）

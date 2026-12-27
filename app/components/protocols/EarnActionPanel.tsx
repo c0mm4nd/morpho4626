@@ -26,7 +26,7 @@ export function EarnActionPanel({ row }: { row: EarnRow }) {
   )
   return (
     <VaultActionPanel key={`${user}-${subId}`} chainId={chainId}
-      detail={{ vault, user, asset: getAddress(asset.address), assetToken: asMeta(asset), apy: { one_day: row.apy } }}
+      detail={{ vault, user, asset: getAddress(asset.address), assetToken: asMeta(asset, row.chainId), apy: { one_day: row.apy } }}
       kind={kind} subId={subId} accountPicker={accountPicker} />
   )
 }

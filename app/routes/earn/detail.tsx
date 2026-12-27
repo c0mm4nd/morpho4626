@@ -1,3 +1,5 @@
+import { ChainBadge } from '@/components/filters/NetworkSelect'
+import { verifiedVault } from '@/lib/protocols/verified'
 import { isAddress } from 'viem'
 import { VaultAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
 import { isSupportedChain } from '@/lib/wagmi'
@@ -21,7 +23,7 @@ import { protocolIds, protocols, type ProtocolId } from '@/lib/protocols/types'
 
 const sources = {
   morpho: 'Morpho API and on-chain reads',
-  spark: 'On-chain · Spark Savings ERC-4626 (USD estimate at par)',
+  spark: 'On-chain · Spark ERC-4626 vault (stablecoins estimated at par)',
   lista: 'Lista vault API and on-chain token decimals',
   fluid: 'Fluid V2 lending API',
   aave: 'AaveKit V3 API',
@@ -44,7 +46,7 @@ export function EarnDetail() {
   if (!row) {
     if (unavailable) return <>
       {failure}
-      {params.address && isAddress(params.address) && isSupportedChain(chainId) &&
+      {params.address && isAddress(params.address) && isSupportedChain(chainId) && verifiedVault(key) &&
         <VaultAllowanceRecovery chainId={chainId} vault={params.address} />}
     </>
     if (loadingProtocols.includes(protocol)) return <Skeleton className="h-64 w-full" />
@@ -55,8 +57,8 @@ export function EarnDetail() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title={<span className="flex items-center gap-2"><TokenIcon token={asMeta(row.asset)} className="size-7" />{row.name}</span>}
-        meta={<><ProtocolBadge protocol={row.protocol} /><Badge variant="outline" className="h-5 text-[11px]">{row.kind}</Badge><Badge variant="secondary" className="h-5 text-[11px]">{chainName(row.chainId)}</Badge><AddressLink chainId={row.chainId} address={row.address} /></>}
+        title={<span className="flex items-center gap-2"><TokenIcon token={asMeta(row.asset, row.chainId)} className="size-7" />{row.name}</span>}
+        meta={<><ProtocolBadge protocol={row.protocol} /><Badge variant="outline" className="h-5 text-[11px]">{row.kind}</Badge><ChainBadge chainId={row.chainId} /><AddressLink chainId={row.chainId} address={row.address} /></>}
         actions={<a href={protocols[row.protocol].site} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">Open in {protocols[row.protocol].name} <ExternalLink className="size-3" /></a>}
       />
       {unavailable && failure}
@@ -80,6 +82,7 @@ export function EarnDetail() {
           </CardContent></Card>
         </Section>
         {bridged ? <Alert><AlertDescription>Bridged sUSDS is an ERC-20. Deposits and withdrawals via PSM3 are unsupported here.</AlertDescription></Alert>
+          : !verifiedVault(row.key) ? <Alert><AlertDescription>Read-only · Transactions have not been verified for this vault.</AlertDescription></Alert>
           : protocol !== 'aave' && <EarnActionPanel key={row.key} row={row} />}
       </div>
     </div>

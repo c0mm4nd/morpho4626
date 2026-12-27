@@ -1,3 +1,5 @@
+import { ChainBadge } from '@/components/filters/NetworkSelect'
+import { verifiedMarket } from '@/lib/protocols/verified'
 import { vault as fluidVault } from '@/lib/leverage/fluid/route'
 import { useLeverageWallet } from '@/lib/leverage/useLeverageWallet'
 import { markets, weth, usdc } from '@/lib/leverage/pool/route'
@@ -48,7 +50,7 @@ export function LendDetail() {
   if (!row) {
     if (unavailable) return <>
       {failure}
-      {(protocol === 'spark' || protocol === 'aave') && isSupportedChain(chainId) &&
+      {(protocol === 'spark' || protocol === 'aave') && isSupportedChain(chainId) && verifiedMarket(key) &&
         <PoolAllowanceRecovery chainId={chainId} protocol={protocol} parts={parts} />}
     </>
     if (loadingProtocols.includes(protocol)) return <Skeleton className="h-64 w-full" />
@@ -81,8 +83,8 @@ function LeverageEntry({ protocol }: { protocol: 'fluid' | 'aave' | 'spark' }) {
 }
 
 function LendDetailView({ row }: { row: LendingRow }) {
-  const loan = asMeta(row.loan)
-  const collateral = asMeta(row.collateral)
+  const loan = asMeta(row.loan, row.chainId)
+  const collateral = asMeta(row.collateral, row.chainId)
   const type = row.fluid ? 'Isolated vault · health per NFT'
     : row.protocol === 'euler' ? 'EVK liability vault · health per EVC sub-account'
     : row.kind === 'pool' ? 'Shared pool · health per pool account' : 'Isolated (one collateral, one loan asset)'
@@ -91,10 +93,10 @@ function LendDetailView({ row }: { row: LendingRow }) {
     <div className="space-y-4">
       <PageHeader
         title={<span className="flex items-center gap-2"><span className="flex -space-x-1.5">{collateral && <TokenIcon token={collateral} className="size-7" />}<TokenIcon token={loan} className="size-7" /></span>{title}</span>}
-        meta={<><ProtocolBadge protocol={row.protocol} /><Badge variant="secondary" className="h-5 text-[11px]">{chainName(row.chainId)}</Badge>{row.flags?.map((f) => <Badge key={f} variant="outline" className="h-5 text-[11px] text-warning">{f}</Badge>)}</>}
+        meta={<><ProtocolBadge protocol={row.protocol} /><ChainBadge chainId={row.chainId} />{row.flags?.map((f) => <Badge key={f} variant="outline" className="h-5 text-[11px] text-warning">{f}</Badge>)}</>}
         actions={<a href={protocols[row.protocol].site} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">Open in {protocols[row.protocol].name} <ExternalLink className="size-3" /></a>}
       />
-      <Alert><AlertDescription>{readOnlyReason(row) && 'Read-only · '}Source · {sources[row.protocol]}</AlertDescription></Alert>
+      <Alert><AlertDescription>{(!verifiedMarket(row.key) || readOnlyReason(row)) && 'Read-only · '}Source · {sources[row.protocol]}</AlertDescription></Alert>
       {row.protocol === 'lista' && <p className="text-xs text-muted-foreground">Leverage not supported yet. Lista cannot enforce full debt settlement at execution through a verified contract path.</p>}
       {(row.protocol === 'aave' || row.protocol === 'spark') && row.chainId === 1 &&
         markets[row.protocol].pool.toLowerCase() === row.pool?.toLowerCase() &&
@@ -130,7 +132,8 @@ function LendDetailView({ row }: { row: LendingRow }) {
             <ProtocolParams row={row} />
           </CardContent></Card>
         </Section>
-        {row.pool ? <PoolActionPanel key={row.key} row={row} /> : <LendingActionPanel key={row.key} row={row} />}
+        {!verifiedMarket(row.key) ? <p className="text-sm text-muted-foreground">Read-only · Transactions have not been verified for this market.</p>
+          : row.pool ? <PoolActionPanel key={row.key} row={row} /> : <LendingActionPanel key={row.key} row={row} />}
       </div>
       {row.protocol === 'euler' && <EulerCollaterals chainId={row.chainId} vault={row.key.split(':')[2]!} />}
     </div>

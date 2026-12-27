@@ -1,4 +1,5 @@
-import { getChainAddresses, Market, type MarketId } from '@morpho-org/blue-sdk'
+import { morphoAddresses } from '@/lib/chains'
+import { Market, type MarketId } from '@morpho-org/blue-sdk'
 import { adaptiveCurveIrmAbi, blueAbi } from '@morpho-org/blue-sdk-viem'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
@@ -6,18 +7,10 @@ import { BaseError, ContractFunctionRevertedError, ContractFunctionZeroDataError
 import { useConfig } from 'wagmi'
 import { multicall, readContracts } from 'wagmi/actions'
 import { hashFn } from 'wagmi/query'
-import { toMarketParams } from './hooks'
+import { toMarketParams, useTokens } from './hooks'
 import type { ApiMarket, ApiToken } from './rest'
 
 const minute = 60_000
-
-function chainAddresses(chainId: number) {
-  try {
-    return getChainAddresses(chainId)
-  } catch {
-    return undefined
-  }
-}
 
 /** `chainId:lowercase-address` — the key every multi-chain map in the data layer uses. */
 export const chainKey = (chainId: number, address: string) => `${chainId}:${address.toLowerCase()}`
@@ -80,7 +73,7 @@ export function useChainReads(scope: string, calls: ChainCall[], staleTime: numb
         // For dependent figures (Spark cash and debt), never split or fall back to independent latest calls.
         const results = (atomic
           ? await multicall(config, { chainId, contracts: contracts as never, allowFailure: true, batchSize: 0 })
-          : await readContracts(config, { contracts: contracts as never, allowFailure: true })) as CallResult[]
+          : await readContracts(config, { contracts: contracts as never, allowFailure: true, batchSize: 4096 })) as CallResult[]
         // Every call failing is an outage, unless every failure is a contract revert (e.g. probing asset() on
         // collateral that simply is not ERC-4626): those are answers, not transport errors.
         if (results.length > 0 && results.every((r) => r.status === 'failure') && !results.every((r) => r.status === 'failure' && isRevert(r.error))) {
@@ -107,9 +100,9 @@ export function useChainReads(scope: string, calls: ChainCall[], staleTime: numb
 
 /** Live market state for many markets (any mix of chains), one Multicall3 batch per chain. */
 export function useOnchainMarketsMulti(markets: ApiMarket[] | undefined) {
-  const list = useMemo(() => (markets ?? []).filter((m) => chainAddresses(m.chain_id)), [markets])
+  const list = useMemo(() => (markets ?? []).filter((m) => morphoAddresses(m.chain_id)), [markets])
   const calls = useMemo(() => list.flatMap((market) => {
-    const addresses = chainAddresses(market.chain_id)!
+    const addresses = morphoAddresses(market.chain_id)!
     return [
       { address: addresses.morpho, abi: blueAbi, functionName: 'market', args: [market.market_id], chainId: market.chain_id },
       // Required for Adaptive Curve markets (without it the SDK would compute a 0% rate); informational otherwise.
@@ -125,7 +118,7 @@ export function useOnchainMarketsMulti(markets: ApiMarket[] | undefined) {
       const state = reads.data[index * 2]
       const rate = reads.data[index * 2 + 1]
       if (state?.status !== 'success') return
-      if (api.irm_address === chainAddresses(api.chain_id)!.adaptiveCurveIrm && rate?.status !== 'success') rateMissing.add(chainKey(api.chain_id, api.market_id))
+      if (api.irm_address === morphoAddresses(api.chain_id)!.adaptiveCurveIrm && rate?.status !== 'success') rateMissing.add(chainKey(api.chain_id, api.market_id))
       const [totalSupplyAssets, totalSupplyShares, totalBorrowAssets, totalBorrowShares, lastUpdate, fee] = state.result as readonly bigint[]
       result.set(chainKey(api.chain_id, api.market_id), new Market({
         params: toMarketParams(api),
@@ -135,7 +128,7 @@ export function useOnchainMarketsMulti(markets: ApiMarket[] | undefined) {
         totalBorrowShares: totalBorrowShares!,
         lastUpdate: lastUpdate!,
         fee: fee!,
-        rateAtTarget: api.irm_address === chainAddresses(api.chain_id)!.adaptiveCurveIrm && rate?.status === 'success' ? (rate.result as bigint) : undefined,
+        rateAtTarget: api.irm_address === morphoAddresses(api.chain_id)!.adaptiveCurveIrm && rate?.status === 'success' ? (rate.result as bigint) : undefined,
       }))
     })
     return { byKey: result, rateMissing }
@@ -166,11 +159,8 @@ export function useOnchainMarkets(chainId: number, markets: ApiMarket[] | undefi
   return { byId, /** Market ids (lowercase) whose rate is unknown. */ rateMissing, isLoading: multi.isLoading, error: multi.error, refetch: () => multi.retry() }
 }
 
-export type TokenMeta = Pick<ApiToken, 'address' | 'symbol' | 'decimals' | 'logo_uri'>
+export type TokenMeta = Pick<ApiToken, 'address' | 'symbol' | 'decimals' | 'logo_uri'> & { chainId?: number }
 export type ChainToken = { chainId: number; address: Address }
-
-const logoFor = (symbol: string | undefined) =>
-  symbol ? `https://cdn.morpho.org/assets/logos/${symbol.toLowerCase()}.svg` : undefined
 
 export type TokenMap = Map<string, TokenMeta> & {
   /** Keys whose `decimals()` read failed (or whose whole batch failed): settled, will not appear by waiting. */
@@ -205,21 +195,27 @@ export function useOnchainTokensMulti(tokens: (ChainToken | undefined)[]) {
       if (decimals?.status === 'failure' || failedChains.has(chainId)) byKey.failed.add(chainKey(chainId, address))
       if (decimals?.status !== 'success') return
       const sym = symbol?.status === 'success' ? String(symbol.result) : undefined
-      byKey.set(chainKey(chainId, address), { address, symbol: sym ?? null, decimals: Number(decimals.result), logo_uri: logoFor(sym) })
+      byKey.set(chainKey(chainId, address), { chainId, address, symbol: sym ?? null, decimals: Number(decimals.result) })
     })
     return byKey
   }, [reads.data, reads.failedChains, reads.pendingChains, retry, unique])
 }
 
-/** Single-chain view keyed by lowercase address. */
+/** Use the API logo on detail pages, keeping symbol and precision from the contract.
+ * Large allocation tables fall back to the shared resolver without per-asset API requests. */
 export function useOnchainTokens(chainId: number, tokens: (Address | undefined)[]) {
+  const logos = useTokens(chainId, tokens.length <= 2 && morphoAddresses(chainId) ? tokens : [])
   const multi = useOnchainTokensMulti(tokens.map((address) => (address ? { chainId, address } : undefined)))
   return useMemo(() => {
     const strip = (key: string) => key.slice(key.indexOf(':') + 1)
     const byAddress = Object.assign(new Map<string, TokenMeta>(), { failed: new Set([...multi.failed].map(strip)), failedChains: multi.failedChains, pendingChains: multi.pendingChains, refetch: multi.refetch }) as TokenMap
-    multi.forEach((token, key) => byAddress.set(strip(key), token))
+    multi.forEach((token, key) => {
+      const api = logos.get(strip(key))
+      const matches = api?.chain_id === chainId && api.address.toLowerCase() === strip(key)
+      byAddress.set(strip(key), matches ? { ...token, logo_uri: api.logo_uri } : token)
+    })
     return byAddress
-  }, [multi])
+  }, [multi, logos])
 }
 
 /** ERC-4626 totalAssets for vaults on any chains, keyed by `chainKey`. */

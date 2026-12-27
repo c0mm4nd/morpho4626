@@ -54,6 +54,12 @@ const token = z.object({
 })
 export type MerklToken = z.infer<typeof token>
 
+// Wrapper rewards can omit their logo. Resolve only their display icon, never the claim address.
+export async function fetchUnderlyingIcon(id: string, signal?: AbortSignal) {
+  const underlying = await get(`/v4/tokens/${encodeURIComponent(id)}`, token, signal)
+  return underlying.icon ?? null
+}
+
 const opportunity = z.object({
   id: z.string(),
   chainId: z.number(),

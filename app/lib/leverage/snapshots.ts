@@ -1,5 +1,6 @@
+import { requireMorpho } from '@/lib/chains'
 import { type PublicClient, parseAbi, type Address, type Hex } from 'viem'
-import { AccrualPosition, getChainAddresses } from '@morpho-org/blue-sdk'
+import { AccrualPosition } from '@morpho-org/blue-sdk'
 import { fetchMarket, fetchPosition, fetchToken, fetchUser } from '@morpho-org/blue-sdk-viem'
 import { buildMarketId, type MarketParams, type MorphoBundlerDepositAssetRoute } from '../../../sdk/morphoBundlerOfficial.js'
 import {
@@ -50,7 +51,7 @@ export async function fetchBaseSnapshot(parameters: {
     fetchToken(market.params.collateralToken, client, { chainId: parameters.chainId }),
   ])
   const accrualPosition = new AccrualPosition(position, market)
-  const { bundler3, morpho } = getChainAddresses(parameters.chainId)
+  const { bundler3, morpho } = requireMorpho(parameters.chainId)
   const borrowAssets = market.toBorrowAssets(position.borrowShares)
   const [maxFlashLoanAssets, maxWrappedFlashLoanShares, walletLoanTokenBalance, walletLoanTokenAllowanceToAdapter] = await Promise.all([
     client.readContract({

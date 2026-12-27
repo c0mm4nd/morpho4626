@@ -1,3 +1,4 @@
+import { hasMorpho } from '@/lib/chains'
 import { Market, MarketParams, type MarketId } from '@morpho-org/blue-sdk'
 import { isFirstLoad } from '@/lib/query'
 import { useQueries, useQueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
@@ -41,18 +42,21 @@ export function toMarket(market: ApiMarket, state: ApiMarketState) {
  * cached query serves any chain selection (switching networks does not refetch).
  */
 export function useListedMarketsMulti(chainIds: number[]) {
+  const enabled = chainIds.some(hasMorpho)
   const query = useQuery({
+    enabled,
     queryKey: ['morpho-api', 'markets', 'all'],
     queryFn: ({ signal }) => fetchAllListedMarkets(signal),
     staleTime: 10 * minute,
   })
   const wanted = chainIds.join()
   const data = useMemo(() => {
-    const set = new Set(chainIds)
+    const set = new Set(chainIds.filter(hasMorpho))
     return query.data?.rows.filter((m) => set.has(m.chain_id))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query.data, wanted])
   // isPending, not isLoading: a request paused while offline has no data yet and must not read as "no markets".
+  if (!enabled) return { data: [], isLoading: false, error: null, partial: false, refetch: query.refetch }
   return { data, isLoading: query.isPending, error: query.error, partial: query.data?.partial, refetch: query.refetch }
 }
 
@@ -163,13 +167,16 @@ export const lookupOn = <T,>(map: Map<string, T>, chainId: number, address: stri
  * other loaded, so callers can say the list is incomplete instead of silently dropping vaults.
  */
 export function useListedVaultsMulti(chainIds: number[]) {
+  const enabled = chainIds.some(hasMorpho)
   // One request per version covers every chain; filter to the selection client-side.
   const v1 = useQuery({
+    enabled,
     queryKey: ['morpho-api', 'vaults', 'all', 'v1'],
     queryFn: ({ signal }) => fetchAllListedVaultsByVersion('v1', signal),
     staleTime: 10 * minute,
   })
   const v2 = useQuery({
+    enabled,
     queryKey: ['morpho-api', 'vaults', 'all', 'v2'],
     queryFn: ({ signal }) => fetchAllListedVaultsByVersion('v2', signal),
     staleTime: 10 * minute,
@@ -177,10 +184,11 @@ export function useListedVaultsMulti(chainIds: number[]) {
   const wanted = chainIds.join()
   const data = useMemo(() => {
     if (!v1.data && !v2.data) return undefined
-    const set = new Set(chainIds)
+    const set = new Set(chainIds.filter(hasMorpho))
     return [...(v1.data?.rows ?? []), ...(v2.data?.rows ?? [])].filter((v) => set.has(v.chainId))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v1.data, v2.data, wanted])
+  if (!enabled) return { data: [], isLoading: false, waiting: [], isPending: false, isError: false, error: null, partialError: null, refetch: () => {}, failed: [] }
   const failed = [(v1.isError || v1.data?.partial) && 'V1', (v2.isError || v2.data?.partial) && 'V2'].filter(Boolean) as string[]
   /** One version is in while the other is still pending (slow or paused offline): the list is not complete yet. */
   const waiting = data ? ([v1.isPending && 'V1', v2.isPending && 'V2'].filter(Boolean) as string[]) : []
@@ -241,8 +249,9 @@ export function useVaultAllocations(version: VaultVersion | undefined, chainId: 
   })
 }
 
-export function useCurators() {
+export function useCurators(enabled = true) {
   const query = useQuery({
+    enabled,
     queryKey: ['morpho-api', 'curators'],
     queryFn: ({ signal }) => fetchCurators(signal),
     staleTime: 60 * minute,
@@ -255,24 +264,25 @@ export function useCurators() {
   }, [query.data, query.isError, query.refetch])
 }
 
-export function useUserPositions(user: Address | undefined) {
+export function useUserPositions(user: Address | undefined, scope?: number[], kind?: 'markets' | 'deposits') {
+  const enabled = !scope || scope.some(hasMorpho)
   const blue = useQuery({
     queryKey: ['morpho-api', 'user-blue', user],
     queryFn: ({ signal }) => fetchUserBluePositions(user!, signal),
-    enabled: !!user,
+    enabled: !!user && enabled && kind !== 'deposits',
     staleTime: minute,
   })
   // V1 and V2 separately: one version's outage must not discard the other's positions.
   const v1 = useQuery({
     queryKey: ['morpho-api', 'user-vaults', 'v1', user],
     queryFn: ({ signal }) => fetchUserVaultPositionsByVersion('v1', user!, signal),
-    enabled: !!user,
+    enabled: !!user && enabled && kind !== 'markets',
     staleTime: minute,
   })
   const v2 = useQuery({
     queryKey: ['morpho-api', 'user-vaults', 'v2', user],
     queryFn: ({ signal }) => fetchUserVaultPositionsByVersion('v2', user!, signal),
-    enabled: !!user,
+    enabled: !!user && enabled && kind !== 'markets',
     staleTime: minute,
   })
   const settled = !v1.isPending && !v2.isPending
@@ -287,10 +297,10 @@ export function useUserPositions(user: Address | undefined) {
   const vaults = {
     /** Positions from every version that loaded; see `failedVersions` for what is missing. */
     data,
-    isPending: v1.isPending || v2.isPending,
+    isPending: enabled && (v1.isPending || v2.isPending),
     isLoading: isFirstLoad(v1) || isFirstLoad(v2),
     /** At least one version failed: `data` may be incomplete. */
-    isError: failedVersions.length > 0,
+    isError: enabled && failedVersions.length > 0,
     error: v1.error ?? v2.error,
     failedVersions,
     dataUpdatedAt: Math.max(v1.dataUpdatedAt, v2.dataUpdatedAt),
@@ -298,5 +308,5 @@ export function useUserPositions(user: Address | undefined) {
     paused: v1.fetchStatus === 'paused' || v2.fetchStatus === 'paused',
     refetch,
   }
-  return { blue: { ...blue, data: blue.data?.rows, isError: blue.isError || !!blue.data?.partial }, vaults }
+  return { blue: { ...blue, isPending: enabled && blue.isPending, data: blue.data?.rows, isError: enabled && (blue.isError || !!blue.data?.partial) }, vaults }
 }

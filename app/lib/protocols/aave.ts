@@ -8,7 +8,7 @@ import { isFirstLoad } from '@/lib/query'
 import type { LendingRow, ProtocolRows } from './types'
 
 /** Chains where Aave v3 has markets and the console has a wallet/RPC configuration. */
-export const AAVE_CHAINS = [1, 10, 56, 137, 143, 196, 8453, 42161]
+export const AAVE_CHAINS = [1, 10, 56, 100, 137, 143, 146, 196, 324, 1088, 1868, 4326, 5000, 8453, 9745, 42161, 42220, 43114, 57073, 59144, 534352]
 
 let client: AaveClient | undefined
 export const aaveClient = () => (client ??= AaveClient.create())
@@ -28,12 +28,12 @@ const num = (value: string | null | undefined) => {
 
 /** "AaveV3EthereumLido" → "Lido"; a chain's main market → "Core". */
 export function aaveVenue(name: string) {
-  const rest = name.replace(/^AaveV3/, '').replace(/^(Ethereum|Base|Arbitrum|Optimism|Polygon|BNB|Bnb|Monad|XLayer|Xlayer)/, '')
+  const rest = name.startsWith('AaveV3Ethereum') ? name.slice('AaveV3Ethereum'.length) : ''
   return rest || 'Core'
 }
 
-async function requestMarkets(chainId: number) {
-  const result = await fetchMarkets(aaveClient(), { chainIds: [aaveChainId(chainId)] })
+async function requestMarkets(ids: number[]) {
+  const result = await fetchMarkets(aaveClient(), { chainIds: ids.map((id) => aaveChainId(id)) })
   if (result.isErr()) throw result.error
   return result.value
 }
@@ -73,8 +73,35 @@ const reserveShape = z.object({
 const marketSchema = z.custom<AaveMarket>((m) => marketShape.safeParse(m).success)
 const reserveSchema = z.custom<AaveReserve>((r) => reserveShape.safeParse(r).success)
 
-async function loadMarkets(chainId: number) {
-  return parseAaveMarkets(chainId, await requestMarkets(chainId))
+// Coalesce same-turn React Query misses (including Dashboard) without coupling their cache or retries.
+// Keep Ethereum's large response separate. A failed batch falls back to per-chain reads.
+type Pending = { id: number; resolve: (markets: readonly AaveMarket[]) => void; reject: (error: unknown) => void }
+let pending: Pending[] = []
+async function flush(batch: Pending[]) {
+  try {
+    const markets = await requestMarkets(batch.map(({ id }) => id))
+    for (const { id, resolve, reject } of batch) {
+      const rows = markets.filter((m) => m?.chain?.chainId === id)
+      if (rows.length) resolve(rows)
+      else reject(new Error(`Missing Aave markets for chain ${id}`))
+    }
+  } catch (error) {
+    if (batch.length === 1) batch[0]!.reject(error)
+    else for (const entry of batch) void flush([entry])
+  }
+}
+
+async function loadMarkets(id: number) {
+  const markets = await new Promise<readonly AaveMarket[]>((resolve, reject) => {
+    if (id === 1) return void flush([{ id, resolve, reject }])
+    pending.push({ id, resolve, reject })
+    if (pending.length === 1) queueMicrotask(() => {
+      const batch = pending
+      pending = []
+      for (let i = 0; i < batch.length; i += 5) void flush(batch.slice(i, i + 5))
+    })
+  })
+  return parseAaveMarkets(id, markets)
 }
 
 export function parseAaveMarkets(chainId: number, raw: readonly unknown[]) {

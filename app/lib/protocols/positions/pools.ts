@@ -11,12 +11,12 @@ import { batch, metadata, type Context } from './shared'
 
 function reserve(protocol: 'aave' | 'spark', chainId: number, pool: string, asset: string) {
   return {
-    marketKey: `${protocol}:${chainId}:${pool.toLowerCase()}:${asset.toLowerCase()}`,
+    asset, marketKey: `${protocol}:${chainId}:${pool.toLowerCase()}:${asset.toLowerCase()}`,
     href: `/lend/${protocol}/${chainId}/${pool}/${asset}`,
   }
 }
 
-const currency = z.object({ address, symbol: z.string() })
+const currency = z.object({ address, imageUrl: z.string().nullish(), symbol: z.string() })
 const tokenAmount = z.object({ amount: z.object({ raw: uint, decimals }) })
 const supplyRow = z.object({ currency, balance: tokenAmount, isCollateral: z.boolean() })
 const borrowRow = z.object({ currency, debt: tokenAmount })
@@ -43,14 +43,14 @@ export async function aavePositions({ chainId, user, client }: Context): Promise
       balances.push({
         ...reserve('aave', chainId, market.address, p.currency.address),
         depositKey: token && `aave:${chainId}:${token.address.toLowerCase()}`,
-        side: p.isCollateral ? 'Collateral' : 'Supplied', amount, decimals: p.balance.amount.decimals, symbol: p.currency.symbol,
+        side: p.isCollateral ? 'Collateral' : 'Supplied', amount, decimals: p.balance.amount.decimals, symbol: p.currency.symbol, logo: p.currency.imageUrl ?? undefined,
       })
     }
     for (const p of borrowed) {
       const amount = BigInt(p.debt.amount.raw)
       if (amount) balances.push({
         ...reserve('aave', chainId, market.address, p.currency.address),
-        side: 'Borrowed', amount, decimals: p.debt.amount.decimals, symbol: p.currency.symbol,
+        side: 'Borrowed', amount, decimals: p.debt.amount.decimals, symbol: p.currency.symbol, logo: p.currency.imageUrl ?? undefined,
       })
     }
     // AaveKit returns health as a decimal ratio, amounts as raw token integers.

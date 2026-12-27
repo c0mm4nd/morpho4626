@@ -1,3 +1,4 @@
+import { morphoAddresses } from '@/lib/chains'
 import { readConversions, splitAmounts, vaultCost } from './morphoCost'
 import { positionGuard } from '../blue/positionGuard'
 import { blueBorrow } from '../blue/marketActions'
@@ -8,7 +9,6 @@ import { useOnline } from '@/hooks/use-online'
 import { onlineManager, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { erc4626Abi, isAddress, isHex, maxUint256, zeroAddress, type Address, type Hex } from 'viem'
-import { getChainAddresses } from '@morpho-org/blue-sdk'
 import { useAccount, useConfig, usePublicClient, useReadContracts } from 'wagmi'
 import { readContracts } from 'wagmi/actions'
 import type { DepositFlashAssetKind, RedeemFlashAssetKind } from '../../../sdk/morphoBundlerOfficial.js'
@@ -128,13 +128,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
   // allowance right before signing, so previews treat the allowance as unlimited (balance still applies).
   // Morpho custodies every collateral share, so maxRedeem(Morpho) = 0 with a positive balance means the vault
   // cannot redeem synchronously (request-based / ERC-7540-style redemption), whatever previewRedeem quotes.
-  const morphoAddress = (() => {
-    try {
-      return getChainAddresses(chainId).morpho
-    } catch {
-      return undefined
-    }
-  })()
+  const morphoAddress = morphoAddresses(chainId)?.morpho
   const redeemability = useReadContracts({
     contracts: params && morphoAddress ? [
       { chainId, address: params.collateralToken, abi: erc4626Abi, functionName: 'maxRedeem', args: [morphoAddress] },

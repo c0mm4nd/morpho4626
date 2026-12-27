@@ -24,7 +24,7 @@ export type Columns<T extends RowData> = ColumnDef<Features, T, any>[]
 export const columnsFor = <T extends RowData>() => createColumnHelper<Features, T>()
 
 export function DataTable<T extends RowData>({
-  columns, data, loading, initialSorting = [], pageSize = 25, onRowClick, empty = 'No results.', rowKey, resetKey,
+  columns, data, loading, initialSorting = [], pageSize = 25, onRowClick, onPage, empty = 'No results.', rowKey, resetKey,
 }: {
   columns: Columns<T>
   data: T[]
@@ -32,6 +32,7 @@ export function DataTable<T extends RowData>({
   initialSorting?: SortingState
   pageSize?: number
   onRowClick?: (row: T) => void
+  onPage?: (keys: string[], sorting: SortingState) => void
   empty?: ReactNode
   rowKey?: (row: T) => string
   /** Changing this (e.g. the serialized filters) sends the table back to the first page. */
@@ -59,6 +60,14 @@ export function DataTable<T extends RowData>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.length])
   const rows = table.getRowModel().rows
+  // Wait for the page to settle before starting optional per-row reads. Cell updates keep the same IDs.
+  const page = onPage ? JSON.stringify(rows.map((row) => row.id)) : ''
+  const sorting = onPage ? JSON.stringify(table.state.sorting) : ''
+  useEffect(() => {
+    if (!onPage) return
+    const timer = setTimeout(() => onPage(JSON.parse(page), JSON.parse(sorting)), 200)
+    return () => clearTimeout(timer)
+  }, [page, sorting, onPage])
   const pageCount = table.getPageCount()
   const { pageIndex } = table.state.pagination
 

@@ -442,3 +442,11 @@ it.each(['cleared', 'debt remains', 'unverified'])('checks the mined share balan
   const { atomicDisabled } = await import('./atomic')
   expect(atomicDisabled(wallet.connector.id)).toBe(false)
 })
+
+it('stops read-only network transactions before switching wallets or starting approvals', async () => {
+  expect(await render(100).run([approval, operation])).toBe(false)
+  expect(toast.error).toHaveBeenCalledWith('This network is read-only.')
+  expect(actions.sendTransaction).not.toHaveBeenCalled()
+  expect(actions.writeContract).not.toHaveBeenCalled()
+  expect(wallet.connector.getProvider).not.toHaveBeenCalled()
+})

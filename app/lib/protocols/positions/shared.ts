@@ -22,7 +22,7 @@ export async function metadata(ctx: Context, assets: Address[]) {
   const values = await batch<string | number>(ctx, assets.flatMap((address) =>
     ['symbol', 'decimals'].map((functionName) => ({ address, abi: erc20Abi, functionName }))))
   return assets.map((asset, i) => ({
-    symbol: String(values[2 * i] ?? asset), decimals: values[2 * i + 1] as number | undefined,
+    asset, symbol: String(values[2 * i] ?? asset), decimals: values[2 * i + 1] as number | undefined,
   }))
 }
 
@@ -53,7 +53,7 @@ export async function deposits(ctx: Context, protocol: 'spark' | 'lista', vaults
     const token = tokens[i]!
     const amount = asset && token.decimals != null ? assets ?? null : null
     result.holdings.push({ label: name, balances: [{
-      side: 'Deposited', symbol: token.symbol, decimals: token.decimals ?? 0, amount,
+      side: 'Deposited', asset, symbol: token.symbol, decimals: token.decimals ?? 0, amount,
       depositKey: `${protocol}:${ctx.chainId}:${address.toLowerCase()}`, href: `/earn/${protocol}/${ctx.chainId}/${address}`,
     }] })
   })

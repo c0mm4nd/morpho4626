@@ -42,6 +42,8 @@ const listSchema = z.object({
 })
 const listItemSchema = z.object({
   id: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+  icon: z.string().nullish().catch(undefined),
+  loanIcon: z.string().nullish().catch(undefined),
   liquidity: num,
   liquidityUsd: num,
   utilization: num,
@@ -159,7 +161,7 @@ export function useListaLendingRows(chainIds: number[]): ProtocolRows {
     const state = reads.data[i]
     const loan = tokens.get(`${m.chainId}:${m.loan.toLowerCase()}`)
     const collateral = tokens.get(`${m.chainId}:${m.collateral.toLowerCase()}`)
-    const ref = (t: typeof loan, address: Address) => (t ? { address, symbol: t.symbol ?? null, decimals: t.decimals, logo: t.logo_uri ?? undefined } : undefined)
+    const ref = (t: typeof loan, address: Address, logo?: string | null) => (t ? { address, symbol: t.symbol ?? null, decimals: t.decimals, logo: logo ?? undefined } : undefined)
     const totals = state?.status === 'success' ? state.result as readonly [bigint, bigint, bigint, bigint, bigint, bigint] : undefined
     const utilization = totals && totals[0] > 0n ? Number(totals[2]) / Number(totals[0]) : 0
     const rates = listaRates(m.api, utilization, totals?.[5] ?? 0n)
@@ -171,8 +173,8 @@ export function useListaLendingRows(chainIds: number[]): ProtocolRows {
       href: `/lend/lista/${m.chainId}/${m.id}`,
       kind: 'isolated',
       idLabel: m.id.slice(0, 10),
-      loan: ref(loan, m.loan),
-      collateral: ref(collateral, m.collateral),
+      loan: ref(loan, m.loan, m.api.loanIcon),
+      collateral: ref(collateral, m.collateral, m.api.icon?.split(',')[0]),
       lltv: Number(m.lltv) / 1e18, lltvWad: m.lltv,
       supplyUsd: null,
       borrowUsd: null,

@@ -7,7 +7,7 @@ import type { LendingRow, ProtocolRows } from './types'
 
 export const FLUID_API = 'https://api.fluid.instadapp.io'
 /** No VaultResolver on OP. The lending API also rejects chain 10. */
-export const FLUID_CHAINS = [1, 56, 137, 8453, 42161]
+export const FLUID_CHAINS = [1, 56, 137, 8453, 9745, 42161]
 const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
 
 const token = z.object({ address: addr, symbol: z.string(), decimals, price: num.optional().nullable(), logoUrl: z.string().nullable().optional() })

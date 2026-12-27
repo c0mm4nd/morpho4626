@@ -12,6 +12,7 @@ export const resolver: Record<number, Address> = {
   56: '0xA5C3E16523eeeDDcC34706b0E6bE88b4c6EA95cC',
   137: '0xA5C3E16523eeeDDcC34706b0E6bE88b4c6EA95cC',
   8453: '0xA5C3E16523eeeDDcC34706b0E6bE88b4c6EA95cC',
+  9745: '0xA5C3E16523eeeDDcC34706b0E6bE88b4c6EA95cC',
   42161: '0xA5C3E16523eeeDDcC34706b0E6bE88b4c6EA95cC',
 }
 // Static prefix through Configs in the deployed VaultResolver ABI. Later fields vary by version.
@@ -77,7 +78,7 @@ export async function fluidPositions(ctx: Context) {
     function add(side: 'Collateral' | 'Borrowed', raw: bigint) {
       const token = v && fluidSide(v, side === 'Collateral')
       if (raw) balances.push({
-        ...base, side, amount: token ? raw : null, decimals: token?.decimals ?? 0, symbol: token?.symbol ?? 'Unknown',
+        ...base, side, asset: token?.address, logo: token && 'logo' in token ? token.logo : undefined, amount: token ? raw : null, decimals: token?.decimals ?? 0, symbol: token?.symbol ?? 'Unknown',
       })
     }
     add('Collateral', p.supply)
@@ -93,7 +94,7 @@ export async function fluidPositions(ctx: Context) {
 }
 
 const fPosition = z.object({
-  token: z.object({ address, symbol: z.string(), asset: z.object({ symbol: z.string(), decimals }) }),
+  token: z.object({ address, symbol: z.string(), asset: z.object({ address: address.optional(), logoUrl: z.string().nullish(), symbol: z.string(), decimals }) }),
   totalShares: uint, totalUnderlyingAssets: uint,
 })
 export async function fluidDeposits({ user, chainId, signal }: Context): Promise<Discovery> {
@@ -106,7 +107,7 @@ export async function fluidDeposits({ user, chainId, signal }: Context): Promise
     // Totals include staked fTokens. underlyingBalance is the wallet balance, not the deposit.
     holdings: rows.filter((p) => BigInt(p.totalShares) > 0n).map(({ token, totalUnderlyingAssets }) => ({
       label: token.symbol, balances: [{
-        side: 'Deposited', symbol: token.asset.symbol, decimals: token.asset.decimals, amount: BigInt(totalUnderlyingAssets),
+        side: 'Deposited', asset: token.asset.address, logo: token.asset.logoUrl ?? undefined, symbol: token.asset.symbol, decimals: token.asset.decimals, amount: BigInt(totalUnderlyingAssets),
         depositKey: `fluid:${chainId}:${token.address.toLowerCase()}`, href: `/earn/fluid/${chainId}/${token.address}`,
       }],
     })),

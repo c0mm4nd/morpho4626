@@ -1,7 +1,7 @@
 {
-  "name": "morpho-console",
+  "name": "lending-console",
   "version": "1.0.0",
-  "description": "Compact Morpho Blue console: vaults, markets, and single-transaction leverage via Bundler3",
+  "description": "Multi-chain lending console for markets, vaults, portfolio tracking and leverage",
   "homepage": "https://morpho4626.web3resear.ch",
   "main": "dist/sdk/index.js",
   "scripts": {

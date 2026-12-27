@@ -47,7 +47,7 @@ function ConsoleSidebar({ path }: { path: string }) {
         <Link to="/" className="flex items-center gap-2">
           <img src="/console.svg" className="size-6 shrink-0" alt="" />
           <span className="truncate text-sm font-semibold tracking-tight text-sidebar-accent-foreground group-data-[collapsible=icon]:hidden">
-            Morpho Console
+            Lending Console
           </span>
         </Link>
       </SidebarHeader>

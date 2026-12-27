@@ -1,3 +1,4 @@
+import { isReadOnlyChain } from '@/lib/chains'
 import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
@@ -59,6 +60,10 @@ export function useTxFlow(chainId: number) {
     setSteps((current) => current.map((step, i) => (i === index ? { ...step, ...patch } : step)))
 
   const run = useCallback(async (plan: TxStep[], { successMessage }: { successMessage?: string } = {}) => {
+    if (isReadOnlyChain(chainId)) {
+      toast.error('This network is read-only.')
+      return false
+    }
     if (!account) {
       toast.error('Connect a wallet first.')
       return false

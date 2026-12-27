@@ -1,4 +1,5 @@
-import { getChainAddresses, type MarketId } from '@morpho-org/blue-sdk'
+import { morphoAddresses } from '@/lib/chains'
+import { type MarketId } from '@morpho-org/blue-sdk'
 import { blueBorrow } from '../blue/marketActions'
 import { healthAccepted } from '../tx/health'
 import { checkOutcomes } from '../tx/outcomes'
@@ -37,13 +38,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
   const marketId = (isHex(form.marketId) && form.marketId.length === 66 ? form.marketId : '0x') as Hex
   const detail = useMarketDetail(chainId, marketId)
   const { user, market, position, loan, collateral } = detail
-  const addresses = (() => {
-    try {
-      return getChainAddresses(chainId)
-    } catch {
-      return undefined
-    }
-  })()
+  const addresses = morphoAddresses(chainId)
   const paraswapAdapter = addresses?.bundler3.paraswapAdapter
   const generalAdapter1 = addresses?.bundler3.generalAdapter1
 

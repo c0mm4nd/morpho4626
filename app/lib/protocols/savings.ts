@@ -5,6 +5,7 @@ type Savings = {
   name: string
   oracle?: Address
   bridgedAsset?: Address
+  v2?: boolean
 }
 
 // https://github.com/sparkdotfi/spark-address-registry/tree/master/src
@@ -16,11 +17,33 @@ function bridged(susds: Address, susdc: Address, usds: Address, oracle: Address)
   ]
 }
 
+// SPARK_VAULT_V2_SP* constants in the same registry. Verified asset(), totalAssets() and vsr().
+const vaultV2 = (address: Address, symbol: string): Savings =>
+  ({ address, name: `Spark Vault V2 (${symbol})`, v2: true })
+
 export const SPARK_SAVINGS: Record<number, Savings[]> = {
   // Ethereum.sol
   1: [
+    vaultV2('0xfE6eb3b609a7C8352A241f7F3A21CEA4e9209B8f', 'spETH'),
+    vaultV2('0x80128DbB9f07b93DDE62A6daeadb69ED14a7D354', 'spPYUSD'),
+    vaultV2('0x28B3a8fb53B741A8Fd78c0fb9A6B2393d896a43d', 'spUSDC'),
+    vaultV2('0xe2e7a17dFf93280dec073C995595155283e3C372', 'spUSDT'),
     { address: '0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD', name: 'Spark Savings USDS (sUSDS)' },
     { address: '0xBc65ad17c5C0a2A4D159fa5a503f4992c7B545FE', name: 'Spark Savings USDC (sUSDC)' },
+  ],
+  // Avalanche.sol
+  43114: [
+    vaultV2('0x28B3a8fb53B741A8Fd78c0fb9A6B2393d896a43d', 'spUSDC'),
+  ],
+  // Robinhood.sol
+  4663: [
+    vaultV2('0xde770c84FE66E063336b31737cFE9790f18c4087', 'spUSDG'),
+  ],
+  // XLayer.sol
+  196: [
+    vaultV2('0xf90E63079D97a0A1f479b2b168457F420CAFf6ba', 'spUSDC'),
+    vaultV2('0x79fa5824C20a769639d5F80A0B16ad29fF226Dfc', 'spUSDG'),
+    vaultV2('0xc358c90D32375721Cb3924320Fdc2F8B694347Ca', 'spUSDT'),
   ],
   // Optimism.sol
   10: bridged(
@@ -38,13 +61,17 @@ export const SPARK_SAVINGS: Record<number, Savings[]> = {
     '0x820C137fa70C8691f0e44Dc420a5e53c168921Dc', '0x65d946e533748A998B1f0E430803e39A6388f7a1',
   ),
   // Arbitrum.sol
-  42161: bridged(
-    '0xdDb46999F8891663a8F2828d25298f70416d7610', '0x940098b108fB7D0a7E374f6eDED7760787464609',
-    '0x6491c05A82219b8D1479057361ff1654749b876b', '0xEE2816c1E1eed14d444552654Ed3027abC033A36',
-  ),
+  42161: [
+    vaultV2('0x45d91340B3B7B96985A72b5c678F7D9e8D664b62', 'spUSDT'),
+    ...bridged(
+      '0xdDb46999F8891663a8F2828d25298f70416d7610', '0x940098b108fB7D0a7E374f6eDED7760787464609',
+      '0x6491c05A82219b8D1479057361ff1654749b876b', '0xEE2816c1E1eed14d444552654Ed3027abC033A36',
+    ),
+  ],
 }
 
 export const savingsAbi = parseAbi([
+  'function vsr() view returns (uint256)',
   'function ssr() view returns (uint256)',
   'function getSSR() view returns (uint256)',
   'function getConversionRate() view returns (uint256)',

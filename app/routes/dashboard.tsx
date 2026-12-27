@@ -1,3 +1,5 @@
+import { ChainBadge } from '@/components/filters/NetworkSelect'
+import { ProtocolIcon } from '@/components/data/icons'
 import { OtherPositions } from '@/components/protocols/OtherPositions'
 import { Eye } from 'lucide-react'
 import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
@@ -7,7 +9,7 @@ import { useNavigate, useSearchParams } from 'react-router'
 import { isAddress, zeroAddress, type Address } from 'viem'
 import { useAccount } from 'wagmi'
 import {
-  AddressLink, Apy, chainName, HealthFactor, PageHeader, Section, Stat, StatGrid, TokenLabel, TokenPair, VersionBadge,
+  AddressLink, Apy, HealthFactor, PageHeader, Section, Stat, StatGrid, TokenLabel, TokenPair, VersionBadge,
 } from '@/components/data/display'
 import { columnsFor, DataTable, type Columns } from '@/components/data/DataTable'
 import { WalletButton } from '@/components/layout/WalletButton'
@@ -26,7 +28,7 @@ const vaultColumns: Columns<VaultPositionRow> = [
     header: 'Vault', sortFn: 'text',
     cell: ({ row }) => <TokenLabel token={row.original.asset} sub={<span className="inline-flex items-center gap-1">{row.original.name} <VersionBadge version={row.original.version} /></span>} />,
   }),
-  vcol.accessor((row) => row.chainId, { id: 'chain', header: 'Chain', sortFn: 'basic', cell: ({ row }) => <Badge variant="secondary" className="h-5 text-[10px]">{chainName(row.original.chainId)}</Badge> }),
+  vcol.accessor((row) => row.chainId, { id: 'chain', header: 'Chain', sortFn: 'basic', cell: ({ row }) => <ChainBadge chainId={row.original.chainId} /> }),
   vcol.accessor((row) => row.usd ?? -1, {
     id: 'value', header: 'Deposited', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
     cell: ({ row }) => (
@@ -55,7 +57,7 @@ const marketColumns: Columns<MarketPositionRow> = [
       ? <TokenLabel token={row.original.loan} sub="Idle market" />
       : <TokenPair collateral={row.original.collateral} loan={row.original.loan} sub={`LLTV ${fmt.limit(row.original.position.market.params.lltv)}`} />,
   }),
-  mcol.accessor((row) => row.chainId, { id: 'chain', header: 'Chain', sortFn: 'basic', cell: ({ row }) => <Badge variant="secondary" className="h-5 text-[10px]">{chainName(row.original.chainId)}</Badge> }),
+  mcol.accessor((row) => row.chainId, { id: 'chain', header: 'Chain', sortFn: 'basic', cell: ({ row }) => <ChainBadge chainId={row.original.chainId} /> }),
   mcol.accessor((row) => row.supplyUsd ?? -1, {
     id: 'supplied', header: 'Supplied', sortFn: 'basic', sortDescFirst: true, meta: { align: 'right' },
     cell: ({ row }) => row.original.accrued || row.original.position.supplyAssets === 0n
@@ -143,7 +145,7 @@ export function Dashboard() {
       {error && <Alert variant="destructive"><AlertDescription>Some position data could not be loaded: {error.message.split('?')[0]}</AlertDescription></Alert>}
       {offline && <Alert><AlertDescription>Positions are still loading and will update when the connection returns; nothing below is final yet.</AlertDescription></Alert>}
       {!isLoading && <DashboardGaps gaps={gaps} />}
-      <h2 className="text-sm font-medium">Morpho overview</h2>
+      <h2 className="flex items-center gap-1.5 text-sm font-medium"><ProtocolIcon protocol="morpho" />Morpho overview</h2>
       <StatGrid>
         <Stat label="Net worth" value={loadingValue ?? fmt.usd(summary.netUsd)} sub={!isLoading && summary.partial ? 'Partial: see notice' : undefined} hint="Vault deposits + market supply + collateral − debt" />
         <Stat label="Earning" value={loadingValue ?? fmt.usd(summary.earningUsd)}

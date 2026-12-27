@@ -2,6 +2,8 @@ import type { ProtocolId } from '@/lib/protocols/types'
 
 export type Side = 'Supplied' | 'Collateral' | 'Borrowed' | 'Deposited'
 export type Balance = {
+  asset?: string
+  logo?: string
   side: Side
   symbol: string
   /** Null means a known position with an unreadable amount. */

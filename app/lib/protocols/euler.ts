@@ -7,7 +7,7 @@ import type { LendingRow, ProtocolRows } from './types'
 
 export const EULER_API = 'https://v3.euler.finance/v3'
 /** Chains with Euler v2 deployments that the console supports. */
-export const EULER_CHAINS = [1, 56, 130, 143, 8453, 42161]
+export const EULER_CHAINS = [1, 56, 130, 143, 999, 8453, 9745, 42161, 43114, 59144]
 
 const vaultSchema = z.object({
   chainId: z.number(),

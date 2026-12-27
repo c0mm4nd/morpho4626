@@ -1,13 +1,17 @@
+import { CuratorIcon } from '@/components/data/icons'
+import { ProtocolBadge } from '@/components/protocols/ProtocolBadge'
+import { ChainBadge } from '@/components/filters/NetworkSelect'
+import { hasMorpho } from '@/lib/chains'
 import { VaultAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
 import { useParams } from 'react-router'
 import { Card, CardContent } from '@/components/ui/card'
 import { RewardBadge, RewardList } from '@/components/rewards/RewardBadge'
 import { useMerklRewards } from '@/lib/merkl/hooks'
-import { UnsupportedChain } from '@/components/layout/UnsupportedChain'
+import { MorphoUnavailable, UnsupportedChain } from '@/components/layout/UnsupportedChain'
 import { isSupportedChain } from '@/lib/wagmi'
 import { isAddress, type Address } from 'viem'
 import {
-  AddressLink, Apy, chainName, PageHeader, Section, Stat, StatGrid, TokenIcon, VersionBadge,
+  AddressLink, Apy, PageHeader, Section, Stat, StatGrid, TokenIcon, VersionBadge,
 } from '@/components/data/display'
 import { VaultActionPanel } from '@/components/vault/VaultActionPanel'
 import { VaultAllocations } from '@/components/vault/VaultAllocations'
@@ -24,7 +28,8 @@ import { useVaultDetail } from '@/lib/vault/useVaultDetail'
 
 export function VaultDetail() {
   const chainId = Number(useParams().chainId)
-  return isSupportedChain(chainId) ? <VaultDetailView chainId={chainId} /> : <UnsupportedChain chainId={chainId} />
+  if (!isSupportedChain(chainId)) return <UnsupportedChain chainId={chainId} />
+  return hasMorpho(chainId) ? <VaultDetailView chainId={chainId} /> : <MorphoUnavailable chainId={chainId} />
 }
 
 function VaultDetailView({ chainId }: { chainId: number }) {
@@ -56,10 +61,10 @@ function VaultDetailView({ chainId }: { chainId: number }) {
         }
         meta={
           <>
-            <Badge variant="secondary" className="h-5 text-[11px]">{chainName(chainId)}</Badge>
+            <ProtocolBadge protocol="morpho" /><ChainBadge chainId={chainId} />
             {detail.curator && (
               <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                {detail.curator.image_url && <img src={detail.curator.image_url} alt="" className="size-4 rounded-full" />}
+                {detail.curator.image_url && <CuratorIcon src={detail.curator.image_url} name={detail.curator.name} />}
                 Curated by <span className="text-foreground">{detail.curator.name}</span>
               </span>
             )}

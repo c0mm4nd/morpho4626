@@ -29,12 +29,15 @@ it('falls back to default endpoints when local storage is unavailable or corrupt
 it('configures fallback transports (custom > public > default) for Blue markets and keeps injected wallets available without a project ID', async () => {
   vi.stubEnv('VITE_WALLETCONNECT_PROJECT_ID', '')
   vi.stubGlobal('localStorage', { getItem: () => '{"chain-1":"https://rpc.example.test"}' })
-  const { getChainAddresses } = await import('@morpho-org/blue-sdk')
-  const { chains, config } = await import('./wagmi')
+  const { hasMorpho, morphoAddresses, isReadOnlyChain } = await import('./chains')
+  const { chains, config, publicRpcUrls } = await import('./wagmi')
   expect(config.connectors.map((connector) => connector.id)).toContain('injected')
   expect(config.connectors.map((connector) => connector.id)).not.toContain('walletConnect')
   for (const chain of chains) {
-    expect(getChainAddresses(chain.id).morpho).toMatch(/^0x[0-9a-fA-F]{40}$/)
+    if (hasMorpho(chain.id)) expect(morphoAddresses(chain.id)?.morpho).toMatch(/^0x[0-9a-fA-F]{40}$/)
+    else expect(morphoAddresses(chain.id)).toBeUndefined()
+    expect(publicRpcUrls[chain.id]).toMatch(/^https:\/\//)
+    if (isReadOnlyChain(chain.id)) expect(hasMorpho(chain.id)).toBe(false)
     expect(chain.contracts?.multicall3?.address).toBeTruthy()
     const client = config.getClient({ chainId: chain.id })
     expect(client.transport.type).toBe('fallback')
@@ -55,7 +58,8 @@ it('reports Bundler3 / ParaswapAdapter capabilities per chain', async () => {
 it('refuses to encode a Bundler3 transaction where Bundler3 is not deployed', async () => {
   await import('./chains')
   const { encodeBundlerExecutionRequest } = await import('./leverage/depositFunding')
-  const { encodeMorphoBundlerTransactionRequest } = await import('../../sdk/morphoBundlerOfficial.js')
+  const { requireBundler3, encodeMorphoBundlerTransactionRequest } = await import('../../sdk/morphoBundlerOfficial.js')
+  expect(() => requireBundler3(424242)).toThrow(/Morpho is unavailable/)
   const actions = [{ type: 'erc20Transfer', args: ['0x1111111111111111111111111111111111111111', '0x2222222222222222222222222222222222222222', 1n, '0x3333333333333333333333333333333333333333', false] }] as never
   for (const chainId of [5042, 4663, 196]) {
     expect(() => encodeBundlerExecutionRequest({ chainId, from: '0x2222222222222222222222222222222222222222', actions })).toThrow(/not deployed/)

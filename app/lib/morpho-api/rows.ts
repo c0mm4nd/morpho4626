@@ -1,3 +1,4 @@
+import { hasMorpho } from '@/lib/chains'
 import type { Market } from '@morpho-org/blue-sdk'
 import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { useCallback, useMemo, useRef } from 'react'
@@ -92,7 +93,7 @@ export function useMarketRows(chains: number | number[]) {
   const tokens = useOnchainTokensMulti(markets?.flatMap((m) => [{ chainId: m.chain_id, address: m.loan_token }, { chainId: m.chain_id, address: m.collateral_token }]) ?? [])
   // Only loan-token prices are needed for list sizing; collateral prices are fetched on detail pages.
   const prices = useTokenPricesMulti(markets?.map((m) => ({ chainId: m.chain_id, address: m.loan_token })) ?? [])
-  const merkl = useMerklRewards()
+  const merkl = useMerklRewards(chainIds.some(hasMorpho))
   const rows = useMemo(() => {
     const pending = new Set([...states.pendingChains, ...tokens.pendingChains])
     const loading = (api: ApiMarket) => pending.has(api.chain_id) || prices.pending.has(chainKey(api.chain_id, api.loan_token))
@@ -149,7 +150,7 @@ export type VaultRow = ApiVault & {
  * `apyFor` narrows which vaults get a (one-request-per-vault) APY lookup, e.g. skip the small vaults the
  * list hides by default; it is re-evaluated as TVL arrives.
  */
-export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd: number | null }) => boolean = () => true) {
+export function useVaultRows(chains: number | number[], apyFor: (vault: { key: string; tvlUsd: number | null }) => boolean = () => true) {
   const chainIds = asChains(chains)
   const listed = useListedVaultsMulti(chainIds)
   const vaults = listed.data?.map((vault) => ({ chainId: vault.chainId, address: vault.address })) ?? []
@@ -176,14 +177,14 @@ export function useVaultRows(chains: number | number[], apyFor: (vault: { tvlUsd
       if (apyEligible.current.has(k)) return true
       if (vaultLoading(vault)) return false
       const totalAssets = totals.byKey.get(chainKey(vault.chainId, vault.address))
-      const eligible = apyFor({ tvlUsd: toUsd(totalAssets, lookupOn(tokens, vault.chainId, vault.asset)?.decimals, lookupOn(prices, vault.chainId, vault.asset)) })
+      const eligible = apyFor({ key: `morpho:${k}`, tvlUsd: toUsd(totalAssets, lookupOn(tokens, vault.chainId, vault.asset)?.decimals, lookupOn(prices, vault.chainId, vault.asset)) })
       if (eligible) apyEligible.current.add(k)
       return eligible
     })
   }, [listed.data, vaultLoading, prices, totals.byKey, tokens, apyFor])
   const apys = useVaultApys(apyVaults)
-  const curators = useCurators()
-  const merkl = useMerklRewards()
+  const curators = useCurators(chainIds.some(hasMorpho))
+  const merkl = useMerklRewards(chainIds.some(hasMorpho))
   const rows = useMemo<VaultRow[]>(() => (listed.data ?? []).map((vault) => {
     const totalAssets = totals.byKey.get(chainKey(vault.chainId, vault.address))
     const assetToken = lookupOn(tokens, vault.chainId, vault.asset)

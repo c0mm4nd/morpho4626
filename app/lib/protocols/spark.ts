@@ -8,6 +8,14 @@ import type { LendingRow, ProtocolRows } from './types'
  * (verified: getPool / getPoolDataProvider / getPriceOracle on 0x02C3…93eE).
  */
 export const SPARKLEND: Record<number, { provider: Address; pool: Address; dataProvider: Address; oracle: Address }> = {
+  // https://github.com/sparkdotfi/spark-address-registry/blob/master/src/Gnosis.sol
+  // Confirmed all three getters on POOL_ADDRESSES_PROVIDER and nine reserves on POOL.
+  100: {
+    provider: '0xA98DaCB3fC964A6A0d2ce3B77294241585EAbA6d',
+    pool: '0x2Dae5307c5E3FD1CF5A72Cb6F698f915860607e0',
+    dataProvider: '0x2a002054A06546bB5a264D57A81347e23Af91D18',
+    oracle: '0x8105f69D9C41644c6A0803fDA7D03Aa70996cFD9',
+  },
   1: {
     provider: '0x02C3eA4e34C0cBd694D2adFa2c690EECbC1793eE',
     pool: '0xC13e21B648A5Ee794902342038FF3aDAB66BE987',
@@ -152,7 +160,7 @@ export function useSparkLendingRows(chainIds: number[]): ProtocolRows {
     settling: rows.some((r) => r.data === 'loading'),
     error: lists.failedChains.length && lists.failedChains.length === deployments.length ? new Error('SparkLend reads failed') : null,
     incomplete: deployments.filter((d, i) => lists.failedChains.includes(d.chainId) || lists.data[i]?.status === 'failure'
-      || (!poolData.isLoading && resolved.length !== reserves.length)
+      || (!poolData.isLoading && resolved.filter((r) => r.chainId === d.chainId).length !== reserves.filter((r) => r.chainId === d.chainId).length)
       || rows.some((r) => r.chainId === d.chainId && (r.data === 'missing' || r.data === 'ready' && r.supplyUsd == null)))
       .map(({ chainId }) => ({ chainId, rows: 0 })),
     retry: (ids) => {

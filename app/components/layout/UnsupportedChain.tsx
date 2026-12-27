@@ -12,3 +12,14 @@ export function UnsupportedChain({ chainId }: { chainId: number }) {
     </Card>
   )
 }
+
+export function MorphoUnavailable({ chainId }: { chainId: number }) {
+  const name = chains.find((c) => c.id === chainId)?.name
+  return (
+    <Card className="items-center gap-2 border-dashed py-16 text-center shadow-none">
+      <p className="text-sm font-medium">Morpho is unavailable on {name}</p>
+      <p className="text-xs text-muted-foreground">Morpho markets, vaults and leverage are unavailable on this network.</p>
+      <Button asChild size="sm" variant="outline"><Link to={`/markets?network=${chainId}`}>View other protocols</Link></Button>
+    </Card>
+  )
+}

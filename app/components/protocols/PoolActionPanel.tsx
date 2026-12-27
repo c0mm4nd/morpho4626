@@ -73,7 +73,7 @@ function PoolForm({ target, row }: { target: PoolTarget; row: LendingRow }) {
               </TabsTrigger>)}
           </TabsList>
         </Tabs>
-        {!toggle && <AmountInput label={labels[action]} value={value} token={asMeta(row.loan)} max={max}
+        {!toggle && <AmountInput label={labels[action]} value={value} token={asMeta(row.loan, row.chainId)} max={max}
           disabled={flow.running}
           onChange={(v, fromMax) => {
             setValue(v)

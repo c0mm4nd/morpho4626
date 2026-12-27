@@ -1,3 +1,6 @@
+import { RewardIcon } from './RewardBadge'
+import { ChainIcon } from '@/components/data/icons'
+import { isReadOnlyChain } from '@/lib/chains'
 import { ExternalLink, Gift } from 'lucide-react'
 import { useMemo } from 'react'
 import type { Address } from 'viem'
@@ -40,7 +43,7 @@ export function MerklRewards({ user }: { user: Address }) {
         : byChain.length === 0 ? <p className="rounded-md border bg-card p-3 text-xs text-muted-foreground">{rewards.data?.partial ? 'No rewards confirmed.' : 'No Merkl rewards to claim.'}</p>
         : (
           <div className="space-y-3">
-            {byChain.map(([chainId, list]) => <ChainRewards key={`${user.toLowerCase()}:${chainId}`} chainId={chainId} user={user} rewards={list} canClaim={canClaim} />)}
+            {byChain.map(([chainId, list]) => <ChainRewards key={`${user.toLowerCase()}:${chainId}`} chainId={chainId} user={user} rewards={list} canClaim={canClaim && !isReadOnlyChain(chainId)} />)}
             {!canClaim && <p className="text-[11px] text-muted-foreground">Connect this address to claim.</p>}
           </div>
         )}
@@ -115,7 +118,7 @@ function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; u
   return (
     <div className="overflow-hidden rounded-md border bg-card">
       <div className="flex items-center justify-between border-b px-3 py-2 text-xs">
-        <span className="font-medium">{chainName(chainId)}</span>
+        <span className="inline-flex items-center gap-1 font-medium"><ChainIcon chainId={chainId} />{chainName(chainId)}</span>
         <span className="flex items-center gap-2">
           {ready.length > 0 && <span className="num text-muted-foreground">{fmt.usd(totalUsd)} claimable{unverified ? (verifying ? ' (verifying on-chain…)' : ' (unverified: on-chain read failed)') : ''}</span>}
           {canClaim && ready.length > 0 && (
@@ -140,7 +143,7 @@ function ChainRewards({ chainId, user, rewards, canClaim }: { chainId: number; u
               <TableCell className="px-3">
                 {/* Several contracts can share a symbol (Merkl wrappers): always show which one this is. */}
                 <span className="flex items-center gap-1.5">
-                  <span className="font-sans">{r.token.symbol}</span>
+                  <RewardIcon token={r.token} /><span className="font-sans">{r.token.symbol}</span>
                   {r.token.underlyingTokenId && <Badge variant="outline" className="h-4 px-1 text-[10px]" title="Merkl wrapper token (a different contract with the same symbol): claiming pays out the underlying token">wrapper</Badge>}
                   <AddressLink chainId={chainId} address={r.token.address} />
                 </span>

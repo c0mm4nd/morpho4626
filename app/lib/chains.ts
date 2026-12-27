@@ -1,6 +1,7 @@
 import { getChainAddresses, registerCustomAddresses } from '@morpho-org/blue-sdk'
 import { defineChain, zeroAddress, type Address, type Chain } from 'viem'
 import {
+  gnosis, sonic, zksync, metis, soneium, megaeth, mantle, plasma, celo, avalanche, ink, linea, scroll,
   arbitrum, base, bsc, hyperEvm, katana, mainnet, monad, optimism, polygon, stable, tempo, unichain, worldchain, xLayer,
 } from 'wagmi/chains'
 
@@ -36,15 +37,15 @@ const tempoChain: Chain = {
 const hyperEvmChain: Chain = { ...hyperEvm, contracts: { ...hyperEvm.contracts, multicall3 } }
 const katanaChain: Chain = { ...katana, contracts: { ...katana.contracts, multicall3 } }
 
-/**
- * Every chain the Morpho Read API (`GET /v0/chains`) actively indexes (plus BNB Chain for other protocols), i.e. with a non-null
- * `last_indexed_block` (Alpen 29032 is listed but not indexed yet). Order drives the chain switcher.
- */
-export const chains = [
+// Morpho Read API /v0/chains with indexed Blue markets. SDK support alone is insufficient.
+const morphoChains = [
   mainnet, base, arbitrum, katanaChain, hyperEvmChain, monad, polygon, unichain, optimism, worldchain,
   arc, robinhood, xLayer, stable, tempoChain,
-  // Not indexed by Morpho; here for Lista Lending (Moolah) and Aave v3.
-  bsc,
+] as const
+
+export const chains = [
+  ...morphoChains, bsc,
+  gnosis, sonic, zksync, metis, soneium, megaeth, mantle, plasma, celo, avalanche, ink, linea, scroll,
 ] as const
 
 // blue-sdk 5.x has no entries for these chains. Addresses come from Morpho's official registry
@@ -79,6 +80,27 @@ registerCustomAddresses({
   },
 })
 
+export function morphoAddresses(chainId: number) {
+  if (!morphoChains.some((chain) => chain.id === chainId)) return undefined
+  try {
+    return getChainAddresses(chainId)
+  } catch {
+    return undefined
+  }
+}
+
+export const hasMorpho = (chainId: number) => !!morphoAddresses(chainId)
+
+export function requireMorpho(chainId: number) {
+  const addresses = morphoAddresses(chainId)
+  if (!addresses) throw new Error(`Morpho is unavailable on chain ${chainId}.`)
+  return addresses
+}
+
+// Keep newly discovered networks read-only until a fork-tested path is explicitly enabled.
+const existingNetworks = new Set([1, 8453, 42161, 747474, 999, 143, 137, 130, 10, 480, 5042, 4663, 196, 988, 4217, 56])
+export const isReadOnlyChain = (chainId: number) => !existingNetworks.has(chainId)
+
 export type ChainCapabilities = {
   /** Bundler3 + GeneralAdapter1: flash-loan leverage through the ERC-4626 / LitePSM routes. */
   leverage: boolean
@@ -87,11 +109,7 @@ export type ChainCapabilities = {
 }
 
 export function chainCapabilities(chainId: number): ChainCapabilities {
-  try {
-    const { bundler3 } = getChainAddresses(chainId)
-    const leverage = bundler3.generalAdapter1 !== zeroAddress
-    return { leverage, swap: leverage && !!bundler3.paraswapAdapter }
-  } catch {
-    return { leverage: false, swap: false }
-  }
+  const bundler3 = isReadOnlyChain(chainId) ? undefined : morphoAddresses(chainId)?.bundler3
+  const leverage = !!bundler3 && bundler3.bundler3 !== zeroAddress && bundler3.generalAdapter1 !== zeroAddress
+  return { leverage, swap: leverage && !!bundler3.paraswapAdapter }
 }

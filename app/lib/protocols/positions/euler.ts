@@ -13,6 +13,10 @@ export const lens: Record<number, Address> = {
   130: '0x3526f46Ee68B02AA5d893Ac72C82e53825cF2b26',
   143: '0xA9544d7bD6788c519c1346310A2569bC6C57b245',
   8453: '0x2C29f22D33823D69a8dA9F711B10F58bdDFd4c05',
+  999: '0x27808A1Df554a88F841AEE2E43F63D60E9077152',
+  9745: '0xDa953E614A12AB7b616e7376764EA898F338Fd74',
+  43114: '0x1501B00d662A52c33060c42CF79F43f8E2123bAD',
+  59144: '0xE666290499c652Cc2DDeE04BB52BD3E277587FD0',
   42161: '0x5E3AedDd85E95d8B3f6A903B2941CED2Cf7715E0',
 }
 export const accountLensAbi = parseAbi([
@@ -74,7 +78,7 @@ export async function eulerPositions(ctx: Context): Promise<Discovery> {
     if (!info && evk) result.partial = true
     const holding: Holding = accounts.get(account) ?? { label: account, balances: [] }
     const key = `euler:${chainId}:${p.vault.toLowerCase()}`
-    const base = { symbol, decimals: decimals ?? 0, marketKey: evk ? key : undefined }
+    const base = { asset: p.asset, symbol, decimals: decimals ?? 0, marketKey: evk ? key : undefined }
     // V3 and AccountLens amounts use underlying asset integers. Never substitute shares for assets.
     const shares = info?.shares ?? (p.shares != null ? BigInt(p.shares) : null)
     if (shares == null) result.partial = true

@@ -1,3 +1,4 @@
+import { cv } from '@/lib/leverage/euler/route'
 import { useState } from 'react'
 import { erc4626Abi, formatUnits, getAddress, type Address } from 'viem'
 import { useAccount, usePublicClient, useReadContract } from 'wagmi'
@@ -103,7 +104,7 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
       <p className="text-xs text-muted-foreground">Choose an unused number to start a new account. No operator approvals.</p>
       <select aria-label="Collateral vault" className={field} disabled={flow.running} value={col ?? ''} onChange={e => { change(); setCol(e.target.value ? getAddress(e.target.value) : undefined) }}>
         <option value="">Select collateral vault</option>
-        {choices.data?.map(c => <option key={c.address} value={c.address}>{c.label} · {c.address}</option>)}
+        {choices.data?.filter(c => c.address.toLowerCase() === cv.toLowerCase()).map(c => <option key={c.address} value={c.address}>{c.label} · {c.address}</option>)}
       </select>
       {choices.blocked && <p className="text-xs">{choices.blocked}</p>}
     </>}
@@ -118,7 +119,7 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
       {actions.slice(0, row.lista ? 6 : 4).map(a => <Button key={a} size="sm" variant={a === action ? 'secondary' : 'outline'}
         disabled={flow.running} aria-pressed={a === action} onClick={() => { change(); setAction(a) }}>{marketActionLabels[a]}</Button>)}
     </div>
-    <AmountInput value={value} token={asMeta(token)} disabled={flow.running || !token} label={marketActionLabels[action]}
+    <AmountInput value={value} token={asMeta(token, row.chainId)} disabled={flow.running || !token} label={marketActionLabels[action]}
       balance={token?.balance} balanceLabel="Wallet" max={limit} error={value && amount == null ? 'Invalid amount' : plan?.error}
       onChange={(v, max) => {
         setValue(v)
@@ -145,10 +146,10 @@ function Form({ row, user }: { row: LendingRow; user: Address }) {
     <TxSteps steps={flow.steps} chainId={chainId} />
     <Button className="w-full" disabled={!ready} onClick={submit}>{flow.running ? 'Confirm in wallet…' : marketActionLabels[action]}</Button>
     <RevokeAllowance chainId={chainId} flow={flow} spender={spender}
-      token={state?.loan.address ?? asMeta(row.loan)?.address} decimals={state?.loan.decimals ?? row.loan?.decimals}
+      token={state?.loan.address ?? asMeta(row.loan, row.chainId)?.address} decimals={state?.loan.decimals ?? row.loan?.decimals}
       label={`${state?.loan.symbol ?? row.loan?.symbol ?? 'Loan'} → ${spender.slice(0, 10)}`} />
     <RevokeAllowance chainId={chainId} flow={flow} spender={euler ? col : spender}
-      token={state?.collateral.address ?? colAsset.data ?? asMeta(row.collateral)?.address}
+      token={state?.collateral.address ?? colAsset.data ?? asMeta(row.collateral, row.chainId)?.address}
       decimals={state?.collateral.decimals ?? row.collateral?.decimals}
       label={`${state?.collateral.symbol ?? row.collateral?.symbol ?? 'Collateral'} → ${(col ?? spender).slice(0, 10)}`} />
   </CardContent></Card>

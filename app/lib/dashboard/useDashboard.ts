@@ -1,4 +1,5 @@
-import { AccrualPosition, getChainAddresses, Market, type MarketId } from '@morpho-org/blue-sdk'
+import { hasMorpho, requireMorpho } from '@/lib/chains'
+import { AccrualPosition, Market, type MarketId } from '@morpho-org/blue-sdk'
 import { adaptiveCurveIrmAbi, blueAbi, blueOracleAbi } from '@morpho-org/blue-sdk-viem'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { erc20Abi, formatUnits, zeroAddress, type Address, type Hex } from 'viem'
@@ -13,7 +14,6 @@ import {
   type ApiBluePosition, type ApiVaultPosition, type VaultVersion,
 } from '@/lib/morpho-api/rest'
 import type { TokenMeta } from '@/lib/morpho-api/onchain'
-import { chains } from '@/lib/wagmi'
 
 export type MarketPositionRow = {
   chainId: number
@@ -52,9 +52,6 @@ export type VaultPositionRow = {
   apyFailed: boolean
 }
 
-const supported = new Set<number>(chains.map((chain) => chain.id))
-const logo = (symbol?: string | null) => (symbol ? `https://cdn.morpho.org/assets/logos/${symbol.toLowerCase()}.svg` : undefined)
-
 type Config = ReturnType<typeof useConfig>
 
 async function fetchTokens(config: Config, chainId: number, addresses: Address[]) {
@@ -69,7 +66,7 @@ async function fetchTokens(config: Config, chainId: number, addresses: Address[]
   unique.forEach((address, i) => {
     const symbol = results[i * 2]?.status === 'success' ? String(results[i * 2]!.result) : null
     const decimals = results[i * 2 + 1]
-    if (decimals?.status === 'success') tokens.set(address, { address, symbol, decimals: Number(decimals.result), logo_uri: logo(symbol) })
+    if (decimals?.status === 'success') tokens.set(address, { chainId, address, symbol, decimals: Number(decimals.result) })
   })
   return tokens
 }
@@ -90,7 +87,7 @@ async function fetchPrices(queryClient: QueryClient, chainId: number, addresses:
 }
 
 async function loadMarketPositions(config: Config, queryClient: QueryClient, chainId: number, positions: ApiBluePosition[]) {
-  const { morpho, adaptiveCurveIrm } = getChainAddresses(chainId)
+  const { morpho, adaptiveCurveIrm } = requireMorpho(chainId)
   const markets = await fetchMarketsById(chainId, positions.map((p) => p.market_id))
   const reads = await readContracts(config, {
     contracts: markets.flatMap((m) => [
@@ -175,7 +172,7 @@ async function loadVaultPositions(config: Config, queryClient: QueryClient, chai
 
 function groupByChain<T extends { chain_id: number }>(items: T[]) {
   const groups = new Map<number, T[]>()
-  items.filter((item) => supported.has(item.chain_id)).forEach((item) => groups.set(item.chain_id, [...(groups.get(item.chain_id) ?? []), item]))
+  items.filter((item) => hasMorpho(item.chain_id)).forEach((item) => groups.set(item.chain_id, [...(groups.get(item.chain_id) ?? []), item]))
   return groups
 }
 
@@ -218,7 +215,7 @@ export function useDashboard(user: Address | undefined) {
   // load failed). They count as positions, and any with debt makes the lowest health unknown.
   const read = new Set(marketList.map((m) => `${m.chainId}:${m.marketId.toLowerCase()}`))
   const unreadable = (blue.data ?? [])
-    .filter((p) => supported.has(p.chain_id) && (p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n))
+    .filter((p) => hasMorpho(p.chain_id) && (p.supply_shares > 0n || p.borrow_shares > 0n || p.collateral_assets > 0n))
     .filter((p) => !read.has(`${p.chain_id}:${p.market_id.toLowerCase()}`))
   const marketsSettled = !!blue.data && !markets.isPending
   // Position discovery itself failed: we do not even know what is missing.
@@ -226,7 +223,7 @@ export function useDashboard(user: Address | undefined) {
   const missing = marketsSettled ? unreadable : []
   const readVaults = new Set(vaultList.map((v) => `${v.chainId}:${v.vault.toLowerCase()}`))
   const missingVaults = vaults.data && !vaultRows.isPending
-    ? vaults.data.filter((p) => supported.has(p.chain_id) && p.shares > 0n && !readVaults.has(`${p.chain_id}:${p.vault_address.toLowerCase()}`)).length
+    ? vaults.data.filter((p) => hasMorpho(p.chain_id) && p.shares > 0n && !readVaults.has(`${p.chain_id}:${p.vault_address.toLowerCase()}`)).length
     : 0
 
   const { gaps, summary } = summarizeDashboard({

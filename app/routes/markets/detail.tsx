@@ -1,14 +1,16 @@
-import { getChainAddresses } from '@morpho-org/blue-sdk'
+import { ProtocolBadge } from '@/components/protocols/ProtocolBadge'
+import { ChainBadge } from '@/components/filters/NetworkSelect'
+import { hasMorpho, morphoAddresses } from '@/lib/chains'
 import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { RewardBadge, RewardList } from '@/components/rewards/RewardBadge'
 import { useMerklRewards } from '@/lib/merkl/hooks'
 import { useParams } from 'react-router'
-import { UnsupportedChain } from '@/components/layout/UnsupportedChain'
+import { MorphoUnavailable, UnsupportedChain } from '@/components/layout/UnsupportedChain'
 import { isSupportedChain } from '@/lib/wagmi'
 import { isHex, zeroAddress, type Hex } from 'viem'
 import { formatPrice, MarketActionPanel, positionRows } from '@/components/blue/MarketActionPanel'
 import {
-  AddressLink, Apy, chainName, PageHeader, Section, Stat, StatGrid, TokenLabel, TokenPair, Utilization,
+  AddressLink, Apy, PageHeader, Section, Stat, StatGrid, TokenLabel, TokenPair, Utilization,
 } from '@/components/data/display'
 import { MarketApyAverages, MarketHistory, MarketIrm, MarketOracle, MarketRisk, Param } from '@/components/blue/MarketInsights'
 import { Preview } from '@/components/tx/Preview'
@@ -22,7 +24,8 @@ import { fmt, oraclePrice, toUsd } from '@/lib/format'
 
 export function MarketDetail() {
   const chainId = Number(useParams().chainId)
-  return isSupportedChain(chainId) ? <MarketDetailView chainId={chainId} /> : <UnsupportedChain chainId={chainId} />
+  if (!isSupportedChain(chainId)) return <UnsupportedChain chainId={chainId} />
+  return hasMorpho(chainId) ? <MarketDetailView chainId={chainId} /> : <MorphoUnavailable chainId={chainId} />
 }
 
 function MarketDetailView({ chainId }: { chainId: number }) {
@@ -47,13 +50,7 @@ function MarketDetailView({ chainId }: { chainId: number }) {
   const usd = (value: bigint | undefined) => fmt.usd(toUsd(value, loan?.decimals, loanPrice))
   const amount = (value: bigint | undefined) => `${fmt.amount(value, loan?.decimals)} ${loan?.symbol ?? ''}`
   const price = oraclePrice(market?.price, loan?.decimals, collateral?.decimals)
-  const adaptiveIrm = (() => {
-    try {
-      return getChainAddresses(chainId).adaptiveCurveIrm
-    } catch {
-      return undefined
-    }
-  })()
+  const adaptiveIrm = morphoAddresses(chainId)?.adaptiveCurveIrm
 
   return (
     <div className="space-y-4">
@@ -63,7 +60,7 @@ function MarketDetailView({ chainId }: { chainId: number }) {
           : <TokenPair collateral={collateral} loan={loan} />}
         meta={
           <>
-            <Badge variant="secondary" className="h-5 text-[11px]">{chainName(chainId)}</Badge>
+            <ProtocolBadge protocol="morpho" /><ChainBadge chainId={chainId} />
             {market && <Badge variant="outline" className="h-5 text-[11px]">LLTV {fmt.limit(market.params.lltv)}</Badge>}
             <AddressLink chainId={chainId} address={marketId} label={`${marketId.slice(0, 10)}…${marketId.slice(-6)}`} className="[&_a]:hidden" />
           </>

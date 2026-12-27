@@ -312,7 +312,7 @@ export function buildMorphoAuthorizationPair(parameters: {
   skipInitialAuthorization?: boolean
 }): MorphoAuthorizationPair {
   const normalizedChainId = parameters.chainId as ChainId
-  const { bundler3 } = getChainAddresses(normalizedChainId)
+  const bundler3 = requireBundler3(normalizedChainId)
   const result: MorphoAuthorizationPair = {}
   let nextNonce = parameters.nonce
 
@@ -351,7 +351,7 @@ export function buildMorphoBundlerRedeemPlan(
   assertRedeemParameters(parameters)
 
   const normalizedChainId = parameters.chainId as ChainId
-  const { bundler3 } = getChainAddresses(normalizedChainId)
+  const bundler3 = requireBundler3(normalizedChainId)
   const flashContext = resolveRedeemFlashContext(parameters)
   const authorization = buildMorphoAuthorizationPair({
     chainId: parameters.chainId,
@@ -430,7 +430,7 @@ export function buildMorphoBundlerDepositPlan(
   assertDepositParameters(parameters)
 
   const normalizedChainId = parameters.chainId as ChainId
-  const { bundler3 } = getChainAddresses(normalizedChainId)
+  const bundler3 = requireBundler3(normalizedChainId)
   const flashContext = resolveDepositFlashContext(parameters)
   const authorization = buildMorphoAuthorizationPair({
     chainId: parameters.chainId,
@@ -518,7 +518,12 @@ export function buildMorphoBundlerDepositPlan(
 
 /** Bundler3 + GeneralAdapter1 for a chain; throws where they are not deployed (zero or missing). */
 export function requireBundler3(chainId: number) {
-  const { bundler3 } = getChainAddresses(chainId as ChainId)
+  let bundler3
+  try {
+    bundler3 = getChainAddresses(chainId as ChainId).bundler3
+  } catch {
+    throw new Error(`Morpho is unavailable on chain ${chainId}.`)
+  }
   if (!bundler3?.bundler3 || bundler3.bundler3 === zeroAddress || !bundler3.generalAdapter1 || bundler3.generalAdapter1 === zeroAddress) {
     throw new Error(`Bundler3 is not deployed on chain ${chainId}.`)
   }
@@ -607,7 +612,7 @@ function getTargetRepayAssets(parameters: MorphoBundlerRedeemParameters) {
 }
 
 function resolveRedeemFlashContext(parameters: MorphoBundlerRedeemParameters): ResolvedRedeemFlashContext {
-  const adapter = getChainAddresses(parameters.chainId as ChainId).bundler3.generalAdapter1
+  const adapter = requireBundler3(parameters.chainId).generalAdapter1
   const flashAssetKind = getRedeemFlashAssetKind(parameters)
 
   if (flashAssetKind === 'vault-shares') {
@@ -681,7 +686,7 @@ function getDepositFlashAssetKind(parameters: MorphoBundlerDepositParameters): D
 }
 
 function resolveDepositFlashContext(parameters: MorphoBundlerDepositParameters): ResolvedDepositFlashContext {
-  const adapter = getChainAddresses(parameters.chainId as ChainId).bundler3.generalAdapter1
+  const adapter = requireBundler3(parameters.chainId).generalAdapter1
   const flashAssetKind = getDepositFlashAssetKind(parameters)
 
   if (flashAssetKind === 'vault-shares') {
@@ -769,7 +774,7 @@ function buildDepositExecution(
 } {
   const callbackActions: Action[] = [...flashContext.openingActions]
   const summary = simulateDepositExecution(parameters, flashContext)
-  const adapter = getChainAddresses(parameters.chainId as ChainId).bundler3.generalAdapter1
+  const adapter = requireBundler3(parameters.chainId).generalAdapter1
   for (const iteration of summary.iterations) {
     if (iteration.depositAssets > 0n) {
       callbackActions.push(
@@ -824,7 +829,7 @@ function buildSingleExecution(
     throw new Error(summary.message || 'The redeem callback cannot repay the flash loan with the requested inputs.')
   }
 
-  const adapter = getChainAddresses(parameters.chainId as ChainId).bundler3.generalAdapter1
+  const adapter = requireBundler3(parameters.chainId).generalAdapter1
   const callbackActions: Action[] = [
     ...flashContext.openingActions,
     buildRepayAction(parameters, summary.iterations[0]!),
@@ -1182,7 +1187,7 @@ function buildLoopExecution(
   callbackActions: Action[]
   summary: MorphoBundlerLoopSummary
 } {
-  const adapter = getChainAddresses(parameters.chainId as ChainId).bundler3.generalAdapter1
+  const adapter = requireBundler3(parameters.chainId).generalAdapter1
   const callbackActions: Action[] = [...flashContext.openingActions]
   const iterations: MorphoBundlerLoopIteration[] = []
   const maxIterations = parameters.maxIterations ?? 12

@@ -1,4 +1,5 @@
-import { AccrualPosition, getChainAddresses, type MarketId } from '@morpho-org/blue-sdk'
+import { requireMorpho } from '@/lib/chains'
+import { AccrualPosition, type MarketId } from '@morpho-org/blue-sdk'
 import { blueAbi } from '@morpho-org/blue-sdk-viem'
 import { useMarket, usePosition } from '@morpho-org/blue-sdk-wagmi'
 import { useMemo } from 'react'
@@ -16,7 +17,7 @@ export function useMarketDetail(chainId: number, marketId: Hex) {
   const params = market.data?.params
   const tokens = useOnchainTokens(chainId, [params?.loanToken, params?.collateralToken])
   const prices = useTokenPrices(chainId, [params?.loanToken, params?.collateralToken])
-  const morpho = getChainAddresses(chainId).morpho
+  const morpho = requireMorpho(chainId).morpho
 
   // A price or rate read can fail while the immutable approval targets are still available.
   const immutable = useReadContract({

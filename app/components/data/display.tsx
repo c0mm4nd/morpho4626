@@ -1,7 +1,8 @@
 import { Check, Copy, ExternalLink } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { formatUnits } from 'viem'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { TokenIcon } from './icons'
+export { TokenIcon }
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { fmt, shortAddress } from '@/lib/format'
@@ -16,16 +17,6 @@ export function explorerUrl(chainId: number, path: `address/${string}` | `tx/${s
 
 export function chainName(chainId: number) {
   return chains.find((chain) => chain.id === chainId)?.name ?? `Chain ${chainId}`
-}
-
-export function TokenIcon({ token, symbol, className }: { token?: Pick<TokenMeta, 'logo_uri' | 'symbol'>; symbol?: string; className?: string }) {
-  const label = token?.symbol ?? symbol ?? '?'
-  return (
-    <Avatar className={cn('size-5 shrink-0 border border-background bg-muted', className)}>
-      {token?.logo_uri && <AvatarImage src={token.logo_uri} alt="" />}
-      <AvatarFallback className="text-[9px] font-semibold uppercase">{label.slice(0, 2)}</AvatarFallback>
-    </Avatar>
-  )
 }
 
 export function TokenLabel({ token, fallback, sub }: { token?: TokenMeta; fallback?: string; sub?: ReactNode }) {

@@ -173,7 +173,9 @@ const eulerEarn = z.object({
   visibility: z.object({ explorableLend: z.boolean().optional() }).optional(),
 })
 export async function loadEuler(chainId: number, signal: AbortSignal): Promise<EarnList> {
-  const lists = await Promise.allSettled((['evk/vaults', 'earn/vaults'] as const).map((path) =>
+  // The V3 Earn endpoint returns zero vaults on Unichain. EVK still provides deposits there.
+  const paths = ['evk/vaults', 'earn/vaults'] as const
+  const lists = await Promise.allSettled(paths.filter((path) => path !== 'earn/vaults' || chainId !== 130).map((path) =>
     eulerVaultPages(chainId, path, eulerEarn, signal)))
   const vaults = lists.flatMap((r) => r.status === 'fulfilled' ? r.value.rows : [])
   const result = uniqueRows(vaults, (v) => v.address)
@@ -199,7 +201,7 @@ function useSparkSavings(chainIds: number[]): Source {
       ? { chainId: v.chainId, address: v.oracle!, abi: savingsAbi, functionName: 'getConversionRate' }
       : { chainId: v.chainId, address: v.address, abi: erc4626Abi, functionName: 'asset' },
     { chainId: v.chainId, address: v.address, abi: erc4626Abi, functionName: v.bridgedAsset ? 'totalSupply' : 'totalAssets' },
-    { chainId: v.chainId, address: v.oracle ?? v.address, abi: savingsAbi, functionName: v.oracle ? 'getSSR' : 'ssr' },
+    { chainId: v.chainId, address: v.oracle ?? v.address, abi: savingsAbi, functionName: v.v2 ? 'vsr' : v.oracle ? 'getSSR' : 'ssr' },
   ]), [vaults])
   const reads = useChainReads('spark-savings', calls, 60_000)
   const assets = useMemo(() => vaults.map((v, i) => {
@@ -219,12 +221,12 @@ function useSparkSavings(chainIds: number[]): Source {
       ? bridgedAssets(raw, rate?.status === 'success' ? rate.result as bigint : undefined) : raw
     return {
       protocol: 'spark', chainId: v.chainId, key: `spark:${chainKey(v.chainId, v.address)}`, href: `/earn/spark/${v.chainId}/${v.address}`, address: v.address,
-      name: v.name, kind: v.bridgedAsset ? 'Bridged sUSDS' : 'Spark Savings',
+      name: v.name, kind: v.v2 ? 'Spark Vault V2' : v.bridgedAsset ? 'Bridged sUSDS' : 'Spark Savings',
       asset: asset && meta ? { address: asset.address, symbol: meta.symbol ?? null, decimals: meta.decimals, logo: meta.logo_uri ?? undefined } : undefined,
       totalAssets,
-      // USDS / USDC are dollar stablecoins: valued 1:1 for display.
-      tvlUsd: totalAssets != null && meta ? Number(formatUnits(totalAssets, meta.decimals)) : null,
-      // Sky Savings Rate: per-second ray → APY.
+      // Only dollar stablecoins are approximated at par. spETH holds WETH.
+      tvlUsd: totalAssets != null && meta && /^(USDS|USDC|USDG|USD[T₮]0?|PYUSD)$/i.test(meta.symbol ?? '') ? Number(formatUnits(totalAssets, meta.decimals)) : null,
+      // SSR and VSR are per-second rates in rays.
       apy: ssr?.status === 'success' ? (Number(formatUnits(ssr.result as bigint, 27)) ** SECONDS_PER_YEAR) - 1 : undefined,
       data: reads.pendingChains.includes(v.chainId) || tokens.pendingChains.includes(v.chainId) ? 'loading' : totalAssets != null && meta ? 'ready' : 'missing',
     }
@@ -240,7 +242,7 @@ function useSparkSavings(chainIds: number[]): Source {
 const none: number[] = []
 
 /** Every protocol's earn vaults for the chosen chains. */
-export function useEarnRows(chainIds: number[], apyFor: (vault: { tvlUsd: number | null }) => boolean, only?: ProtocolId) {
+export function useEarnRows(chainIds: number[], apyFor: (vault: { key: string; tvlUsd: number | null }) => boolean, only?: ProtocolId) {
   const morpho = useVaultRows(only && only !== 'morpho' ? none : chainIds, apyFor)
   const listaApi = usePerChain('lista', useMemo(() => only && only !== 'lista' ? none : chainIds.filter((id) => MOOLAH[id]), [chainIds, only]), loadLista)
   const fluid = usePerChain('fluid', useMemo(() => only && only !== 'fluid' ? none : chainIds.filter((id) => FLUID_CHAINS.includes(id)), [chainIds, only]), loadFluid)

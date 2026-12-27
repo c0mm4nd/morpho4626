@@ -78,8 +78,9 @@ export const marketRewards = (index: ReturnType<typeof indexOpportunities>, chai
  * - markets by `chainId:first-20-bytes-of-market-id` (Merkl's identifier) and side;
  * - vaults by `chainId:vault-address`.
  */
-export function useMerklRewards() {
+export function useMerklRewards(enabled = true) {
   const query = useQuery({
+    enabled,
     queryKey: ['merkl', 'opportunities', 'morpho'],
     queryFn: ({ signal }) => fetchMorphoOpportunities(signal),
     staleTime: 10 * minute,
@@ -101,11 +102,14 @@ export function useMerklRewards() {
   }), [index, isLoading, error, partial])
 }
 
-/** The account's Merkl rewards on every supported chain. */
+// /v4/users/{address}/rewards rejects both Metis and ZKsync Era (even though /v4/chains
+// lists ZKsync). A single unsupported ID returns HTTP 400 for every chain.
+export const merklChainIds = chains.map((chain) => chain.id).filter((id) => id !== 1088 && id !== 324)
+
 export function useUserRewards(user: Address | undefined) {
   return useQuery({
     queryKey: ['merkl', 'user-rewards', user],
-    queryFn: ({ signal }) => fetchRewardRows(user!, chains.map((c) => c.id), signal),
+    queryFn: ({ signal }) => fetchRewardRows(user!, merklChainIds, signal),
     enabled: !!user,
     staleTime: minute,
     retry: 1,

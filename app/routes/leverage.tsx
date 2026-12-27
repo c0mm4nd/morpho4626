@@ -1,4 +1,4 @@
-import { getChainAddresses, type AccrualPosition } from '@morpho-org/blue-sdk'
+import { type AccrualPosition } from '@morpho-org/blue-sdk'
 import { borrowApyOf, supplyApyOf } from '@/lib/blue/accrual'
 import { AlertTriangle, ArrowRightLeft, ChevronDown, Info, Loader2, Repeat } from 'lucide-react'
 import { useEffect, useMemo, useRef } from 'react'
@@ -40,9 +40,9 @@ import { describeDepositAssetRoute, stringifyForDisplay } from '@/lib/leverage/u
 import { useSwapEngine } from '@/lib/swap/useSwapEngine'
 import type { TxStep } from '@/lib/tx/useTxFlow'
 import { useTxFlow } from '@/lib/tx/useTxFlow'
-import { UnsupportedChain } from '@/components/layout/UnsupportedChain'
+import { MorphoUnavailable, UnsupportedChain } from '@/components/layout/UnsupportedChain'
 import { isSupportedChain } from '@/lib/wagmi'
-import { chainCapabilities } from '@/lib/chains'
+import { chainCapabilities, hasMorpho, requireMorpho } from '@/lib/chains'
 
 type Token = { symbol: string; decimals: number }
 
@@ -124,6 +124,7 @@ export function Leverage() {
     if (params.has('chain') && Number(params.get('chain')) !== walletChain) setParams({ chain: String(walletChain) }, { replace: true })
   }, [walletChain, params, setParams])
   if (!isSupportedChain(chainId)) return <UnsupportedChain chainId={chainId} />
+  if (!hasMorpho(chainId)) return <MorphoUnavailable chainId={chainId} />
   if (!chainCapabilities(chainId).leverage) return <NoLeverage chainId={chainId} />
   // Remount per chain so the form, market and engines never mix state across networks.
   return <Workbench key={chainId} chainId={chainId} />
@@ -636,7 +637,7 @@ function Workbench({ chainId }: { chainId: number }) {
                     {recovery}
                   </> : isEuler ? <RevokeAllowance chainId={chainId} flow={flow} token={weth} spender={cv} decimals={18} label="WETH → eWETH-2" />
                     : <RevokeAllowance chainId={chainId} flow={flow} token={swap.detail.loanToken}
-                    spender={getChainAddresses(chainId).bundler3.generalAdapter1} decimals={swap.detail.loan?.decimals}
+                    spender={requireMorpho(chainId).bundler3.generalAdapter1} decimals={swap.detail.loan?.decimals}
                     label={`${swap.detail.loan?.symbol ?? 'Loan'} → GeneralAdapter1`} />}
                   {(values.mode === 'deposit' || !values.withdrawAll) && (
                     <p className="text-xs text-warning">
