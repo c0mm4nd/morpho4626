@@ -84,7 +84,7 @@ function setup(route: 'direct' | 'psm' | 'swap', mode: LeverageForm['mode']) {
   mocks.detail.mockReturnValue({ user, position, market, loan: { decimals: 0 }, collateral: { decimals: 0 }, loanBalance: base.walletLoanTokenBalance })
   mocks.base.mockResolvedValue(base)
   mocks.vault.mockResolvedValue(vault)
-  mocks.position.mockResolvedValue({ market, accrueInterest: () => position })
+  mocks.position.mockResolvedValue({ ...position, market, accrueInterest: () => position })
   mocks.quote.mockResolvedValue(quote)
 
   function preview(overrides: Partial<LeverageForm> = {}) {
@@ -110,7 +110,7 @@ function setup(route: 'direct' | 'psm' | 'swap', mode: LeverageForm['mode']) {
       mocks.base.mockResolvedValue({ ...base, market: fresh.market, accrualPosition: fresh })
     }
   }
-  return { preview, worsen, quote, vault }
+  return { preview, worsen, quote, vault, base }
 }
 
 async function runTask(steps: TxStep[]) {
@@ -194,4 +194,40 @@ it('rejects missing prices and invalid limits while debt remains', () => {
   for (const invalid of [{ maxLtvAfter: '101' }, { minHealthAfter: '0' }, { minHealthAfter: 'abc' }]) {
     expect(leverageRiskError(after, { ...loose, ...invalid })).not.toBe('')
   }
+})
+
+describe.each(['direct', 'swap'] as const)('%s position confirmation', route => {
+  it.each([-1n, 0n, 1n])('applies the exemption at debt plus %s base units only when no shares remain', async delta => {
+    const { preview, quote, vault, base } = setup(route, 'redeem')
+    vault.redeemShares = vault.previewRedeemAssets = quote.srcAmount = quote.quotedDstAmount = 1_250_000n
+    quote.minDstAmount = base.borrowAssets + delta
+    const exit = preview({
+      repayAssets: String(quote.minDstAmount), withdrawCollateral: '1250000', minHealthAfter: '1000000', maxLtvAfter: '0.00001',
+    })
+    expect(exit.after.borrowShares === 0n).toBe(delta >= 0n)
+    if (delta < 0n) {
+      expect(exit.riskError).toMatch(/risk limits/)
+      expect(exit.buildSteps()).toEqual([])
+    } else {
+      expect(exit.riskError).toBe('')
+      expect(await runTask(exit.buildSteps())).toMatchObject([{ kind: 'task', wallet: true }])
+    }
+  })
+
+  it.each(['borrowShares', 'collateral'] as const)('rejects a change in %s at either rebuild', async field => {
+    const { preview, quote, vault, base } = setup(route, 'redeem')
+    vault.redeemShares = vault.previewRedeemAssets = quote.srcAmount = quote.quotedDstAmount = 1_300_000n
+    quote.minDstAmount = 1_293_500n
+    const exit = preview({ repayAssets: '', withdrawCollateral: '1300000', minHealthAfter: '10', maxLtvAfter: '1' })
+    expect(exit.after.borrowShares).toBe(0n)
+    expect(exit.after.collateral).toBe(100_000n)
+    const steps = exit.buildSteps()
+    const checked = await runTask(steps)
+    const changed = new AccrualPosition({ ...base.accrualPosition, [field]: base[field] + 1n }, base.market)
+    mocks.position.mockResolvedValue(changed)
+    mocks.base.mockResolvedValue({ ...base, [field]: changed[field], accrualPosition: changed })
+    await expect(runTask(steps)).rejects.toThrow(/confirm again/)
+    await expect(runTask(checked)).rejects.toThrow(/confirm again/)
+    expect(mocks.sign).not.toHaveBeenCalled()
+  })
 })

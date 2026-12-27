@@ -1,6 +1,7 @@
 import { AccrualPosition, Market, getChainAddresses } from '@morpho-org/blue-sdk'
-import { createPublicClient, http } from 'viem'
+import { createPublicClient, http, maxUint256 } from 'viem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buildMorphoBundlerRedeemPlan } from '../../../sdk/morphoBundlerOfficial.js'
 import { SUSDF_USDF_ETHEREUM_MARKET_PARAMS as params } from '../../../sdk/markets.js'
 import {
   computeDepositAutoLeveragePoints,
@@ -145,6 +146,22 @@ describe('redeem sizing and execution', () => {
     })
   })
 
+  it.each([402n, 200n])('caps the price and burns all live shares on the final repay with %s flash assets', flashAssets => {
+    const plan = buildMorphoBundlerRedeemPlan({
+      chainId: 1, account, marketParams: params, vault, flashAssets, repayMode: 'full-shares',
+      withdrawCollateralAssets: 900n, previewRedeemAssets: 900n, minVaultSharePriceE27: 1n,
+      authorizationNonce: 0n, authorizationDeadline: 1n, accrualPosition: snapshot().accrualPosition,
+      repaySlippageBps: 0n,
+    })
+    expect(plan.loop.completed).toBe(true)
+    expect(plan.loop.finalPosition.borrowShares).toBe(0n)
+    const flash = plan.actions.find(a => a.type === 'morphoFlashLoan')!
+    const repayments = flash.args[2].filter(a => a.type === 'morphoRepay')
+    expect(repayments).toHaveLength(flashAssets === 402n ? 1 : 2)
+    if (flashAssets === 200n) expect(repayments[0]!.args.slice(1, 3)).toEqual([200n, 0n])
+    expect(repayments.at(-1)!.args).toEqual([params, 0n, maxUint256, 10n ** 21n, account, [], false])
+  })
+
   it('reports an unsafe withdrawal after a partial repay', () => {
     const preview = simulateRedeemExecutionPreview({
       snapshot: snapshot(), repayMode: 'exact-assets', repayAssets: 100n, requestedWithdrawCollateral: 1000n,
@@ -218,6 +235,7 @@ describe('pre-signature refresh', () => {
     vi.spyOn(snapshots, 'fetchBaseSnapshot').mockResolvedValue(base)
     const quote = vi.spyOn(snapshots, 'fetchVaultSnapshot').mockResolvedValue(vaultSnapshot())
     const { plan } = await prepareBundle({
+      confirmedPosition: snapshot(),
       ...params, lltv: String(params.lltv), marketIdInput: base.marketId,
       publicClient: createPublicClient({ transport: http('http://localhost') }),
       account, chainId: 1, builderMode, repayAssets: '', flashBufferBps: '30',

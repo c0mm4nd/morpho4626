@@ -71,22 +71,19 @@ export function guardedSteps(preview: ActionPlan, rebuild: () => Promise<ActionP
     run: async () => {
       const initial = await check()
       const beforeSign = async () => { await check() }
-      return initial.steps.flatMap((step, index): TxStep[] => {
-        if (step.kind === 'call') return [{ ...step, beforeSign }]
+      return initial.steps.map((step, index): TxStep => {
+        if (step.kind === 'call') return { ...step, beforeSign }
         if (step.kind !== 'approve') throw new Error('Unexpected step')
-        if (!step.amount) return [{ ...step, exact: true }]
-        return [
-          { ...step, exact: true, amount: 0n, unlessAllowance: step.amount, label: 'Reset existing allowance', beforeSign },
-          { ...step, exact: true, beforeSign: async () => {
-            // The approval is already encoded. Check both bounds again if
-            // the wallet balance or the full repayment cost changed.
-            const latest = await check()
-            const fresh = latest.steps[index]
-            if (fresh?.kind !== 'approve' || step.amount > fresh.amount || step.amount < (latest.repayAll ?? 0n)) {
-              throw new Error('Approval outside the latest repayment budget. Review the new preview.')
-            }
-          } },
-        ]
+        if (!step.amount) return step
+        return { ...step, beforeSign: async () => {
+          // The approval is already encoded. Check both bounds again if
+          // the wallet balance or the full repayment cost changed.
+          const latest = await check()
+          const fresh = latest.steps[index]
+          if (fresh?.kind !== 'approve' || step.amount > fresh.amount || step.amount < (latest.repayAll ?? 0n)) {
+            throw new Error('Approval outside the latest repayment budget. Review the new preview.')
+          }
+        } }
       })
     },
   }]

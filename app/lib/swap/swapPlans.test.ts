@@ -75,7 +75,8 @@ describe('swap deleverage plan', () => {
     const callback = flash.type === 'morphoFlashLoan' ? flash.args[2] : []
     expect(callback.map((a) => a.type)).toEqual(['morphoRepay', 'morphoWithdrawCollateral', 'paraswapSell'])
     const repay = callback[0]!
-    expect(repay.type === 'morphoRepay' && [repay.args[1], repay.args[2]]).toEqual([0n, 5_000_000_000n])
+    const price = 1_003n * 10n ** 18n
+    expect(repay.args).toEqual([params, 0n, maxUint256, price, account, [], false])
     expect(callback[1]!.type === 'morphoWithdrawCollateral' && callback[1]!.args[2]).toBe(bundler3.paraswapAdapter)
     expect(plan.flashAssets).toBe(5_015n)
     expect(plan.finalPosition.borrowShares).toBe(0n)
@@ -84,12 +85,34 @@ describe('swap deleverage plan', () => {
     expect(sweeps.map((a) => a.args[2])).toEqual([maxUint256, maxUint256])
   })
 
+  it('keeps a finite repayment price for one remaining share', () => {
+    const plan = buildSwapDeleveragePlan({
+      ...common, position: position(100n, 1n), collateralAssets: 100n,
+      swap: quote(collateralToken, loanToken, 100n, 100n), flashBufferBps: 30n, repaySlippageBps: 30n,
+    })
+    const flash = plan.actions.find(a => a.type === 'morphoFlashLoan')!
+    expect(flash.args[2][0]!.args).toEqual([params, 0n, maxUint256, 1_003n * 10n ** 24n, account, [], false])
+  })
+
+  it('repays live shares even when retaining collateral under the debt-free exemption', () => {
+    const plan = buildSwapDeleveragePlan({
+      ...common, position: levered(), collateralAssets: 6_000n,
+      swap: quote(collateralToken, loanToken, 6_000n, 6_000n), flashBufferBps: 30n, repaySlippageBps: 0n,
+    })
+    const flash = plan.actions.find(a => a.type === 'morphoFlashLoan')!
+    expect(flash.args[2][0]!.args).toEqual([params, 0n, maxUint256, 10n ** 21n, account, [], false])
+    expect(plan.finalPosition.collateral).toBe(4_000n)
+    expect(plan.finalPosition.borrowShares).toBe(0n)
+  })
+
   it('partially repays with the minimum swap output and refuses unhealthy withdrawals', () => {
     const plan = buildSwapDeleveragePlan({
       ...common, position: levered(), collateralAssets: 2_000n,
       swap: quote(collateralToken, loanToken, 2_000n, 2_000n), flashBufferBps: 30n, repaySlippageBps: 30n,
     })
     expect(plan.flashAssets).toBe(1_990n)
+    const flash = plan.actions.find(a => a.type === 'morphoFlashLoan')!
+    expect(flash.args[2][0]!.args.slice(1, 3)).toEqual([1_990n, 0n])
     expect(plan.finalPosition.collateral).toBe(8_000n)
     expect(plan.finalPosition.borrowAssets).toBeLessThanOrEqual(3_011n)
     expect(() => buildSwapDeleveragePlan({
@@ -111,6 +134,19 @@ describe('position immutability', () => {
 })
 
 describe('debt-free exit', () => {
+  it('checks for new debt by withdrawing all collateral before returning unsold tokens', () => {
+    const plan = buildSwapDeleveragePlan({
+      ...common, position: position(5_000n), collateralAssets: 2_000n,
+      swap: quote(collateralToken, loanToken, 2_000n, 2_000n), flashBufferBps: 30n, repaySlippageBps: 30n,
+    })
+    expect(plan.actions.slice(1, 4)).toEqual([
+      { type: 'morphoWithdrawCollateral', args: [params, maxUint256, bundler3.generalAdapter1, false] },
+      { type: 'erc20Transfer', args: [collateralToken, bundler3.paraswapAdapter, 2_000n, bundler3.generalAdapter1, false] },
+      { type: 'morphoSupplyCollateral', args: [params, maxUint256, account, [], false] },
+    ])
+    expect(plan.finalPosition.collateral).toBe(3_000n)
+  })
+
   it('withdraws and sells collateral without a flash loan or repay when there is no debt', () => {
     const plan = buildSwapDeleveragePlan({
       ...common, position: position(5_000n, 0n), collateralAssets: 5_000n,

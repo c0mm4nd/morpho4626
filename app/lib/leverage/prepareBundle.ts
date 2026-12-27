@@ -1,6 +1,7 @@
 import { formatUnits, type Address, type PublicClient, maxUint256 } from 'viem'
 import type { DepositFlashAssetKind, RedeemFlashAssetKind } from '../../../sdk/morphoBundlerOfficial.js'
-import type { BuilderMode } from './types'
+import type { BaseSnapshot, BuilderMode } from './types'
+import { checkConfirmedPosition } from './risk'
 import type { SupportedLitePsmRouteConfig } from './depositFunding'
 import { fetchBaseSnapshot, fetchVaultSnapshot } from './snapshots'
 import { buildDepositExecutionPlan, buildRedeemExecutionPlan, buildRedeemPlanWithPreview } from './preview'
@@ -18,7 +19,7 @@ export async function prepareBundle({
   authorizationDeadlineMinutes, withdrawAllCollateral, withdrawCollateralAssets, depositFlashAssetKind,
   depositFlashLoanAssets, vaultAddress, redeemFlashAssetKind, customLitePsmRoutes,
   depositWalletAssets, depositFinalAmount, depositFinalBorrowAmount, redeemSlippageBps,
-  depositSlippageBps, autoRevoke, checkAllowance = true,
+  depositSlippageBps, autoRevoke, checkAllowance = true, confirmedPosition,
 }: {
   publicClient: PublicClient
   account: Address
@@ -48,6 +49,7 @@ export async function prepareBundle({
   autoRevoke: boolean
   /** False for the pre-approval check: the approval for exactly `walletAssets` is sent after it. */
   checkAllowance?: boolean
+  confirmedPosition: Pick<BaseSnapshot, 'borrowShares' | 'collateral'>
 }) {
   const requestedMarketParams = parseMarketParams({ loanToken, collateralToken, oracle, irm, lltv })
   const freshBaseSnapshot = await fetchBaseSnapshot({
@@ -57,6 +59,7 @@ export async function prepareBundle({
     marketParams: requestedMarketParams,
     chainId,
   })
+  checkConfirmedPosition(confirmedPosition, freshBaseSnapshot)
   const marketParams = freshBaseSnapshot.marketParams
   const freshRedeemRepay =
     builderMode === 'redeem'

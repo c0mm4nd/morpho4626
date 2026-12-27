@@ -13,7 +13,7 @@ import { readContracts, signTypedData } from 'wagmi/actions'
 import { buildSwapDeleveragePlan, buildSwapLeveragePlan, type SwapPlan, type SwapSellQuote } from '../../../sdk/morphoSwapLeverage.js'
 import { useMarketDetail } from '@/lib/blue/useMarketDetail'
 import { encodeBundlerExecutionRequest, type BundlerExecutionAction } from '@/lib/leverage/depositFunding'
-import { checkFreshLeverageRisk, leverageRiskError } from '../leverage/risk'
+import { checkConfirmedPosition, checkFreshLeverageRisk, leverageRiskError } from '../leverage/risk'
 import type { LeverageForm } from '@/lib/leverage/useLeverageEngine'
 import type { TxStep } from '@/lib/tx/useTxFlow'
 import { fetchSellQuote } from './velora'
@@ -83,7 +83,7 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
   const nonce = auth.data?.[0]?.result as bigint | undefined
   const isAuthorized = auth.data?.[1]?.result as boolean | undefined
 
-  function build(swap: SwapSellQuote, authorizationNonce: bigint, alreadyAuthorized: boolean, current = position, collateralToSell = sellCollateral): SwapPlan {
+  function build(swap: SwapSellQuote, authorizationNonce: bigint, alreadyAuthorized: boolean, current = position): SwapPlan {
     if (!user || !market || !current) throw new Error('Connect a wallet to build the bundle.')
     const common = {
       chainId,
@@ -100,9 +100,9 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
       if (walletAssets > (detail.loanBalance ?? 0n)) throw new Error('Wallet input exceeds your balance.')
       return buildSwapLeveragePlan({ ...common, walletAssets, flashAssets, swap, borrowSlippageBps: bps(form.depositSlippageBps, 30n) })
     }
-    if (collateralToSell == null) throw new Error('Invalid amount')
+    if (sellCollateral == null) throw new Error('Invalid amount')
     return buildSwapDeleveragePlan({
-      ...common, collateralAssets: collateralToSell, swap,
+      ...common, collateralAssets: sellCollateral, swap,
       flashBufferBps: bps(form.flashBufferBps, 30n), repaySlippageBps: bps(form.redeemSlippageBps, 30n),
     })
   }
@@ -123,11 +123,16 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
   function buildSteps(accepted?: bigint): TxStep[] {
     const health = plan.result?.finalPosition.healthFactor
     if (riskError || health == null || !healthAccepted(health, accepted)) return []
-    if (!user || !market || !quoteRequest || !addresses || !generalAdapter1) return []
+    if (!user || !market || !position || !quoteRequest || !addresses || !generalAdapter1) return []
+    const refreshPosition = async () => {
+      const raw = await fetchAccrualPosition(user, marketId as MarketId, client!, { chainId })
+      checkConfirmedPosition(position, raw)
+      return raw.accrueInterest(accrualTimestamp(raw.market.lastUpdate))
+    }
     const checkBundle = (current: NonNullable<typeof position>, fresh: SwapPlan) => {
       checkFreshLeverageRisk(health, fresh.finalPosition, form)
       if (!leverage) return
-      if (!position || !plan.result) throw new Error('Review the new borrow preview.')
+      if (!plan.result) throw new Error('Review the new borrow preview.')
       checkOutcomes(blueBorrow(position, plan.result.flashAssets, plan.result.finalPosition.borrowAssets),
         blueBorrow(current, fresh.flashAssets, fresh.finalPosition.borrowAssets))
     }
@@ -142,8 +147,8 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
       wallet: true,
       run: async () => {
         // Fresh position, nonce and quote right before signing so calldata and authorization match current state.
-        const [rawPosition, [freshNonce, freshAuthorized]] = await Promise.all([
-          fetchAccrualPosition(user, marketId as MarketId, client!, { chainId }),
+        const [freshPosition, [freshNonce, freshAuthorized]] = await Promise.all([
+          refreshPosition(),
           readContracts(config, {
             allowFailure: false,
             contracts: [
@@ -152,11 +157,9 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
             ],
           }),
         ])
-        const freshPosition = rawPosition.accrueInterest(accrualTimestamp(rawPosition.market.lastUpdate))
         const fullExit = !leverage && form.withdrawAll
-        // A full exit sells the collateral that exists now, not the amount shown in the earlier preview.
-        const swap = await fetchSellQuote(fullExit ? { ...quoteRequest, amount: freshPosition.collateral } : quoteRequest)
-        const fresh = build(swap, freshNonce as bigint, freshAuthorized as boolean, freshPosition, fullExit ? freshPosition.collateral : undefined)
+        const swap = await fetchSellQuote(quoteRequest)
+        const fresh = build(swap, freshNonce as bigint, freshAuthorized as boolean, freshPosition)
         checkBundle(freshPosition, fresh)
         if (fullExit && (fresh.finalPosition.collateral !== 0n || fresh.finalPosition.borrowShares !== 0n)) {
           throw new Error('The position changed and this exit would not close it fully; review the preview and retry.')
@@ -175,11 +178,9 @@ export function useSwapEngine(chainId: number, form: LeverageForm, enabled: bool
       kind: 'task',
       label: 'Requote and check the bundle',
       run: async () => {
-        const raw = await fetchAccrualPosition(user, marketId as MarketId, client!, { chainId })
-        const freshPosition = raw.accrueInterest(accrualTimestamp(raw.market.lastUpdate))
-        const fullExit = !leverage && form.withdrawAll
-        const swap = await fetchSellQuote(fullExit ? { ...quoteRequest, amount: freshPosition.collateral } : quoteRequest)
-        checkBundle(freshPosition, build(swap, nonce ?? 0n, isAuthorized ?? false, freshPosition, fullExit ? freshPosition.collateral : undefined))
+        const freshPosition = await refreshPosition()
+        const swap = await fetchSellQuote(quoteRequest)
+        checkBundle(freshPosition, build(swap, nonce ?? 0n, isAuthorized ?? false, freshPosition))
         return [...approve, sign]
       },
     }]

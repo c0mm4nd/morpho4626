@@ -250,6 +250,7 @@ export function buildRedeemPlanWithPreview({
     flashLoanMinSharePriceE27,
     flashLoanMaxSharePriceE27,
     repayMode: resolvedRepayMode,
+    repaySlippageBps: slippageBps,
     repayAssets: repayAssetsValue,
     withdrawCollateralAssets: withdrawShares,
     minVaultSharePriceE27,

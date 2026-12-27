@@ -329,7 +329,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     checkAllowance?: boolean
     confirmed?: { walletAssets: bigint; debt: ReturnType<typeof blueBorrow> }
   }) {
-    if (!address || !params) throw new Error('Not ready')
+    if (!address || !params || !snapshot) throw new Error('Not ready')
     if (!onlineManager.isOnline()) throw new Error('You are offline; reconnect and retry.')
     if (form.mode === 'redeem' && morphoAddress) {
       const [maxRedeem, held] = await readContracts(config, {
@@ -342,7 +342,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
       if (maxRedeem === 0n && held > 0n) throw new Error('This vault does not allow synchronous redemption right now.')
     }
     const { plan, walletAssets, freshBaseSnapshot } = await prepareBundle({
-      checkAllowance,
+      checkAllowance, confirmedPosition: snapshot,
       publicClient: client!, account: address, chainId, marketIdInput: form.marketId,
       loanToken: params.loanToken, collateralToken: params.collateralToken, oracle: params.oracle, irm: params.irm,
       lltv: params.lltv.toString(), builderMode: form.mode, repayAssets: form.repayAssets, flashBufferBps: form.flashBufferBps,

@@ -1,4 +1,4 @@
-import { AccrualPosition, ChainId, getChainAddresses, type Address } from '@morpho-org/blue-sdk'
+import { AccrualPosition, ChainId, MathLib, getChainAddresses, type Address } from '@morpho-org/blue-sdk'
 import { getAuthorizationTypedData } from '@morpho-org/blue-sdk-viem'
 import {
   BundlerAction,
@@ -68,6 +68,7 @@ export type MorphoBundlerRedeemParameters = {
   flashLoanMaxSharePriceE27?: bigint
   repayMode: RepayMode
   repayAssets?: bigint
+  repaySlippageBps?: bigint
   withdrawCollateralAssets: bigint
   minVaultSharePriceE27: bigint
   authorizationNonce: bigint
@@ -826,12 +827,7 @@ function buildSingleExecution(
   const adapter = getChainAddresses(parameters.chainId as ChainId).bundler3.generalAdapter1
   const callbackActions: Action[] = [
     ...flashContext.openingActions,
-    buildRepayAction(
-      parameters.marketParams,
-      parameters.account,
-      parameters.repayMode,
-      parameters.repayAssets ?? 0n,
-    ),
+    buildRepayAction(parameters, summary.iterations[0]!),
   ]
 
   if (parameters.withdrawCollateralAssets > 0n) {
@@ -1207,7 +1203,7 @@ function buildLoopExecution(
 
     if (remainingRepayAssets > 0n && working.borrowShares > 0n) {
       const fullRepayResult = working.repay(0n, working.borrowShares)
-      const wantsFullRepay = remainingRepayAssets >= fullRepayResult.assets
+      const wantsFullRepay = parameters.repayMode === 'full-shares' || remainingRepayAssets >= fullRepayResult.assets
       const canFullyRepay = availableLoanToken >= fullRepayResult.assets
 
       if (wantsFullRepay && canFullyRepay) {
@@ -1227,14 +1223,17 @@ function buildLoopExecution(
         }
       }
 
-      if (working.borrowShares === 0n) {
-        remainingRepayAssets = 0n
+      // Partial legs round shares down. Size the last leg from the remaining debt.
+      if (parameters.repayMode === 'full-shares' || working.borrowShares === 0n) {
+        remainingRepayAssets = working.borrowAssets
       }
 
       if (repayAssets > 0n) {
         availableLoanToken -= repayAssets
         totalRepayAssets += repayAssets
-        callbackActions.push(buildRepayAction(parameters.marketParams, parameters.account, repayMode, repayAssets))
+        callbackActions.push(buildRepayAction(parameters, {
+          repayAssets, repayShares, borrowSharesAfter: working.borrowShares,
+        }))
       }
     }
 
@@ -1348,38 +1347,21 @@ function buildLoopExecution(
   }
 }
 
-function buildRepayAction(
-  marketParams: MarketParams,
-  account: Address,
-  repayMode: RepayMode,
-  repayAssets: bigint,
+// GeneralAdapter1.morphoRepay resolves maxUint256 against onBehalf at execution.
+// Snapshot shares only price the repayment. A debt-free preview must burn every live share.
+export function buildRepayAction(
+  { marketParams, account, repaySlippageBps = 30n }: Pick<MorphoBundlerRedeemParameters, 'marketParams' | 'account' | 'repaySlippageBps'>,
+  { repayAssets, repayShares, borrowSharesAfter }: Pick<MorphoBundlerLoopIteration, 'repayAssets' | 'repayShares' | 'borrowSharesAfter'>,
 ): Action {
-  if (repayMode === 'full-shares') {
-    return {
-      type: 'morphoRepay',
-      args: [
-        marketParams,
-        0n,
-        maxUint256,
-        MAX_ABSOLUTE_SHARE_PRICE,
-        account,
-        [],
-        false,
-      ],
-    }
-  }
-
+  const full = borrowSharesAfter === 0n
+  if (repaySlippageBps < 0n || repaySlippageBps >= 10_000n) throw new Error('Repay slippage must be between 0 and 9999 bps.')
+  if (repayShares <= 0n) throw new Error('Repayment must burn at least one borrow share.')
+  // Match the Bundler SDK's rounded-up price cap, even for a single remaining share.
+  const priceFactor = MathLib.RAY + repaySlippageBps * (MathLib.RAY / 10_000n)
+  const maxPrice = MathLib.min(MathLib.mulDivUp(repayAssets, priceFactor, repayShares), MAX_ABSOLUTE_SHARE_PRICE)
   return {
     type: 'morphoRepay',
-    args: [
-      marketParams,
-      repayAssets,
-      0n,
-      MAX_ABSOLUTE_SHARE_PRICE,
-      account,
-      [],
-      false,
-    ],
+    args: [marketParams, full ? 0n : repayAssets, full ? maxUint256 : 0n, maxPrice, account, [], false],
   }
 }
 

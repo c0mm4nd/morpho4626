@@ -19,7 +19,7 @@ export type ContractCall = {
 }
 
 export type TxStep =
-  | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; exact?: boolean; standalone?: boolean; unlessAllowance?: bigint; beforeSign?: () => Promise<void> }
+  | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; standalone?: boolean; beforeSign?: () => Promise<void> }
   | { kind: 'call'; label: string; call: ContractCall; settle?: Settlement; expectedResult?: bigint; maximumResult?: bigint; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
   | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint }
   /** Runs arbitrary async work (e.g. typed-data signatures) and may return extra steps to append. */
@@ -70,12 +70,14 @@ export function useTxFlow(chainId: number) {
         throw new Error('Wallet or network changed. Reconnect and review the preview.')
       }
     }
-    // Only receipts from this run count. Never offer to clear a pre-existing
-    // allowance when the approval was skipped or rejected.
-    const approvals = new Map<string, Approval>()
+    // A reused grant belongs to cleanup only after the operation succeeds.
+    // A newly mined grant is recoverable even if signing or execution fails.
+    const pendingGrants = new Map<string, Approval>()
+    const recoverable = new Map<string, Approval>()
     const clearRecovery = (step: Extract<TxStep, { kind: 'approve' }>) => {
       const key = approvalKey({ account, chainId, token: step.token, spender: step.spender })
-      approvals.delete(key)
+      pendingGrants.delete(key)
+      recoverable.delete(key)
       setRecovery(current => current.filter(a => approvalKey(a) !== key))
     }
     const allowanceOf = (a: Approval) => readContract(config, {
@@ -85,13 +87,21 @@ export function useTxFlow(chainId: number) {
     setSteps(queue.map((step) => ({ label: step.label, status: 'idle' })))
     setRunning(true)
     let index = 0
+    const insertNext = (extra: TxStep[]) => {
+      queue.splice(index + 1, 0, ...extra)
+      setSteps(current => [
+        ...current.slice(0, index + 1),
+        ...extra.map(s => ({ label: s.label, status: 'idle' as const })),
+        ...current.slice(index + 1),
+      ])
+    }
     let settled = false
     try {
       // Switch the wallet's chain only right before the first step that talks to the wallet, so checks in
       // leading `task` steps (fresh state, risk limits) run before the wallet sees any request at all.
       let onChain = walletChainId === chainId
       for (; index < queue.length; index++) {
-        const step = queue[index]!
+        let step = queue[index]!
         update(index, { status: 'pending' })
         if ((step.kind !== 'task' || step.wallet) && !onChain) {
           await switchChain(config, { chainId })
@@ -99,44 +109,46 @@ export function useTxFlow(chainId: number) {
         }
         let hash: Hex | undefined
         if (step.kind === 'approve') {
-          const allowance = await allowanceOf({ account, chainId, token: step.token, spender: step.spender })
-          if (step.exact ? allowance === step.amount || allowance === step.unlessAllowance : allowance >= step.amount) {
+          const approval = { account, chainId, token: step.token, spender: step.spender }
+          const allowance = await allowanceOf(approval)
+          if (allowance === step.amount) {
             if (allowance === 0n) clearRecovery(step)
+            else pendingGrants.set(approvalKey(approval), approval)
             update(index, { status: 'skipped' })
             continue
+          }
+          // Apply the USDT-compatible zero-first rule to every nonzero replacement.
+          // This also covers unlisted tokens and custom vaults without symbol matching.
+          if (allowance > 0n && step.amount > 0n) {
+            insertNext([step])
+            step = { ...step, amount: 0n, label: 'Reset existing allowance' }
+            update(index, { label: step.label })
           }
           const next = queue[index + 1]
           if (step.amount && next && (next.kind === 'call' || next.kind === 'raw')) {
             await preflight(getPublicClient(config, { chainId })!, account, step, next)
           }
-          if (step.exact) {
-            const data = approveData(step)
-            const result = await call(config, { chainId, account, to: step.token, data })
-            checkApproval(result.data)
-            await step.beforeSign?.()
-            checkWallet()
-            hash = await sendTransaction(config, { chainId, account, to: step.token, data })
-          } else {
-            const { request } = await simulateContract(config, {
-              chainId, account, address: step.token, abi: erc20Abi, functionName: 'approve', args: [step.spender, step.amount],
-            })
-            checkWallet()
-            hash = await writeContract(config, request)
-          }
+          const data = approveData(step)
+          const result = await call(config, { chainId, account, to: step.token, data })
+          checkApproval(result.data)
+          await step.beforeSign?.()
+          checkWallet()
+          hash = await sendTransaction(config, { chainId, account, to: step.token, data })
         } else if (step.kind === 'call') {
+          const { beforeSign } = step
           const { request, result } = await simulateContract(config, { chainId, account, ...step.call } as Parameters<typeof simulateContract>[1])
             .catch(async error => {
               // A stale price can already revert the simulation. Surface the
               // actionable quote error instead of an opaque revert selector.
-              await step.beforeSign?.()
+              await beforeSign?.()
               throw error
             })
           if (step.expectedResult != null && result !== step.expectedResult) throw new Error('Simulated amount differs from your input. Review the new preview.')
           if (step.maximumResult != null && (typeof result !== 'bigint' || result <= 0n || result > step.maximumResult)) {
             throw new Error('Simulated amount outside the requested limit.')
           }
-          if (step.beforeSign) {
-            await step.beforeSign()
+          if (beforeSign) {
+            await beforeSign()
             checkWallet()
           }
           hash = await writeContract(config, request as Parameters<typeof writeContract>[1])
@@ -147,33 +159,42 @@ export function useTxFlow(chainId: number) {
           hash = await sendTransaction(config, { chainId, account, to: step.to, data: step.data, value: step.value })
         } else {
           const extra = await step.run()
-          if (extra?.length) {
-            queue.splice(index + 1, 0, ...extra)
-            setSteps((current) => [
-              ...current.slice(0, index + 1),
-              ...extra.map((s) => ({ label: s.label, status: 'idle' as const })),
-              ...current.slice(index + 1),
-            ])
-          }
+          if (extra?.length) insertNext(extra)
           update(index, { status: 'done' })
           continue
         }
         update(index, { hash })
         const receipt = await waitForTransactionReceipt(config, { chainId, hash })
         if (receipt.status !== 'success') throw new Error(`${step.label} reverted`)
-        if (step.kind === 'approve' && step.amount > 0n) {
-          const approval = { account, chainId, token: step.token, spender: step.spender }
-          approvals.set(approvalKey(approval), approval)
-        }
-        if (step.kind === 'approve' && step.exact) {
-          const actual = await allowanceOf({ account, chainId, token: step.token, spender: step.spender }).catch(error => {
-            if (!step.standalone || step.amount !== 0n) throw error
+        if (step.kind === 'approve') {
+          const { standalone, amount, token, spender } = step
+          const approval = { account, chainId, token, spender }
+          if (amount > 0n) {
+            pendingGrants.set(approvalKey(approval), approval)
+            recoverable.set(approvalKey(approval), approval)
+          }
+          const actual = await allowanceOf(approval).catch(error => {
+            if (!standalone || amount !== 0n) throw error
             toast.warning('Revoke confirmed. Unable to verify the new allowance.')
             return undefined
           })
-          if (actual != null && actual !== step.amount) throw new Error('Allowance did not update as requested')
+          if (actual != null && actual !== amount) throw new Error('Allowance did not update as requested')
+          if (amount === 0n) clearRecovery(step)
+        } else if (pendingGrants.size) {
+          // Reuse explicit repayment revokes. Every other grant gets the same
+          // post-receipt allowance read and a wallet prompt only for a remainder.
+          const cleanup: TxStep[] = []
+          for (const [key, grant] of pendingGrants) {
+            recoverable.set(key, grant)
+            const scheduled = queue.slice(index + 1).some(s => s.kind === 'approve' && s.amount === 0n &&
+              approvalKey({ account, chainId, token: s.token, spender: s.spender }) === key)
+            if (!scheduled) cleanup.push({
+              kind: 'approve', label: 'Revoke remaining allowance', token: grant.token, spender: grant.spender, amount: 0n,
+            })
+          }
+          pendingGrants.clear()
+          if (cleanup.length) insertNext(cleanup)
         }
-        if (step.kind === 'approve' && step.amount === 0n) clearRecovery(step)
         if (step.kind === 'call') step.onConfirmed?.()
         const url = explorerUrl(chainId, `tx/${hash}`)
         if (step.kind === 'call' && step.settle) {
@@ -201,8 +222,8 @@ export function useTxFlow(chainId: number) {
       return true
     } catch (error) {
       update(index, { status: 'error' })
-      if (approvals.size) {
-        setRecovery(current => [...current.filter(a => !approvals.has(approvalKey(a))), ...approvals.values()])
+      if (recoverable.size) {
+        setRecovery(current => [...current.filter(a => !recoverable.has(approvalKey(a))), ...recoverable.values()])
       }
       toast.error(errorMessage(error))
       return false
@@ -217,7 +238,7 @@ export function useTxFlow(chainId: number) {
     .map(({ token, spender }) => ({
       status: 'error',
       label: `Approval may remain after failure. Token ${token} → spender ${spender}`,
-      revoke: () => run([{ kind: 'approve', label: 'Clear approval', token, spender, amount: 0n, exact: true, standalone: true }]),
+      revoke: () => run([{ kind: 'approve', label: 'Clear approval', token, spender, amount: 0n, standalone: true }]),
     }))
   return { run, steps: [...steps, ...cleanup], running, reset: () => setSteps([]) }
 }

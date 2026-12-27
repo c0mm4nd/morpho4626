@@ -6,7 +6,7 @@ import {
   buildMorphoAuthorizationPair,
   cloneAccrualPosition,
   requireBundler3,
-  computeMaxSharePriceE27,
+  buildRepayAction,
   computeMinSharePriceE27,
   type MarketParams,
   type MorphoAuthorizationPair,
@@ -165,30 +165,35 @@ export function buildSwapDeleveragePlan(parameters: CommonParameters & {
     : swap.minDstAmount
   if (flashAssets <= 0n && debt > 0n) throw new Error('Nothing to repay.')
 
-  const repaid = debt === 0n
-    ? position
-    : fullRepay ? position.repay(0n, position.borrowShares).position : position.repay(flashAssets, 0n).position
+  const repayment = debt === 0n
+    ? undefined
+    : fullRepay ? position.repay(0n, position.borrowShares) : position.repay(flashAssets, 0n)
   const finalPosition = simulate(
-    () => repaid.withdrawCollateral(collateralAssets),
+    () => (repayment?.position ?? position).withdrawCollateral(collateralAssets),
     'Withdrawing this much collateral would leave the position liquidatable.',
   )
 
-  const repayAction = (): Action => fullRepay
-    ? {
-      type: 'morphoRepay',
-      args: [marketParams, 0n, position.borrowShares, computeMaxSharePriceE27({ assets: position.market.toBorrowAssets(position.borrowShares, 'Up'), previewShares: position.borrowShares, slippageBps: parameters.repaySlippageBps }), parameters.account, [], false],
+  const callback: Action[] = []
+  if (repayment) {
+    callback.push(
+      buildRepayAction(parameters, {
+        repayAssets: repayment.assets, repayShares: repayment.shares, borrowSharesAfter: repayment.position.borrowShares,
+      }),
+      { type: 'morphoWithdrawCollateral', args: [marketParams, collateralAssets, paraswapAdapter, false] },
+    )
+  } else {
+    // GA1 rejects repay-all on zero shares. Withdrawing all live collateral forces
+    // Morpho's health check to reject any new debt. Sell only the confirmed amount.
+    callback.push(
+      { type: 'morphoWithdrawCollateral', args: [marketParams, maxUint256, generalAdapter1, false] },
+      { type: 'erc20Transfer', args: [marketParams.collateralToken, paraswapAdapter, collateralAssets, generalAdapter1, false] },
+    )
+    if (finalPosition.collateral > 0n) {
+      callback.push({ type: 'morphoSupplyCollateral', args: [marketParams, maxUint256, parameters.account, [], false] })
     }
-    : {
-      type: 'morphoRepay',
-      args: [marketParams, flashAssets, 0n, computeMaxSharePriceE27({ assets: flashAssets, previewShares: position.market.toBorrowShares(flashAssets, 'Down'), slippageBps: parameters.repaySlippageBps }), parameters.account, [], false],
-    }
-
-  const callback: Action[] = [
-    ...(debt > 0n ? [repayAction()] : []),
-    { type: 'morphoWithdrawCollateral', args: [marketParams, collateralAssets, paraswapAdapter, false] },
-    { type: 'paraswapSell', args: [swap.augustus, swap.callData, swap.srcToken, swap.dstToken, true, swap.offsets, generalAdapter1, false] },
-  ]
-  const body: Action[] = debt > 0n
+  }
+  callback.push({ type: 'paraswapSell', args: [swap.augustus, swap.callData, swap.srcToken, swap.dstToken, true, swap.offsets, generalAdapter1, false] })
+  const body: Action[] = repayment
     ? [{ type: 'morphoFlashLoan', args: [marketParams.loanToken, flashAssets, callback, false] }]
     : callback
 

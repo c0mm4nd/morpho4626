@@ -129,7 +129,7 @@ describe('Blue USDC / aguaUSDCgc on the Osaka fork at Ethereum block 26716021', 
     expect(max.steps).toMatchObject([
       { kind: 'approve', amount: 2002118n },
       { kind: 'call', call: { functionName: 'repay', args: [expect.anything(), 0n, position.borrowShares, user, '0x'] } },
-      { kind: 'approve', exact: true, amount: 0n, token: position.market.params.loanToken, spender: morpho },
+      { kind: 'approve', amount: 0n, token: position.market.params.loanToken, spender: morpho },
     ])
     expect(planMarketAction({ ...input, amount: 1000000n }).steps).toHaveLength(2)
   })

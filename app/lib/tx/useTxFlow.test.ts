@@ -38,7 +38,7 @@ function render(chainId = 1) {
 
 const token: Address = '0x2222222222222222222222222222222222222222'
 const spender: Address = '0x3333333333333333333333333333333333333333'
-const approval: TxStep = { kind: 'approve', exact: true, label: 'Approve', token, spender, amount: 12016n }
+const approval: TxStep = { kind: 'approve', label: 'Approve', token, spender, amount: 12016n }
 const operation: TxStep = { kind: 'call', label: 'Operate', call: { address: spender, functionName: 'operate', abi: parseAbi(['function operate()']) } }
 
 beforeEach(() => {
@@ -71,13 +71,15 @@ it.each(['simulation', 'refusal', 'revert'])('offers a retryable approve(0) afte
   expect(render().steps.some(s => s.revoke)).toBe(false)
 })
 
-it('excludes skipped approvals and handles non-exact approvals followed by a failed bundle', async () => {
+it('excludes skipped approvals and recovers new approvals after a failed bundle', async () => {
   const raw: TxStep = { kind: 'raw', label: 'Bundle', to: spender, data: '0x' }
   actions.call.mockRejectedValue(Error())
   actions.readContract.mockResolvedValueOnce(12016n)
   expect(await render().run([approval, raw])).toBe(false)
   expect(render().steps.some(s => s.revoke)).toBe(false)
-  expect(await render().run([{ ...approval, exact: false }, raw])).toBe(false)
+  actions.call.mockResolvedValueOnce({ data: '0x' })
+  actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+  expect(await render().run([approval, raw])).toBe(false)
   expect(render().steps.filter(s => s.revoke)).toHaveLength(1)
 })
 
@@ -157,4 +159,55 @@ it('keeps a refused final revoke independently retryable after successful repaym
   expect(actions.writeContract).toHaveBeenCalledTimes(1)
   expect(actions.sendTransaction).toHaveBeenCalledTimes(3)
   expect(render().steps.some(step => step.revoke)).toBe(false)
+})
+
+const bundle: TxStep = { kind: 'raw', label: 'Bundle', to: spender, data: '0x1234' }
+const sign: TxStep = { kind: 'task', wallet: true, label: 'Sign', run: async () => [bundle] }
+const approveCall = (amount: bigint) => ({
+  to: token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, amount] }),
+})
+
+it.each([20_000_000_000_000_000n, 2_000_000n])('resets a rejected grant of %s before a smaller bundle retry', async amount => {
+  const reject: TxStep = { ...sign, run: async () => { throw Error('Signature rejected') } }
+  actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(amount)
+  expect(await render().run([{ ...approval, amount }, reject])).toBe(false)
+  const exact = amount / 2n
+  actions.readContract.mockResolvedValueOnce(amount).mockResolvedValueOnce(0n)
+    .mockResolvedValueOnce(0n).mockResolvedValueOnce(exact)
+  expect(await render().run([{ ...approval, amount: exact }, sign])).toBe(true)
+  expect(actions.sendTransaction.mock.calls.map(([, tx]) => tx)).toMatchObject([
+    approveCall(amount), approveCall(0n), approveCall(exact), { to: spender, data: bundle.data },
+  ])
+  expect(render().steps.some(step => step.revoke)).toBe(false)
+})
+
+it('resets a smaller nonzero allowance before simulating and approving the exact amount', async () => {
+  actions.readContract.mockResolvedValueOnce(1n).mockResolvedValueOnce(0n)
+    .mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+  expect(await render().run([approval, operation])).toBe(true)
+  expect(actions.sendTransaction.mock.calls.map(([, tx]) => tx)).toMatchObject([approveCall(0n), approveCall(approval.amount)])
+  expect(actions.simulateCalls).toHaveBeenCalledTimes(1)
+  expect(actions.readContract).toHaveBeenCalledTimes(5)
+})
+
+it.each([operation, bundle])('clears a remainder even when the exact approval was reused for $kind', async step => {
+  actions.readContract.mockResolvedValueOnce(approval.amount).mockResolvedValueOnce(1n).mockResolvedValueOnce(0n)
+  expect(await render().run([approval, step])).toBe(true)
+  expect(actions.sendTransaction).toHaveBeenLastCalledWith({}, expect.objectContaining(approveCall(0n)))
+  expect(actions.readContract).toHaveBeenCalledTimes(3)
+})
+
+it('keeps a reused grant recoverable when the post-bundle allowance read fails', async () => {
+  actions.readContract.mockResolvedValueOnce(approval.amount).mockRejectedValueOnce(Error('RPC unavailable'))
+  expect(await render().run([approval, sign])).toBe(false)
+  expect(render().steps.some(s => s.revoke)).toBe(true)
+  expect(actions.sendTransaction).toHaveBeenCalledTimes(1)
+})
+
+it('stops before signing if a mined approval differs from the exact amount', async () => {
+  actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount + 1n)
+  const run = vi.fn()
+  expect(await render().run([approval, { ...sign, run }])).toBe(false)
+  expect(run).not.toHaveBeenCalled()
+  expect(render().steps.some(s => s.revoke)).toBe(true)
 })

@@ -62,6 +62,18 @@ exact transfer only. Transfer underlying for deposits or shares for exits, send 
 return all unburned shares in the same bundle. EVC batches and chains without GA1 disclose the absence of
 on-chain slippage protection and retain the pre-signature checks.
 
+For a debt-free Morpho exit, confirm both borrow shares and collateral on each rebuild. Keep the quoted
+swap or redemption size fixed during signing. The last repayment uses
+[GA1's live share lookup](https://github.com/morpho-org/bundler3/blob/main/src/adapters/GeneralAdapter1.sol#L240-L264)
+with zero assets, maximum shares and a price cap derived from the preview and repayment slippage.
+This includes exits that keep collateral and LitePSM positions sold through Velora. If the position
+starts debt-free, withdraw all collateral to enforce Morpho's health check, then return unsold collateral
+to the position in the same bundle.
+
+Reuse a wallet approval only when it equals the required amount. For every change between two nonzero
+amounts, confirm a zero allowance first. This covers USDT and custom tokens without a token list.
+Verify the exact grant after its receipt. After execution, check even reused grants and revoke any remainder.
+
 GeneralAdapter1's existing ERC-20 allowances to Morpho are protocol-level settings. GA1 holds no user
 funds between transactions, so these standing allowances are excluded from user allowance cleanup.
 Wallet allowances and temporary approvals made for the transaction (including ParaswapAdapter → Augustus)

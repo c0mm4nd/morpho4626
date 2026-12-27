@@ -28,6 +28,15 @@ export function leverageRiskError(after: AccrualPosition | undefined, form: Risk
   }
 }
 
+type PositionAmounts = Pick<BaseSnapshot, 'borrowShares' | 'collateral'>
+
+// Accrued interest changes debt assets without changing the user's shares.
+export function checkConfirmedPosition(confirmed: PositionAmounts, fresh: PositionAmounts) {
+  if (confirmed.borrowShares !== fresh.borrowShares || confirmed.collateral !== fresh.collateral) {
+    throw new Error('Borrow shares or collateral changed. Review the new position and confirm again.')
+  }
+}
+
 export function checkFreshLeverageRisk(health: bigint, after: AccrualPosition, form: RiskInputs) {
   // The shared 1 bp refresh tolerance must never relax an absolute user limit.
   const error = leverageRiskError(after, form)

@@ -38,8 +38,7 @@ export function repaymentBudget(debt: bigint, balance: bigint, confirmed?: Plan)
 }
 
 export function revokeRemaining(token: Address, spender: Address): TxStep {
-  // Non-exact approvals skip any allowance >= amount, including positive dust.
-  return { kind: 'approve', token, spender, amount: 0n, exact: true, label: 'Revoke remaining allowance' }
+  return { kind: 'approve', token, spender, amount: 0n, label: 'Revoke remaining allowance' }
 }
 
 export function approve(token: Token, amount: bigint): TxStep {

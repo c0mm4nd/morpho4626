@@ -108,10 +108,10 @@ it('rebuilds before approval and call, rejecting worse HF, changed amounts or st
   const [task] = guardedSteps(plan, refresh)
   if (task?.kind !== 'task') throw Error()
   const steps = await task.run()
-  if (!steps || steps[1]?.kind !== 'approve' || steps[2]?.kind !== 'call') throw Error()
-  await steps[1].beforeSign!()
+  if (!steps || steps[0]?.kind !== 'approve' || steps[1]?.kind !== 'call') throw Error()
+  await steps[0].beforeSign!()
   s.reserve.paused = true
-  await expect(steps[2].beforeSign!()).rejects.toThrow(/paused/)
+  await expect(steps[1].beforeSign!()).rejects.toThrow(/paused/)
   expect(refresh).toHaveBeenCalledTimes(3)
   expect(() => checkPlan(plan, { ...plan, health: plan.health! * 9998n / 10000n })).toThrow(/Health/)
   expect(() => checkPlan(plan, { ...plan, confirmedAmount: 99n })).toThrow(/changed/)
@@ -174,7 +174,7 @@ it('shrinks a Max approval to available funds and rejects new principal inside t
   const [task] = guardedSteps(plan, async () => planPool({ ...s, wallet: 4001n }, input, plan.approvalLimit))
   if (task?.kind !== 'task') throw Error()
   const steps = await task.run()
-  expect(steps && steps[1]).toMatchObject({ amount: 4001n })
+  expect(steps && steps[0]).toMatchObject({ amount: 4001n })
   s.scaledDebt = s.reserve.debt = 4001n
   expect(() => checkPlan(plan, planPool(s, input, plan.approvalLimit))).toThrow(/principal/)
 })
