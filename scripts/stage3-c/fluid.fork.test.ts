@@ -134,7 +134,11 @@ it.skipIf(process.env.OSAKA_FLUID !== '1')('executes single-round Fluid T1 #14 l
     const initial = await buildFluid(client, open)
     await debtChanges(open, initial)
     await expect(buildFluid(client, { ...open, user: implementation })).rejects.toThrow(/owned|owner/)
-    await expect(buildFluid(client, { ...open, principal: initial.minimumBorrowing - 1n })).rejects.toThrow(/minimum borrowing/)
+    await expect(buildFluid(client, { ...open, principal: 1n })).rejects.toThrow(/0\.000001 USDC.*minimum borrowing/)
+    await expect(buildFluid(client, { ...open, principal: initial.minimumBorrowing - 1n })).rejects.toThrow(
+      /0\.011889 USDC.*minimum borrowing amount is 0\.01189 USDC.*minimum operation amount is 0\.01 USDC.*Increase/)
+    // At this block the first borrow meets the floor, but the second operate still reverts.
+    await expect(buildFluid(client, { ...open, principal: initial.minimumBorrowing })).rejects.toThrow(/Simulation failed at operate/)
     const boundaries = async (req: FluidRequest, plan: FluidPlan) => {
       const { health, ltv } = plan.worst
       const limits = { minHealthAfter: health, maxLtvAfter: ltv }

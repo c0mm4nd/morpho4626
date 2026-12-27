@@ -1,7 +1,5 @@
-import { useAccount } from 'wagmi'
-import { useQuery } from '@tanstack/react-query'
 import { markets } from '@/lib/leverage/pool/route'
-import { atomicWallet } from '@/lib/leverage/capabilities'
+import type { LeverageWallet } from '@/lib/leverage/useLeverageWallet'
 import { Check, ChevronsUpDown } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { erc4626Abi, type Address } from 'viem'
@@ -44,14 +42,8 @@ function useCollateralRoutes(chainId: number, rows: MarketRow[]) {
   }, [reads.data, reads.isLoading, reads.failedChains, rows, chainId])
 }
 
-export function MarketPicker({ chainId, value, onChange }: { chainId: number; value: string; onChange: (marketId: string) => void }) {
+export function MarketPicker({ chainId, routes, value, onChange }: { chainId: number; routes: LeverageWallet['routes']; value: string; onChange: (marketId: string) => void }) {
   const [open, setOpen] = useState(false)
-  const { address, connector } = useAccount()
-  const atomic = useQuery({
-    queryKey: ['wallet_getCapabilities', address, connector?.uid, chainId],
-    enabled: open && !!address && !!connector, retry: false,
-    queryFn: async () => atomicWallet(await connector!.getProvider(), address!, chainId, connector!.id),
-  })
   const pool = chainId === 1 && (value === 'aave' || value === 'spark') ? markets[value] : undefined
   const fluid = chainId === 1 && value === 'fluid'
   const euler = chainId === 1 && value === 'euler'
@@ -84,15 +76,15 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
                 <Check className={cn('size-3.5', !euler && 'opacity-0')} /> eWETH-2 / eUSDC-2
               </CommandItem>
             </CommandGroup>}
-            {chainId === 1 && <CommandGroup heading="Ethereum pools">
-              {(['aave', 'spark'] as const).map(id => <CommandItem key={id}
-                value={`${markets[id].label} WETH USDC`} disabled={id === 'spark' && !!address && !atomic.data}
+            {chainId === 1 && routes.aave && <CommandGroup heading="Ethereum pools">
+              {(['aave', 'spark'] as const).filter(id => routes[id]).map(id => <CommandItem key={id}
+                value={`${markets[id].label} WETH USDC`}
                 onSelect={() => { onChange(id); setOpen(false) }}>
                 <Check className={cn('size-3.5', value !== id && 'opacity-0')} /> {markets[id].label} · WETH / USDC
-                {address && !atomic.data && <Badge variant="outline" className="ml-auto text-[10px]">{id === 'aave' ? 'Partial only' : 'Atomic only'}</Badge>}
+                {routes.partialOnly && <Badge variant="outline" className="ml-auto text-[10px]">Partial only</Badge>}
               </CommandItem>)}
             </CommandGroup>}
-            {chainId === 1 && atomic.data && <CommandGroup heading="Fluid · Atomic wallet">
+            {chainId === 1 && routes.fluid && <CommandGroup heading="Fluid · Atomic wallet">
               <CommandItem value="Fluid T1 14 wstETH USDC" onSelect={() => { onChange('fluid'); setOpen(false) }}>
                 <Check className={cn('size-3.5', !fluid && 'opacity-0')} /> T1 #14 · wstETH / USDC
               </CommandItem>
@@ -118,7 +110,7 @@ export function MarketPicker({ chainId, value, onChange }: { chainId: number; va
               })}
             </CommandGroup>
           </CommandList>
-          {chainId === 1 && !atomic.data && <p className="border-t p-2 text-[11px] text-muted-foreground">
+          {chainId === 1 && !routes.atomic && <p className="border-t p-2 text-[11px] text-muted-foreground">
             Fluid T1 #14 requires an atomic wallet. Pool opening and full exit require atomic batches. Standard wallets can partially deleverage on Aave Core. Its adapter cannot repay SparkLend.
           </p>}
         </Command>

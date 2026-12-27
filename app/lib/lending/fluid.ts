@@ -25,6 +25,16 @@ export type FluidState = RawPosition & {
   minimum: bigint; withdrawable: bigint; borrowable: bigint
 }
 
+const t1Minimum = 10000n
+
+// Check both thresholds before requesting a swap quote, which can itself fail for tiny inputs.
+export function firstBorrowError({ debt, loan, minimum, loanMinimum }: FluidState, amount: bigint) {
+  const operationMinimum = loanMinimum > t1Minimum ? loanMinimum : t1Minimum
+  if (debt || (amount >= minimum && amount >= operationMinimum)) return
+  const units = (value: bigint) => `${formatUnits(value, loan.decimals)} ${loan.symbol}`
+  return `You entered ${units(amount)}. Fluid’s minimum borrowing amount is ${units(minimum)} and the minimum operation amount is ${units(operationMinimum)}. Increase the borrow amount.`
+}
+
 export function planFluid(s: FluidState, input: Input, confirmed?: Plan): Plan {
   const { action, full } = input
   const { user, owner, nft, debt, deposited, loan, collateral, vault } = s
@@ -39,8 +49,10 @@ export function planFluid(s: FluidState, input: Input, confirmed?: Plan): Plan {
   if (amount <= 0n || amount > maxInt128) return deny('Amount outside signed range.')
   const token = deposit || withdraw ? collateral : loan
   const minimum = deposit || withdraw ? s.collateralMinimum : s.loanMinimum
+  const borrowError = borrow && firstBorrowError(s, amount)
+  if (borrowError) return deny(borrowError)
   if (amount < minimum) return deny(minimumMessage(minimum, token.decimals, token.symbol))
-  if (!all && amount < 10000n) return deny('Below T1 minimum operation (10,000 base units).')
+  if (!all && amount < t1Minimum) return deny('Below T1 minimum operation (10,000 base units).')
   if (borrow && amount > s.borrowable) return deny('Exceeds Fluid borrow limit or available cash.')
   // Resolver deducts the withdrawal gap from the Liquidity allowance, then caps at available cash.
   if (withdraw && amount > s.withdrawable) return deny('Exceeds Fluid withdrawal gap or cash limit.')
@@ -60,7 +72,10 @@ export function planFluid(s: FluidState, input: Input, confirmed?: Plan): Plan {
   const colDelta = deposit || withdraw ? delta : 0n
   const debtDelta = borrow || repay ? delta : 0n
   const { collateralAfter, debtAfter } = projectFluid(s, colDelta, debtDelta, s.fee)
-  if (!all && (borrow || repay) && min(requestedDebt, debtAfter) < s.minimum) return deny('Below Fluid minimum borrowing. Use Max for full repayment.')
+  if (!all && (borrow || repay) && min(requestedDebt, debtAfter) < s.minimum) {
+    const advice = borrow ? 'Increase the borrow amount.' : 'Repay less or settle the full debt.'
+    return deny(`Debt would be below Fluid’s minimum borrowing amount of ${formatUnits(s.minimum, loan.decimals)} ${loan.symbol}. ${advice}`)
+  }
   if (debtAfter && (borrow || withdraw)) {
     if (debtAfter * 10n ** 31n > collateralAfter * s.price * BigInt(s.maxLimit)) return deny('Exceeds liquidation max limit.')
     if (debtAfter * 10n ** 31n > collateralAfter * s.operatePrice * BigInt(s.factor)) return deny('Exceeds Fluid collateral factor.')

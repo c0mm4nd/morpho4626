@@ -1,4 +1,5 @@
 import { maxInt128, type PublicClient } from 'viem'
+import { firstBorrowError } from '../../lending/fluid'
 import { advanceFluid, fluidFee, fullCost } from '../../lending/fluidMath'
 import { latestBlock } from '../../tx/guarded'
 import { debtLimit, lossBudget } from '../../tx/outcomes'
@@ -31,6 +32,8 @@ export async function buildFluid(client: PublicClient, req: FluidRequest, base?:
     if (rate !== base.rate || s.fee > base.feeBps) throw Error('Fluid rate or borrow fee changed. Review a new preview.')
     if (String(currentGrants) !== String(base.currentGrants)) throw Error('Wallet allowances changed.')
   }
+  const borrowError = open && firstBorrowError(s, principal)
+  if (borrowError) throw Error(borrowError)
   const price = async (amount: bigint, reverse = false) => (await client.simulateContract({
     address: quoter, blockNumber: block, abi: dex, functionName: reverse ? 'quoteExactOutput' : 'quoteExactInput',
     args: [path(open || reverse), amount],

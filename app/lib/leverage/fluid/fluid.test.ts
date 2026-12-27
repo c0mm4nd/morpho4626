@@ -77,6 +77,16 @@ describe('T1 #14', () => {
     expect(() => build({ minimum: state.debt + inputs.principal + 1n })).toThrow(/minimum borrowing/)
   })
 
+  it.each([
+    [11889n, 10000n, '0.011889', '0.01'],
+    [9999n, 1000n, '0.009999', '0.01'],
+    [11890n, 15000n, '0.01189', '0.015'],
+  ] as const)('shows both borrowing and operation limits for a debt-free NFT borrowing %s units', (principal, loanMinimum, amount, minimum) => {
+    const empty = { ...state, debt: 0n, debtRaw: 0n, loanMinimum }
+    expect(() => project(empty, 'open', { ...inputs, principal, sell: principal }, quote)).toThrow(
+      new Error(`You entered ${amount} USDC. Fluid’s minimum borrowing amount is 0.01189 USDC and the minimum operation amount is ${minimum} USDC. Increase the borrow amount.`))
+  })
+
   it('checks partial repayment, withdrawal gap and both Liquidity minimums independently', () => {
     const part = { ...inputs, sell: 8000000000000000n, repayCap: 15000000n, principal: 0n }
     const build = (change: Partial<FluidState>) => project({ ...state, ...change }, 'partial', part,
@@ -85,7 +95,7 @@ describe('T1 #14', () => {
     expect(() => build({ withdrawable: part.sell - 1n })).toThrow(/gap/)
     expect(() => build({ loanMinimum: part.repayCap + 1n })).toThrow(/Liquidity/)
     expect(() => build({ collateralMinimum: part.sell + 1n })).toThrow(/Liquidity/)
-    expect(() => build({ minimum: state.debt - part.repayCap + 100n })).toThrow(/minimum borrowing/)
+    expect(() => build({ minimum: state.debt - part.repayCap + 100n })).toThrow(/minimum borrowing.*Repay less or settle the full debt/)
   })
 
   it('locks NFT, old debt, route, output floor and fee components independently', () => {

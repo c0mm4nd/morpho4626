@@ -1,4 +1,5 @@
 import { vault as fluidVault } from '@/lib/leverage/fluid/route'
+import { useLeverageWallet } from '@/lib/leverage/useLeverageWallet'
 import { markets, weth, usdc } from '@/lib/leverage/pool/route'
 import { PoolAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
 import { isSupportedChain } from '@/lib/wagmi'
@@ -65,6 +66,20 @@ const sources = {
   euler: 'Euler Data API V3 · EVK vault and collateral snapshots',
 }
 
+function LeverageEntry({ protocol }: { protocol: 'fluid' | 'aave' | 'spark' }) {
+  const { routes, reason } = useLeverageWallet(true)
+  if (!routes[protocol]) return (
+    <p className="text-xs text-muted-foreground">
+      {protocol === 'aave' ? 'Opening and full exit require an atomic wallet.' : 'Leverage requires an atomic wallet.'} {reason}
+    </p>
+  )
+  return (
+    <Link className="text-xs text-primary hover:underline" to={`/leverage?chain=1&market=${protocol}`}>
+      {routes.partialOnly ? 'Partially deleverage WETH / USDC' : protocol === 'fluid' ? 'Leverage an existing NFT' : 'Leverage WETH / USDC'} →
+    </Link>
+  )
+}
+
 function LendDetailView({ row }: { row: LendingRow }) {
   const loan = asMeta(row.loan)
   const collateral = asMeta(row.collateral)
@@ -84,9 +99,9 @@ function LendDetailView({ row }: { row: LendingRow }) {
       {(row.protocol === 'aave' || row.protocol === 'spark') && row.chainId === 1 &&
         markets[row.protocol].pool.toLowerCase() === row.pool?.toLowerCase() &&
         [weth, usdc].some(token => token.toLowerCase() === row.loan?.address.toLowerCase()) &&
-        <Link className="text-xs text-primary hover:underline" to={`/leverage?chain=1&market=${row.protocol}`}>Leverage WETH / USDC →</Link>}
+        <LeverageEntry protocol={row.protocol} />}
       {row.protocol === 'fluid' && row.chainId === 1 && row.fluid?.address.toLowerCase() === fluidVault.toLowerCase() &&
-        <Link className="text-xs text-primary hover:underline" to="/leverage?chain=1&market=fluid">Leverage an existing NFT · Atomic wallet required →</Link>}
+        <LeverageEntry protocol="fluid" />}
       {row.protocol === 'euler' && row.chainId === 1 && row.key.split(':')[2]?.toLowerCase() === dv.toLowerCase() &&
         <Link className="text-xs text-primary hover:underline" to="/leverage?chain=1&market=euler">Leverage eWETH-2 / eUSDC-2 →</Link>}
       <StatGrid>
