@@ -31,7 +31,7 @@ it('never requests an atomic batch on an old simulation even when all calls succ
   const client = {
     chain: { id: 56 },
     getBlock: async () => ({ number: 100n, timestamp: BigInt(Math.floor(Date.now() / 1000)) }),
-    simulateCalls: async () => ({ block: { number: 95n }, results: [1, 1, 1, 1, 0].map(n => ({ status: 'success', data: '0x' + n })) }),
+    simulateCalls: async () => ({ block: { number: 73n }, results: [1, 1, 1, 1, 0].map(n => ({ status: 'success', data: '0x' + n })) }),
   } as unknown as PublicClient
   await expect(sendRepayment(client, { request }, 'stale', user, 56, step, vi.fn(), vi.fn())).rejects.toThrow(/Preflight/)
   expect(request).toHaveBeenCalledOnce()

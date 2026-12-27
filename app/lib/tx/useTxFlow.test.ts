@@ -8,6 +8,7 @@ const { wallet, actions, state, getQueryData } = vi.hoisted(() => ({
   getQueryData: vi.fn(),
   wallet: { address: '0x1111111111111111111111111111111111111111', chainId: 1, connector: { id: 'test', uid: 'test', getProvider: vi.fn() } },
   actions: {
+    chain: undefined as { id: number } | undefined,
     transport: undefined as unknown, getBlock: vi.fn(), switchChain: vi.fn(), getCode: vi.fn(), simulateCalls: vi.fn(), call: vi.fn(), readContract: vi.fn(), sendTransaction: vi.fn(), simulateContract: vi.fn(),
     waitForTransactionReceipt: vi.fn(), writeContract: vi.fn(),
   },
@@ -50,6 +51,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   wallet.connector.getProvider.mockResolvedValue({ request: async () => ({}) })
   wallet.chainId = 1
+  actions.chain = undefined
   actions.transport = undefined
   actions.getBlock.mockImplementation(async () => ({ number: 100n, timestamp: BigInt(Math.floor(Date.now() / 1000)) }))
   getQueryData.mockImplementation(([protocol, key, chainId]) => {
@@ -524,6 +526,33 @@ it.each([1, 100])('never revokes zero or unreadable allowances on chain %i', asy
   expect(actions.sendTransaction).not.toHaveBeenCalled()
 })
 
+it.each([
+  // Base USDC supply probe, then both endpoints in each 1.1 s jitter round.
+  [8453, 75_939_878, 75_939_879, true],
+  [8453, 75_939_882, 75_939_890, true], [8453, 75_939_896, 75_939_896, true],
+  [8453, 75_939_901, 75_939_907, true], [8453, 75_939_909, 75_939_913, true],
+  // Recorded parents with heads advanced by the observed 197, 186 and 196 s.
+  [480, 39_520_525, 39_520_426, false],
+  [196, 79_607_643, 79_607_457, false],
+  [56, 141_797_215, 141_796_779, false],
+  // Only lag is bounded. Include the two-block minimum and fractional rounding.
+  [8453, 100, 161, true],
+  [8453, 100, 40, true], [8453, 100, 39, false],
+  [1, 100, 98, true], [1, 100, 97, false],
+  [42161, 100, 58, true], [42161, 100, 57, false],
+] as const)('checks chain %i head %i against simulation parent %i before signing', async (chainId, head, parent, expected) => {
+  wallet.chainId = chainId
+  actions.chain = { id: chainId }
+  actions.getBlock.mockResolvedValue({ number: BigInt(head), timestamp: BigInt(Math.floor(Date.now() / 1000)) })
+  actions.simulateCalls.mockResolvedValue({
+    block: { number: BigInt(parent + 1) }, results: [{ status: 'success', data: '0x1' }, { status: 'success' }],
+  })
+  actions.readContract.mockResolvedValueOnce(0n).mockResolvedValueOnce(approval.amount)
+  expect(await render(chainId).run([approval, operation])).toBe(expected)
+  expect(actions.sendTransaction).toHaveBeenCalledTimes(expected ? 1 : 0)
+  expect(actions.writeContract).toHaveBeenCalledTimes(expected ? 1 : 0)
+})
+
 // Adapted from the rpcimpact replay. Pass the transport too, since copying
 // simulateCalls alone hides the individual endpoints from the flow.
 it.each([
@@ -549,7 +578,7 @@ it.each([
   const endpoint = (url: string, response: number | string) => http(url, {
     fetchFn: async (_, init) => {
       const { id, method } = JSON.parse(String(init?.body))
-      const height = response === 'behind' ? 90 : 100
+      const height = response === 'behind' ? 80 : 100
       if (method === 'eth_getBlockByNumber') {
         heads.push(response)
         const timestamp = Math.floor(Date.now() / 1000) - (response === 'stalled' ? 190 : 0)
@@ -558,7 +587,7 @@ it.each([
       }
       expect(method).toBe('eth_simulateV1')
       attempts.push(response)
-      const number = response === 'missing block' ? undefined : toHex(response === 'old simulation' ? 91 : height + 1)
+      const number = response === 'missing block' ? undefined : toHex(response === 'old simulation' ? 81 : 101)
       const payload = typeof response === 'number'
         ? { error: { code: response, message: 'Method not found' } }
         : { result: [{ number, calls: [0, 1, 2].map(i => ({

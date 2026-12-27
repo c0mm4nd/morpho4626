@@ -32,17 +32,22 @@ export function methodNotFound(error: unknown) {
   return found
 }
 
-// Milliseconds per block sampled over 100 blocks for chains without viem
-// metadata and for BNB and Tempo, whose current cadence is faster.
+// Milliseconds per block from 100-block RPC samples (2026-12-27). Keep
+// Ethereum's 12 s slot for its three-slot head age limit (sample: 12.24 s).
 const blockTimes: Record<number, number> = {
-  56: 450, 196: 1000, 999: 1000, 4217: 540, 4663: 130, 5042: 500, 747474: 1000,
+  1: 12_000, 10: 2000, 56: 450, 100: 5150, 130: 1000, 137: 1500, 143: 300,
+  146: 1240, 196: 1000, 324: 2450, 480: 2000, 988: 700, 999: 980,
+  1088: 5310, 1868: 2000, 4217: 540, 4326: 1000, 4663: 130, 5000: 2000,
+  5042: 500, 8453: 200, 9745: 1000, 42161: 290, 42220: 1000, 43114: 830,
+  57073: 1000, 59144: 5260, 534352: 2000, 747474: 1000,
 }
 
 export async function simulateFresh(client: PublicClient, account: Address, calls: { to: Address; data: Hex; value?: bigint }[]) {
   const interval = blockTimes[client.chain?.id ?? 0] ?? client.chain?.blockTime ?? 1000
-  // Allow one block boundary or two seconds of skew between parallel RPCs.
+  // Allow one Ethereum slot of RPC lag (at least two blocks). This covers
+  // request jitter while still rejecting the observed 186–197 s old replays.
+  const maxLag = BigInt(Math.max(2, Math.ceil(12_000 / interval)))
   // Also reject a stalled chain even if all endpoints agree on its height.
-  const skew = BigInt(Math.ceil(2000 / interval))
   const maxAge = Math.max(10_000, 3 * interval)
   // viem's fallback throws only the last error. Use its individual transports
   // (configured with zero retries) so a later -32601 cannot mask an outage.
@@ -65,7 +70,8 @@ export async function simulateFresh(client: PublicClient, account: Address, call
     }
     const height = head.value.number
     if (height > latest) latest = height
-    if (latest - height > skew) {
+    const minHeight = latest - maxLag
+    if (height < minHeight) {
       errors.push(new Error('RPC behind the read head.'))
       continue
     }
@@ -73,10 +79,10 @@ export async function simulateFresh(client: PublicClient, account: Address, call
       errors.push(simulation.reason)
       continue
     }
-    // eth_simulateV1 builds one synthetic child. Its timestamp need not
-    // reflect the parent time, so check its height against both real heads.
+    // eth_simulateV1 builds one synthetic child. Its parent may be newer
+    // than the parallel head read if the simulation reaches the node later.
     const child = simulation.value.block?.number
-    if (typeof child !== 'bigint' || child - 1n < latest - skew || child - 1n > height + skew) {
+    if (typeof child !== 'bigint' || child - 1n < minHeight) {
       errors.push(new Error('Cannot confirm the simulation block.'))
       continue
     }
