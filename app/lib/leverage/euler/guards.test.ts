@@ -66,15 +66,34 @@ describe('prefix operator scan', () => {
     data: encodeAbiParameters([{ type: 'uint256' }], [1n]),
   })
   it('checks each candidate once on the selected account, including historical grants', async () => {
-    const request = vi.fn().mockResolvedValueOnce([log(cv), log(cv), log(dv)]).mockResolvedValueOnce([])
+    const logs = [log(cv), log(cv), log(dv)]
+    const request = vi.fn().mockResolvedValueOnce(logs).mockResolvedValueOnce([]).mockResolvedValueOnce([{ logs }]).mockResolvedValue([])
     const readContract = vi.fn().mockResolvedValue(account)
     const multicall = vi.fn().mockResolvedValue([false, true])
     const client = { request, readContract, multicall } as unknown as PublicClient
     expect(await activeOperators(client, account, 100n)).toEqual([dv])
-    expect(request.mock.calls.map(([q]) => [q.params[0].fromBlock, q.params[0].toBlock])).toEqual([['0x25', '0x64'], ['0x0', '0x24']])
+    expect(request.mock.calls.filter(([q]) => q.method === 'eth_getLogs').map(([q]) => [q.params[0].fromBlock, q.params[0].toBlock])).toEqual([['0x25', '0x64'], ['0x25', '0x62'], ['0x64', '0x64'], ['0x0', '0x24']])
     expect(multicall.mock.calls[0][0].contracts.map((c: { args: Address[] }) => c.args)).toEqual([[account, cv], [account, dv]])
     expect(revokeOperator(client, account, dv)).toMatchObject({ kind: 'call',
       call: { address: evc, functionName: 'setAccountOperator', args: [account, dv, false] } })
+  })
+  it('bisects range errors and recovers silently omitted earlier grants', async () => {
+    const logs = [{ ...log(cv), blockNumber: '0x53' }, log(dv)]
+    const request = vi.fn(async ({ method, params: [q] }) => {
+      if (method === 'eth_getBlockReceipts') return [{ logs: logs.filter(l => l.blockNumber === q) }]
+      const start = BigInt(q.fromBlock), end = BigInt(q.toBlock)
+      if (end - start >= 32n) throw Error('block range limit')
+      return logs.filter(l => BigInt(l.blockNumber) >= start && BigInt(l.blockNumber) <= end).slice(-1)
+    })
+    const client = { request, readContract: async () => zeroAddress, multicall: async () => [true, false] }
+    expect(await activeOperators(client as unknown as PublicClient, account, 100n)).toEqual([cv])
+  })
+  it('rejects pagination, unresolved caps and same-block truncation', async () => {
+    for (const response of [{ next: 1 }, Array(1000).fill(log(cv)), [log(cv)]]) {
+      const request = vi.fn(async ({ method, params: [q] }) => method === 'eth_getBlockReceipts'
+        ? [{ logs: [log(cv), log(dv)] }] : response instanceof Array && response.length === 1 && q.toBlock !== '0x64' ? [] : response)
+      await expect(activeOperators({ request } as unknown as PublicClient, account, 100n)).rejects.toThrow(/Cannot confirm/)
+    }
   })
   it('fails closed on an RPC gap, corrupt logs or an incomplete state result', async () => {
     for (const result of [undefined, [{ ...log(cv), data: '0x' }], [log(cv)]]) {

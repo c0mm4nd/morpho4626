@@ -212,3 +212,51 @@ Borrow 60，部分 Repay 15，含转换成本 15.000002。全退卖 0.0287408557
 anvil --host 127.0.0.1 --port 19943 --hardfork osaka --fork-block-number 26717329 --fork-url https://eth-mainnet.public.blastapi.io --no-rate-limit --silent
 OSAKA_EULER=1 npx vitest run scripts/stage3-a/euler.fork.test.ts
 ```
+
+### 3A 复验补充
+
+自定义 LTV 上限相等及相邻一个 WAD 最小单位时显示全部精度。ERC-4626 和 LitePSM 的预估净折价按未打折的 previewDeposit / previewRedeem 计算，按每腿真实数量查双向预览，单列最大转换损耗和用户滑点。份额价格上限、最差仓位和偿付判断仍用原交易预算。
+
+EVC 扫描需要支持历史 eth_getLogs、匹配区块的 eth_getBlockReceipts，以及报价区块的状态读取。可读历史 owner 能缩短回溯。范围报错或达到 1,000 条会二分重试，另查返回区块之间及两端的空隙，按区块回执核对同块事件。分页对象、数量不符、单块仍受限、超过 512 段或历史不可用均停止。需使用能完整返回匹配日志和回执的 RPC。对无提示返回空集或日志和回执同步遗漏的服务无法独立证明完整性。
+
+## B 批实现与验收
+
+### 入口和成交边界
+
+Ethereum 工作台的 `market=aave` 与 `market=spark` 对应上述 WETH 和 USDC 两个固定市场。基础市场保留独立操作。两池各自从 Provider 发现 Pool 和 oracle，核对 Pool、两枚 aToken、可变债务代币、修订、底层精度和全账户计算结果。复用第二阶段的逐笔 [Pool 校验](../app/lib/pool/actions.ts)。非零 e-mode、隔离、siloed、稳定债务、额外启用的抵押或额外债务均不开放。其他币种会改变账户借款能力和中间可取额度，也会破坏单一借款清偿后全退的假设。
+
+- [钱包执行](../app/lib/leverage/pool/execute.ts)只接受 [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792) 的 supported。精确授权、消费和清零放在同一笔 atomicRequired 请求内。只用借款人自身作为调用者，完全不签信用委托，不启用或变更钱包代码。跟踪 wallet_getCallsStatus，核对 id、链、atomic、成功状态、唯一回执哈希和实际链上回执。失败也保留已知哈希。依赖钱包兑现原子语义，不支持 ready 升级、拆单或多个回执。
+- [定价和签前重建](../app/lib/leverage/pool/plan.ts)读取同一区块的状态。按固定 Uni V3 500 单跳在链上报价，最低输出取用户滑点、1 bp 刷新保护及所需还款三个下限的最大值。每项允许损失均向下取整。全退使用反向 exact-output 报价求卖量，再用正向 exact-input 复验。确认后锁定卖量、最低输出、预算、调用和收款人。自有投入可为零，此时先前必须已启用 WETH 抵押。新增借款的可变利率按该池 USDC 当前储备值比较，签前不得上升，后续利率可浮动。没有新增借款手续费、聚合器分成或闪贷费。
+- [风险投影](../app/lib/leverage/pool/project.ts)按执行顺序验证。先存本金、借款，再回存最低换出额，多余 WETH 留在钱包。部分去杠杆固定卖量与还款上限，净输出包括实际减债和返现。直接钱包先取后还，闪贷先还后取。按指数区分新本金、旧债和舍入。预估净成本按报价和实际指数舍入计算，另用最低输出复核 100 bp 上限。滑点预算单列。最差 HF 与 LTV 包含原确认旧债的 10 bp 计息额度，检查中间 HF 及最终绝对阈值。HF 低于 1.05 要另行确认。自定义阈值、报价时的指数、精确卖量和利率仅在签名前复核，入块时由协议执行偿付检查及 DEX 下限。
+- 两条路线都要求 RPC 支持 eth_simulateV1。用钱包地址依次模拟全部调用及后置查询，复核 [事件、转账和余额](../app/lib/leverage/pool/receipt.ts)。不具备这些能力、签前重建超过 30 秒、报价和模拟跨块、scaled 本金或仓位改变时停止。签后仍可能有其他交易插入。部分交易没有链上仓位快照断言，回执发现偏差会报告核验失败，不能撤销已成交交易。
+
+### 全退与 EOA 例外
+
+全退先卖固定 X。只给 Pool 确认时的 K 额度，钱包对自己调用 `repay(USDC, uint256.max, 2, U)`，同批清零授权，再 `withdraw(WETH, uint256.max, U)`。两个已核验版本的 MAX 自还根据执行时的全部可变债务扣款，超 K 时 USDC 拉款失败，整批回退。全退会取回入块前额外存入的 WETH，不会增加卖量。两侧 scaled 余额在模拟和成交后均须为零。保证范围为所选 Pool 的 WETH 和可变 USDC 仓位。
+
+本批按需求调整原先的普通钱包范围。只开放 Aave Core 的部分去杠杆。核对迁移器 AAVE_V3_POOL、Augustus 注册表和 Morpho 流动性。[编码器](../app/lib/leverage/pool/route.ts)本地生成无 partner 费用的单跳数据，callbackHash 绑定全部内部调用，所有 skipRevert 为 false。先独立精确授权 aWETH 给 GA1，复用相等值，替换前先归零。拒签、回退可在交易步骤或工作台撤销。正常成交后额度耗尽并读回。扫回迁移器和 ParaswapAdapter 的两种底层币及 GA1 的 USDC 找零。拒绝中转历史余额，复查迁移器至 Pool 和 ParaswapAdapter 至 Augustus 的临时额度。GA1 至 Morpho 的协议常驻额度沿用设计例外。该 Augustus 方法没有链上截止时间，页面时间限制签名。Spark 无对应的已验证适配器，标准钱包继续用基础借还。
+
+### Osaka 分叉复现
+
+启动两个独立的干净分叉，在仓库根执行检查。可替换同区块归档上游。两个测试只向固定回环端口发交易，结束恢复快照。测试钱包在本地用已部署的 MetaMask 实现模拟原子执行，EOA 独立备仓。生产路径不包含测试钱包的代码指定操作。
+
+```sh
+anvil --host 127.0.0.1 --port 19953 --hardfork osaka --fork-url https://eth.drpc.org --fork-block-number 26717329 --no-rate-limit --silent
+anvil --host 127.0.0.1 --port 19943 --hardfork osaka --fork-url https://eth.drpc.org --fork-block-number 26717329 --no-rate-limit --silent
+export OSAKA_POOL=1 OSAKA_EULER=1
+npm run typecheck && npm run build && npm test
+```
+
+[分叉用例](../scripts/stage3-b/pool.fork.test.ts)输出到 `/tmp/pool-osaka.jsonl`。[原始记录](../scripts/stage3-b/pool-osaka.jsonl)中 supply 和 debt 为两侧 scaled 余额，collateral 和 owed 为底层最小单位。每笔日志依次为发出地址、topics、data。权限审计先记录钱包本次 token/spender 额度，再按 [probes](../app/lib/leverage/pool/state.ts) 顺序记录中转余额、临时额度及各相关地址的借款委托。独立快照可重用区块号及交易哈希。
+
+| 钱包与协议 | 开仓后 USDC 债务 | 再借 2 USDC 后 | 还 15 USDC 后 | 全退实际还款 | 全退返还 WETH |
+|---|---:|---:|---:|---:|---:|
+| 原子钱包 Aave | 60.000001 | 62.000002 | 47.000003 | 47.000004 | 0.199459602043670918 |
+| 原子钱包 Spark | 60 | 62 | 47.000001 | 47.000001 | 0.199459603303305512 |
+| 普通 EOA Aave | 基础市场借 60 | — | 45.000003 | — | — |
+
+两池都投入 0.2 WETH，部分卖 0.010009740109662485 WETH，EOA 闪贷还款 15 USDC、找零 0.734233 USDC。两次原子全退分别卖 0.029930137847562730 和 0.029930136575211258 WETH。两侧 scaled 余额、临时权限和中转残余全部归零。
+
+两池预签 nonce n+1 的退出，用 n 分别新增 1 个 USDC 最小单位和 1 USDC。小额分支清仓，大额分支回退、零日志，钱包余额和份额保持不变。另测自然计息、签前和模拟期间增借、HF/LTV 相等及收紧一个 WAD 单位、低 HF 确认、历史余额、批准后取消与撤销。EOA 签后增借两组仍按固定卖量和还款上限执行，核验均检测到仓位偏差。UI 另用注入钱包执行 Aave 开仓、部分和全退。
+
+[回归索引](../scripts/stage3-b/regression.tsv)记录本轮 Euler 分叉、Morpho 三路线的 9 个动作和 12 笔回执，以及 Aave Core 和 SparkLend 基础供取、抵押开关、借还各 11 笔。浏览器另实测普通 EOA 仅发送 aWETH approve 和 Bundler3 multicall 两笔。按 3A 原用例，ERC-4626 与 LitePSM 投入 1 USDC、闪贷 2 USDC，滑点 0、30、101 bp 时净成本均为 1 bp，无舍入警告。投入 0.00002 USDC、闪贷 0.00004 USDC 仍因实际舍入过大禁止。Dashboard 回放比较原有 Morpho 正文、行和警告，19 组完全一致，7 组仅 HF 由 0.999 变为复算值 0.999997，不含 Other Protocols 和 Merkl。启用两个分叉时 364 项测试全部通过。

@@ -278,6 +278,11 @@ describe.each(['direct', 'swap'] as const)('%s position confirmation', route => 
 })
 
 describe.each(['direct', 'psm'] as const)('%s share conversion cost', route => {
+  it.each(['0', '30', '101'])('separates a %s bp budget from a lossless conversion', depositSlippageBps => {
+    const { preview } = setup(route, 'deposit')
+    const engine = preview({ depositSlippageBps })
+    expect(engine).toMatchObject({ cost: { warnings: [], bps: 0n, roundingBps: 0n } })
+  })
   it('warns on a one per mille loss and blocks at one percent including both refreshes', async () => {
     const { preview, vault } = setup(route, 'deposit')
     vault.depositValue = 1_198_800n

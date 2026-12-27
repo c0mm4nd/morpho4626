@@ -1,4 +1,4 @@
-import { vaultCost } from './morphoCost'
+import { readConversions, splitAmounts, vaultCost } from './morphoCost'
 import { positionGuard } from '../blue/positionGuard'
 import { blueBorrow } from '../blue/marketActions'
 import { healthAccepted } from '../tx/health'
@@ -313,8 +313,14 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
 
   const preview = gatedDraft.executionPreview
   const after = preview?.kind === 'deposit' ? preview.finalPosition : preview?.afterWithdrawPosition ?? undefined
+  const split = gatedDraft.plan && vaultSnapshot ? splitAmounts(gatedDraft.plan, vaultSnapshot) : []
+  const conversions = useQuery({
+    queryKey: ['leverage', 'vault-legs', chainId, vault, debounced.mode, split.map(String), vaultQuote.dataUpdatedAt],
+    enabled: !!split.length && !!client && !!vault,
+    queryFn: () => readConversions(client!, vault!, split, debounced.mode === 'deposit'),
+  })
   const cost = snapshot && vaultSnapshot && gatedDraft.plan
-    ? attempt(() => vaultCost(snapshot.accrualPosition, gatedDraft.plan!, vaultSnapshot)) : undefined
+    ? attempt(() => vaultCost(snapshot.accrualPosition, gatedDraft.plan!, vaultSnapshot, split.length ? conversions.data : [])) : undefined
   const riskError = leverageRiskError(after, form) || cost?.error || ''
 
   const online = useOnline()
@@ -322,7 +328,7 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
   // price the new inputs with the old quote. Treat paused, placeholder and offline as stale.
   // A failed refetch keeps the cached data: that is just as stale as a paused one.
   const stale = !online || base.fetchStatus === 'paused' || vaultQuote.fetchStatus === 'paused' || vaultQuote.isPlaceholderData
-    || base.isRefetchError || vaultQuote.isRefetchError
+    || (!!split.length && (conversions.isError || conversions.isPaused || conversions.isFetching)) || base.isRefetchError || vaultQuote.isRefetchError
   const pending = form !== debounced || base.isFetching || vaultQuote.isFetching || redeemCheck === 'pending' || stale
 
   /**
@@ -360,7 +366,8 @@ export function useLeverageEngine(chainId: number, form: LeverageForm) {
     })
     const finalPosition = 'summary' in plan ? plan.summary.finalPosition : plan.loop.finalPosition
     checkFreshLeverageRisk(health, finalPosition, form)
-    const latestCost = vaultCost(freshBaseSnapshot.accrualPosition, plan, freshVaultSnapshot)
+    const legs = await readConversions(client!, params.collateralToken, splitAmounts(plan, freshVaultSnapshot), 'summary' in plan)
+    const latestCost = vaultCost(freshBaseSnapshot.accrualPosition, plan, freshVaultSnapshot, legs)
     if (latestCost.warnings.length && !cost?.result?.warnings.length) throw new Error(latestCost.warnings[0])
     if (form.mode === 'deposit') {
       if (!confirmed || !('summary' in plan) || walletAssets !== confirmed.walletAssets) {

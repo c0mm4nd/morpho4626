@@ -15,7 +15,7 @@ function riskDigits(value: bigint, scale: number, digits: number, up: boolean, l
     while (digits < scale) {
       const tick = 10n ** BigInt(scale - digits)
       const shown = (up ? value + tick - 1n : value) / tick * tick
-      if (shown === value || (value < limit ? shown < limit : shown > limit)) break
+      if (shown === value || (value < limit && shown < limit) || (value > limit && shown > limit)) break
       digits++
     }
   }
@@ -61,6 +61,7 @@ export const fmt = {
     if (value == null) return dash
     // blue-sdk returns MaxUint256 when there is debt but the collateral is worth nothing.
     if (value >= MAX_UINT_256) return '∞ (no collateral value)'
+    if (maximum != null && value >= maximum - 1n && value <= maximum + 1n) digits = 16
     const near = lltv != null && lltv - value < 10_000_000_000_000_000n
     return `${roundWad(value, 16, riskDigits(value, 16, digits ?? (near ? 3 : 2), true, [lltv, maximum]), 'up')}%`
   },

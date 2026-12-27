@@ -1,3 +1,4 @@
+import { markets, weth, usdc } from '@/lib/leverage/pool/route'
 import { PoolAllowanceRecovery } from '@/components/tx/AllowanceRecovery'
 import { isSupportedChain } from '@/lib/wagmi'
 import { LendingActionPanel, readOnlyReason } from '@/components/protocols/LendingActionPanel'
@@ -79,6 +80,10 @@ function LendDetailView({ row }: { row: LendingRow }) {
       />
       <Alert><AlertDescription>{readOnlyReason(row) && 'Read-only · '}Source · {sources[row.protocol]}</AlertDescription></Alert>
       {row.protocol === 'lista' && <p className="text-xs text-muted-foreground">Leverage not supported yet. Lista cannot enforce full debt settlement at execution through a verified contract path.</p>}
+      {(row.protocol === 'aave' || row.protocol === 'spark') && row.chainId === 1 &&
+        markets[row.protocol].pool.toLowerCase() === row.pool?.toLowerCase() &&
+        [weth, usdc].some(token => token.toLowerCase() === row.loan?.address.toLowerCase()) &&
+        <Link className="text-xs text-primary hover:underline" to={`/leverage?chain=1&market=${row.protocol}`}>Leverage WETH / USDC →</Link>}
       {row.protocol === 'euler' && row.chainId === 1 && row.key.split(':')[2]?.toLowerCase() === dv.toLowerCase() &&
         <Link className="text-xs text-primary hover:underline" to="/leverage?chain=1&market=euler">Leverage eWETH-2 / eUSDC-2 →</Link>}
       <StatGrid>

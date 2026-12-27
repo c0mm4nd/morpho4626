@@ -50,3 +50,10 @@ it('keeps exact risk limits including Euler 9999 bp and sub-bp WADs', () => {
   expect(fmt.limit(999999999999999999n)).toBe('99.9999999999999999%')
   expect(fmt.limit(1n)).toBe('0.0000000000000001%')
 })
+
+it('keeps the custom LTV boundary exact to one WAD unit', () => {
+  const cap = 829094744321340511n
+  for (const delta of [-1n, 0n, 1n]) {
+    expect(fmt.ltv(cap + delta, undefined, undefined, cap)).toBe(fmt.wadPct(cap + delta, 16))
+  }
+})

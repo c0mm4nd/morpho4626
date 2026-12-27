@@ -68,9 +68,9 @@ export async function verifiedPoolAsset(client: PublicClient, chainId: number, p
   return { pool, asset }
 }
 
-export async function readPool(client: PublicClient, target: PoolTarget): Promise<PoolState> {
+export async function readPool(client: PublicClient, target: PoolTarget, at?: bigint) {
   const { user, asset, protocol, chainId } = target
-  const blockNumber = await latestBlock(client)
+  const blockNumber = at ?? await latestBlock(client)
   const options = { blockNumber, allowFailure: false } as const
   const spark = protocol === 'spark'
   const provider = await verifiedProvider(client, chainId, protocol, target.pool, blockNumber)
@@ -139,7 +139,7 @@ export async function readPool(client: PublicClient, target: PoolTarget): Promis
     if (!price || !supplyIndex || !debtIndex) throw new Error('Missing reserve price or index.')
     const stableDebt = spark ? await client.readContract({ address: stable, abi: erc20Abi, blockNumber, functionName: 'balanceOf', args: [user] }) : 0n
     return {
-      ...r, collateral: bit(flags, id * 2 + 1), modeBorrowable, isolationDebt, price, stableDebt,
+      ...r, token, variableRate: data[4], collateral: bit(flags, id * 2 + 1), modeBorrowable, isolationDebt, price, stableDebt,
       supplied: balance(scaledSupply, supplyIndex, modern, false), debt: balance(scaledDebt, debtIndex, modern, true),
       aToken, variable, stable, treasury, previousDebtIndex, scaledSupply, scaledDebt, supplyIndex, debtIndex,
     }
@@ -164,5 +164,5 @@ export async function readPool(client: PublicClient, target: PoolTarget): Promis
   return {
     user, pool, asset, wallet, allowance, isolation, modern, mode, reserve, others: positions.slice(1), health, available, liquidity: min(cash, virtual ?? cash),
     supplyIndex, debtIndex, scaledSupply, scaledDebt, totalScaledSupply: supply + reserve.treasury + pending, totalScaledDebt, stableTotal,
-  }
+  } satisfies PoolState
 }

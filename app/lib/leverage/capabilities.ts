@@ -1,7 +1,7 @@
 import { checkRisk, type LeveragePlan } from './execution'
 import { encodeFunctionData, toHex, type Address } from 'viem'
 
-type Provider = { request: (args: { method: string; params: unknown[] }) => Promise<unknown> }
+export type Provider = { request: (args: { method: string; params: unknown[] }) => Promise<unknown> }
 
 export function supportsAtomic(result: unknown, chainId: number) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) return false

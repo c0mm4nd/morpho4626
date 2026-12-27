@@ -21,6 +21,7 @@ export type ContractCall = {
 export type TxStep =
   | { kind: 'approve'; label: string; token: Address; spender: Address; amount: bigint; standalone?: boolean; recoverReused?: boolean; beforeSign?: (current?: bigint) => Promise<void> }
   | { kind: 'call'; label: string; call: ContractCall; settle?: Settlement; verify?: (receipt: TransactionReceipt) => Promise<string>; expectedResult?: bigint; maximumResult?: bigint; beforeSign?: () => Promise<void>; /** Runs right after a successful receipt, before anything else re-renders. */ onConfirmed?: () => void }
+  | { kind: 'atomic'; label: string; send: (checkWallet: () => void, report: (hash: Hex) => void) => Promise<Hex>; verify: (receipt: TransactionReceipt) => Promise<string> }
   | { kind: 'raw'; label: string; to: Address; data: Hex; value?: bigint; beforeSign?: () => Promise<void> }
   /** Runs arbitrary async work (e.g. typed-data signatures) and may return extra steps to append. */
   | { kind: 'task'; label: string; run: () => Promise<TxStep[] | void>; /** The task asks the wallet for something (e.g. a signature). */ wallet?: boolean }
@@ -156,6 +157,9 @@ export function useTxFlow(chainId: number) {
             checkWallet()
           }
           hash = await writeContract(config, request as Parameters<typeof writeContract>[1])
+        } else if (step.kind === 'atomic') {
+          checkWallet()
+          hash = await step.send(checkWallet, hash => update(index, { hash }))
         } else if (step.kind === 'raw') {
           // Simulate the full bundle first so reverts (e.g. vaults that only redeem through a request queue)
           // surface with their reason before the wallet prompt.
@@ -211,7 +215,7 @@ export function useTxFlow(chainId: number) {
         }
         if (step.kind === 'call') step.onConfirmed?.()
         const url = explorerUrl(chainId, `tx/${hash}`)
-        if (step.kind === 'call' && step.verify) {
+        if ((step.kind === 'call' || step.kind === 'atomic') && step.verify) {
           settled = true
           try {
             const label = await step.verify(receipt)

@@ -263,3 +263,25 @@ it('continues cleanup after a mined transaction fails result verification', asyn
   expect(render().steps.map(s => s.status)).toEqual(['done', 'error', 'done'])
   expect(render().steps[1].label).toMatch(/Mined, verification failed/)
 })
+
+it('keeps a failed atomic hash without falling back to individual sends', async () => {
+  const hash = '0x1234'
+  const step: TxStep = { kind: 'atomic', label: 'Batch', verify: vi.fn(), send: async (checkWallet, report) => {
+    checkWallet()
+    report(hash)
+    throw Error('Atomic batch reverted')
+  } }
+  expect(await render().run([step])).toBe(false)
+  expect(render().steps[0]).toMatchObject({ status: 'error', hash })
+  expect(actions.sendTransaction).not.toHaveBeenCalled()
+  expect(actions.writeContract).not.toHaveBeenCalled()
+})
+
+it('waits for a mined atomic receipt before verifying settlement', async () => {
+  const hash = '0x1234', receipt = { status: 'success', transactionHash: hash }
+  const verify = vi.fn().mockResolvedValue('Verified')
+  actions.waitForTransactionReceipt.mockResolvedValue(receipt)
+  expect(await render().run([{ kind: 'atomic', label: 'Batch', send: async () => hash, verify }])).toBe(true)
+  expect(verify).toHaveBeenCalledWith(receipt)
+  expect(render().steps[0]).toMatchObject({ status: 'done', hash, label: 'Verified' })
+})

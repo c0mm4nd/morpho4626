@@ -3,6 +3,7 @@ import type { Config } from 'wagmi'
 import type { TxStep } from '../tx/useTxFlow'
 import type { BundlerExecutionAction } from './depositFunding'
 import { guardedExecution, type Execution } from './execution'
+import { poolExecution, type PoolExecution } from './pool/execute'
 import type { EulerPlan } from './euler/route'
 import { signBundle } from './signBundle'
 
@@ -19,7 +20,8 @@ type MorphoExecution = {
   rebuild: () => Promise<BundlerExecutionAction[]>
 }
 
-export function leverageSteps(execution: MorphoExecution | ({ protocol: 'euler' } & Execution<EulerPlan>), accepted?: bigint): TxStep[] {
+export function leverageSteps(execution: MorphoExecution | PoolExecution | ({ protocol: 'euler' } & Execution<EulerPlan>), accepted?: bigint): TxStep[] {
+  if (execution.protocol === 'pool') return poolExecution(execution, accepted)
   if (execution.protocol === 'euler') return guardedExecution(execution, accepted)
   const { route, config, chainId, user, beforeSign, prepare, rebuild } = execution
   const sign: TxStep = {

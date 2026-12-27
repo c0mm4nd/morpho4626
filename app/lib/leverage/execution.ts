@@ -36,6 +36,7 @@ export type ExecutionPlan = {
 export type LeveragePlan = ExecutionPlan & (
   | { protocol: 'euler'; account: Address; prefix: Hex; shares: bigint; exact: bigint; index: bigint }
   | { protocol: 'aave' | 'spark'; poolSnapshot: Hex; atomicRequired: true }
+  | { protocol: 'aave'; poolSnapshot: Hex; atomicRequired: false }
   | { protocol: 'fluid'; nft: bigint; rawPosition: bigint; atomicRequired: true }
 )
 
@@ -61,7 +62,7 @@ export function requireCleared(balances: readonly bigint[], permissions: readonl
 function fixed(p: LeveragePlan) {
   return JSON.stringify([p.protocol, p.chainId, p.user, p.receiver, p.market, p.assets, p.direction, p.inputs,
     p.permissions, p.quote, p.budget, p.limits, p.exitProof, p.calls.map(c => [c.address, c.value, encodeFunctionData(c)]),
-    p.protocol === 'euler' ? [p.prefix, p.account, p.shares] : p.protocol === 'fluid' ? [p.nft, p.rawPosition] : p.poolSnapshot],
+    p.protocol === 'euler' ? [p.prefix, p.account, p.shares] : p.protocol === 'fluid' ? [p.nft, p.rawPosition] : [p.poolSnapshot, p.atomicRequired]],
   (_, v) => typeof v === 'bigint' ? String(v) : v)
 }
 
@@ -96,7 +97,7 @@ export type Execution<P extends LeveragePlan> = {
 
 // One confirmed baseline survives resets, approvals and any intervening blocks.
 // Only the single-call executor can emit ordinary transaction steps.
-export function guardedExecution<P extends LeveragePlan & { protocol: 'euler' }>(
+export function guardedExecution<P extends LeveragePlan & ({ protocol: 'euler' } | { atomicRequired: false })>(
   { plan, rebuild, verify }: Execution<P>, accepted?: bigint,
 ): TxStep[] {
   if (!healthAccepted(plan.worst.health, accepted)) return []
@@ -117,10 +118,10 @@ export function guardedExecution<P extends LeveragePlan & { protocol: 'euler' }>
     await check(false)
     return [
       ...plan.permissions.map(({ token, spender, amount }, index): TxStep => ({
-        kind: 'approve', token, spender, amount, label: 'Approve exact wallet input', recoverReused: true,
+        kind: 'approve', token, spender, amount, label: plan.protocol === 'euler' ? 'Approve exact wallet input' : 'Approve exact aWETH to GeneralAdapter1', recoverReused: true,
         beforeSign: (current = 0n) => check(false, { index, current }),
       })),
-      { kind: 'call', label: 'Execute EVC batch', call: plan.calls[0], beforeSign: () => check(true), verify },
+      { kind: 'call', label: plan.protocol === 'euler' ? 'Execute EVC batch' : 'Execute Morpho flash repayment', call: plan.calls[0], beforeSign: () => check(true), verify },
     ]
   } }]
 }
